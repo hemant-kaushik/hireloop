@@ -27,7 +27,7 @@ export const config = {
   envFileLoaded: existsSync(envFile),
   llm: {
     // Providers are tried in this order; one without a key/model is skipped.
-    order: (process.env.LLM_ORDER ?? "gemini,groq,openai,ollama").split(",").map((s) => s.trim()).filter(Boolean),
+    order: (process.env.LLM_ORDER ?? "gemini,groq,ollama").split(",").map((s) => s.trim()).filter(Boolean),
     dailyBudget: num("LLM_DAILY_BUDGET", 300), // max LLM calls per day, all providers together
     timeoutMs: num("LLM_TIMEOUT_MS", 30_000),
     gemini: {
@@ -39,12 +39,6 @@ export const config = {
       apiKey: process.env.GROQ_API_KEY ?? "",
       model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
       rpm: num("GROQ_RPM", 20),
-    },
-    openai: {
-      // Paid API (no free tier): last in the default order, used only when the free providers fail.
-      apiKey: process.env.OPENAI_API_KEY ?? "",
-      model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
-      rpm: num("OPENAI_RPM", 30),
     },
     ollama: {
       url: process.env.OLLAMA_URL || "http://127.0.0.1:11434",

@@ -7,11 +7,11 @@ import { logEvent } from "../lib/events.js";
 import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile.js";
 import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import { extractJob, type Extraction } from "./extract.js";
+import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "./job-row.js";
 import { prefilter } from "./prefilter.js";
 import { applyRules } from "./rules.js";
 
 type PostRow = { id: number; author: string | null; text: string; raw_text: string; emails: string; status: string };
-type JobRow = Record<string, unknown> & { other_titles: string; tech_stack: string; is_job_post: number; is_job_seeker: number };
 
 export type RunState = {
   running: boolean;
@@ -33,19 +33,26 @@ const q = {
   processed: db.prepare(
     "SELECT id FROM posts WHERE status IN ('blocked','rejected_prefilter','not_job','filtered_out','matched','no_email') ORDER BY id",
   ),
+  legacy: db.prepare(
+    `SELECT p.id FROM jobs j JOIN posts p ON p.id = j.post_id
+     WHERE j.extract_version < ${EXTRACT_VERSION} AND p.status IN ('not_job','filtered_out','matched','no_email') ORDER BY p.id`,
+  ),
   setStatus: db.prepare("UPDATE posts SET status = ?, reject_reason = ? WHERE id = ?"),
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
   upsertJob: db.prepare(`
-    INSERT INTO jobs (post_id, is_job_post, is_job_seeker, title, other_titles, company, exp_min, exp_max, location, work_mode,
-                      employment_type, tech_stack, emails, apply_url, summary, score, match_reasons, filter_reasons, provider, model, extracted_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', '[]', ?, ?, ?)
+    INSERT INTO jobs (post_id, is_job_post, is_job_seeker, company, emails, apply_url, summary, roles, provider, model, extracted_at,
+                      extract_version, other_titles, tech_stack, score, match_reasons, filter_reasons, role_results, best_role)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${EXTRACT_VERSION}, '[]', '[]', NULL, '[]', '[]', '[]', NULL)
     ON CONFLICT(post_id) DO UPDATE SET
-      is_job_post = excluded.is_job_post, is_job_seeker = excluded.is_job_seeker, title = excluded.title,
-      other_titles = excluded.other_titles, company = excluded.company, exp_min = excluded.exp_min, exp_max = excluded.exp_max,
-      location = excluded.location, work_mode = excluded.work_mode, employment_type = excluded.employment_type,
-      tech_stack = excluded.tech_stack, emails = excluded.emails, apply_url = excluded.apply_url, summary = excluded.summary,
-      provider = excluded.provider, model = excluded.model, extracted_at = excluded.extracted_at`),
-  setScore: db.prepare("UPDATE jobs SET score = ?, match_reasons = ?, filter_reasons = ? WHERE post_id = ?"),
+      is_job_post = excluded.is_job_post, is_job_seeker = excluded.is_job_seeker, company = excluded.company,
+      emails = excluded.emails, apply_url = excluded.apply_url, summary = excluded.summary, roles = excluded.roles,
+      provider = excluded.provider, model = excluded.model, extracted_at = excluded.extracted_at,
+      extract_version = excluded.extract_version`),
+  // Rules output. The flat role columns hold the best role (or the first one if none fits).
+  setScore: db.prepare(`
+    UPDATE jobs SET score = ?, match_reasons = ?, filter_reasons = ?, role_results = ?, best_role = ?,
+      title = ?, other_titles = ?, exp_min = ?, exp_max = ?, location = ?, work_mode = ?, employment_type = ?, tech_stack = ?
+    WHERE post_id = ?`), // apply_url stays post-level; each role's own link is in roles
 };
 
 type Ctx = { prefs: Preferences; skills: string[] };
@@ -62,24 +69,6 @@ function setStatus(id: number, status: string, reason: string | null, type: stri
   logEvent(id, type, data);
 }
 
-function rowToExtraction(j: JobRow): Extraction {
-  return {
-    is_job_post: !!j.is_job_post,
-    is_job_seeker: !!j.is_job_seeker,
-    title: (j.title as string) ?? null,
-    other_titles: JSON.parse(j.other_titles),
-    company: (j.company as string) ?? null,
-    exp_min: (j.exp_min as number) ?? null,
-    exp_max: (j.exp_max as number) ?? null,
-    location: (j.location as string) ?? null,
-    work_mode: (j.work_mode as Extraction["work_mode"]) ?? null,
-    employment_type: (j.employment_type as Extraction["employment_type"]) ?? null,
-    tech_stack: JSON.parse(j.tech_stack),
-    apply_url: (j.apply_url as string) ?? null,
-    summary: (j.summary as string) ?? null,
-  };
-}
-
 /** Stage 1. Returns true if the post continues to the LLM. */
 function runPrefilter(post: PostRow, ctx: Ctx): boolean {
   const pre = prefilter({ author: post.author, text: bodyOf(post) }, ctx.prefs);
@@ -92,9 +81,20 @@ function runPrefilter(post: PostRow, ctx: Ctx): boolean {
 function runRules(post: PostRow, extraction: Extraction, ctx: Ctx): string {
   const emails = JSON.parse(post.emails) as string[];
   const out = applyRules({ text: bodyOf(post), extraction, prefs: ctx.prefs, skills: ctx.skills, emails });
-  q.setScore.run(out.score, JSON.stringify(out.matchReasons), JSON.stringify(out.filterReasons), post.id);
+  const idx = out.best ?? 0;
+  const main = extraction.roles[idx];
+  const others = extraction.roles.filter((_, i) => i !== idx).map((r) => r.title).filter((t): t is string => !!t);
+  q.setScore.run(
+    out.score, JSON.stringify(out.matchReasons), JSON.stringify(out.filterReasons), JSON.stringify(out.roleResults), out.best,
+    main?.title ?? null, JSON.stringify(others), main?.exp_min ?? null, main?.exp_max ?? null, main?.location ?? null,
+    main?.work_mode ?? null, main?.employment_type ?? null, JSON.stringify(main?.tech_stack ?? []), post.id,
+  );
   const reason = out.filterReasons.length ? out.filterReasons.join("; ") : null;
-  setStatus(post.id, out.status, reason, out.status, { score: out.score, reasons: out.status === "filtered_out" || out.status === "not_job" ? out.filterReasons : out.matchReasons });
+  setStatus(post.id, out.status, reason, out.status, {
+    score: out.score,
+    reasons: out.status === "filtered_out" || out.status === "not_job" ? out.filterReasons : out.matchReasons,
+    ...(extraction.roles.length > 1 ? { roles: extraction.roles.length, fit: out.roleResults.filter((r) => r.fit).length } : {}),
+  });
   return out.status;
 }
 
@@ -116,19 +116,28 @@ export async function processPost(id: number, ctx: Ctx): Promise<string> {
   }
   const e = res.data;
   q.upsertJob.run(
-    id, e.is_job_post ? 1 : 0, e.is_job_seeker ? 1 : 0, e.title, JSON.stringify(e.other_titles), e.company, e.exp_min, e.exp_max,
-    e.location, e.work_mode, e.employment_type, JSON.stringify(e.tech_stack), post.emails, e.apply_url, e.summary,
+    id, e.is_job_post ? 1 : 0, e.is_job_seeker ? 1 : 0, e.company, post.emails, e.apply_url, e.summary, JSON.stringify(e.roles),
     res.provider, res.model, Date.now(),
   );
-  logEvent(id, "llm_extract", { provider: res.provider, model: res.model, is_job_post: e.is_job_post, title: e.title });
+  logEvent(id, "llm_extract", {
+    provider: res.provider, model: res.model, is_job_post: e.is_job_post, roles: e.roles.length, title: e.roles[0]?.title ?? null,
+  });
   return runRules(post, e, ctx);
 }
 
-/** Starts a background run over `new` + `error` posts. Throws if the profile isn't ready. */
-export function startProcessing(limit = 500): RunState {
+/** Posts extracted before per-role support (010); "Re-extract older posts" re-runs them. */
+export const legacyCount = (): number => q.legacy.all().length;
+
+/**
+ * Starts a background run over `new` + `error` posts (and, with reextractLegacy, posts extracted before 010).
+ * Throws if the profile isn't ready.
+ */
+export function startProcessing(limit = 500, opts: { reextractLegacy?: boolean } = {}): RunState {
   if (state.running) return runState();
   const ctx = loadCtx();
-  const ids = (q.pending.all(limit) as { id: number }[]).map((r) => r.id);
+  const pending = (q.pending.all(limit) as { id: number }[]).map((r) => r.id);
+  const legacy = opts.reextractLegacy ? (q.legacy.all() as { id: number }[]).map((r) => r.id) : [];
+  const ids = [...new Set([...pending, ...legacy])].slice(0, limit);
   Object.assign(state, { running: true, startedAt: Date.now(), finishedAt: null, total: ids.length, done: 0, counts: {}, lastError: null, stoppedReason: null });
 
   void (async () => {
@@ -154,6 +163,12 @@ export function startProcessing(limit = 500): RunState {
     }
   })();
   return runState();
+}
+
+/** Re-extract button: the whole pipeline on one post (pre-filter → LLM → rules). Throws LlmBudgetError / profile errors. */
+export async function reprocessOne(id: number): Promise<string> {
+  if (state.running) throw new Error("Wait for the current run to finish");
+  return processPost(id, loadCtx());
 }
 
 /** Re-runs the pre-filter and rules on processed posts, without the LLM. Synchronous. */

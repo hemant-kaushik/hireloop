@@ -1,17 +1,27 @@
 import { useCallback, useEffect, useState } from "react";
-import { postsApi, type Job, type Post, type PostEvent, type PostList } from "../lib/api";
+import { postsApi, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
 import { ProcessBar } from "./ProcessBar";
 
 const POLL_MS = 5000;
 const PAGE = 50;
 
 // Fixed tabs; any other status shows up automatically via counts, with a label from STATUS_LABEL.
+// "flagged" is not a status: it lists posts you marked "Wrong?".
 const TABS: { id: string; label: string }[] = [
   { id: "all", label: "All" },
   { id: "new", label: "New" },
   { id: "matched", label: "Matched" },
   { id: "no_email", label: "Apply manually" },
+  { id: "filtered_out", label: "Filtered out" },
+  { id: "not_job", label: "Not a job" },
+  { id: "flagged", label: "Flagged" },
 ];
+const SORT_BY_SCORE = new Set(["matched", "no_email"]);
+/** Statuses whose card shows the extracted job (others were dropped before or without extraction). */
+const SHOWS_JOB = new Set(["matched", "no_email", "filtered_out"]);
+/** Statuses that can be re-run through the LLM from the card. */
+const CAN_REEXTRACT = new Set(["matched", "no_email", "filtered_out", "not_job", "error"]);
+const DROPPED = new Set(["blocked", "rejected_prefilter", "not_job", "filtered_out", "error"]);
 const STATUS_LABEL: Record<string, string> = {
   filtered_out: "Filtered out",
   not_job: "Not a job",
@@ -21,33 +31,95 @@ const STATUS_LABEL: Record<string, string> = {
   duplicate: "Duplicates",
 };
 
-function expLabel(j: Job): string | null {
+function expLabel(j: Pick<JobRole, "exp_min" | "exp_max">): string | null {
   if (j.exp_min === null && j.exp_max === null) return null;
   if (j.exp_min !== null && j.exp_max !== null) return j.exp_min === j.exp_max ? `${j.exp_min} yrs` : `${j.exp_min}–${j.exp_max} yrs`;
   return j.exp_min !== null ? `${j.exp_min}+ yrs` : `≤${j.exp_max} yrs`;
 }
 
-/** Extracted job (Phase 2): title line, stack, and why it matched or was dropped. */
+const scoreClass = (n: number) => `score ${n >= 70 ? "hi" : n >= 45 ? "mid" : "lo"}`;
+
+/** Job lists (010): one row per role, best role first, with why each role fits or not. */
+function RoleTable({ job }: { job: Job }) {
+  const order = job.roles.map((r, i) => ({ r, i }));
+  if (job.best_role !== null) order.sort((a, b) => (a.i === job.best_role ? -1 : b.i === job.best_role ? 1 : 0));
+  return (
+    <table className="roles small">
+      <thead>
+        <tr>
+          <th>Role</th>
+          <th>Exp</th>
+          <th>Location</th>
+          <th>Fit</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {order.map(({ r, i }) => (
+          <tr key={i} className={i === job.best_role ? "best" : r.fit ? "" : "muted"}>
+            <td>
+              <strong>{r.title ?? "Untitled role"}</strong>
+              {r.company && <span className="muted"> · {r.company}</span>}
+              {r.tech_stack.length > 0 && <div className="muted">{r.tech_stack.join(", ")}</div>}
+            </td>
+            <td>{expLabel(r) ?? "—"}</td>
+            <td>{[r.location, r.work_mode].filter(Boolean).join(" · ") || "—"}</td>
+            <td>
+              {r.fit ? (
+                r.score != null && <span className={scoreClass(r.score)}>{r.score}</span>
+              ) : (
+                <span title={(r.filter_reasons ?? []).join("\n")}>{(r.filter_reasons ?? []).join("; ")}</span>
+              )}
+            </td>
+            <td className="role-links">
+              {r.emails?.map((e) => (
+                <span key={e} className="badge email mono">
+                  {e}
+                </span>
+              ))}
+              {r.apply_url && (
+                <a href={r.apply_url} target="_blank" rel="noreferrer">
+                  Apply
+                </a>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Extracted job (Phase 2): title line, stack, summary, and why it matched or was dropped. */
 function JobSummary({ job, status }: { job: Job; status: string }) {
   if (!job.is_job_post) return null;
-  const facts = [job.company, expLabel(job), [job.location, job.work_mode].filter(Boolean).join(" · ") || null].filter(Boolean);
+  const list = job.roles.length > 1;
+  const facts = [job.company, expLabel(job), [job.location, job.work_mode].filter(Boolean).join(" · ") || null, job.employment_type].filter(Boolean);
   const reasons = status === "filtered_out" ? [] : job.match_reasons;
   return (
     <div className="job">
       <div className="job-title">
-        {job.score !== null && <span className={`score ${job.score >= 70 ? "hi" : job.score >= 45 ? "mid" : "lo"}`}>{job.score}</span>}
-        <strong>{job.title ?? "Untitled role"}</strong>
-        {facts.length > 0 && <span className="muted small"> · {facts.join(" · ")}</span>}
+        {job.score !== null && <span className={scoreClass(job.score)}>{job.score}</span>}
+        <strong>{list && status === "filtered_out" ? `Job list: ${job.roles.length} roles` : (job.title ?? "Untitled role")}</strong>
+        {!list && facts.length > 0 && <span className="muted small"> · {facts.join(" · ")}</span>}
+        {list && status !== "filtered_out" && <span className="muted small"> · best of {job.roles.length} roles</span>}
       </div>
-      {job.other_titles.length > 0 && <div className="small muted">Also: {job.other_titles.join(", ")}</div>}
-      {job.tech_stack.length > 0 && (
-        <div className="chips">
-          {job.tech_stack.map((t) => (
-            <span key={t} className="chip small">
-              {t}
-            </span>
-          ))}
-        </div>
+      {job.summary && <div className="small">{job.summary}</div>}
+      {list ? (
+        <RoleTable job={job} />
+      ) : (
+        <>
+          {job.other_titles.length > 0 && <div className="small muted">Also: {job.other_titles.join(", ")}</div>}
+          {job.tech_stack.length > 0 && (
+            <div className="chips">
+              {job.tech_stack.map((t) => (
+                <span key={t} className="chip small">
+                  {t}
+                </span>
+              ))}
+            </div>
+          )}
+        </>
       )}
       {reasons.length > 0 && <div className="small muted">{reasons.join(" · ")}</div>}
       {job.apply_url && (
@@ -55,7 +127,77 @@ function JobSummary({ job, status }: { job: Job; status: string }) {
           Apply link
         </a>
       )}
+      {job.provider && (
+        <div className="tiny muted">
+          extracted by {job.provider}
+          {job.model ? ` · ${job.model}` : ""}
+          {job.roles.length === 0 ? " · before per-role support: Re-extract for a role breakdown" : ""}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Why a post was dropped. For a job list, the role table already lists each role's reason. */
+function DropReason({ post }: { post: Post }) {
+  if (!DROPPED.has(post.status) || !post.reject_reason) return null;
+  const list = post.status === "filtered_out" && (post.job?.roles.length ?? 0) > 1;
+  const text = list ? post.reject_reason.split("; ")[0] : post.reject_reason;
+  return (
+    <div className={`reason small ${post.status === "error" ? "state-bad" : ""}`}>
+      <strong>{STATUS_LABEL[post.status] ?? post.status}:</strong> {text}
+    </div>
+  );
+}
+
+/** "Wrong?" → note → flag; replay lists flags so you can measure accuracy before changing prompts or rules. */
+function FlagControl({ post, onChange }: { post: Post; onChange: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    await postsApi.flag(post.id, note).catch(() => null);
+    setBusy(false);
+    setOpen(false);
+    setNote("");
+    onChange();
+  };
+  if (post.flag) {
+    return (
+      <div className="flag small">
+        <strong>Flagged as wrong</strong>
+        {post.flag.status !== post.status && <span className="muted"> (was {STATUS_LABEL[post.flag.status] ?? post.flag.status})</span>}
+        {post.flag.note && <>: {post.flag.note}</>}{" "}
+        <button className="linkish" onClick={() => postsApi.unflag(post.id).then(onChange, onChange)}>
+          Remove
+        </button>
+      </div>
+    );
+  }
+  if (!open) {
+    return (
+      <button className="linkish" onClick={() => setOpen(true)} title="This decision looks wrong">
+        Wrong?
+      </button>
+    );
+  }
+  return (
+    <form
+      className="flag-form small"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <input autoFocus value={note} maxLength={1000} placeholder="What's wrong? e.g. this is a recruiter list" onChange={(e) => setNote(e.target.value)} />
+      <button className="btn" disabled={busy}>
+        Flag
+      </button>
+      <button type="button" className="linkish" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
+    </form>
   );
 }
 
@@ -74,10 +216,26 @@ function findOnLinkedIn(p: Post): string {
   return `https://www.linkedin.com/search/results/content/?keywords=${encodeURIComponent(words)}`;
 }
 
-function PostCard({ post }: { post: Post }) {
+function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [events, setEvents] = useState<PostEvent[] | null>(null);
+  const [reextracting, setReextracting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const long = post.text.length > 420;
+
+  const reextract = async () => {
+    setReextracting(true);
+    setActionError(null);
+    try {
+      await postsApi.reextract(post.id);
+      setEvents(null);
+      onChange();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReextracting(false);
+    }
+  };
 
   const toggleLog = async () => {
     if (events) return setEvents(null);
@@ -104,7 +262,8 @@ function PostCard({ post }: { post: Post }) {
         </div>
       </div>
 
-      {post.job && <JobSummary job={post.job} status={post.status} />}
+      <DropReason post={post} />
+      {post.job && SHOWS_JOB.has(post.status) && <JobSummary job={post.job} status={post.status} />}
 
       <div className={`post-text ${expanded || !long ? "" : "collapsed"}`}>{post.text || <em className="muted">No text captured.</em>}</div>
       {long && (
@@ -135,11 +294,18 @@ function PostCard({ post }: { post: Post }) {
         <a href={findOnLinkedIn(post)} target="_blank" rel="noreferrer" title={post.url ? "Open the post" : "No permalink; searches LinkedIn for the post"}>
           {post.url ? "Open post" : "Find post"}
         </a>
+        {CAN_REEXTRACT.has(post.status) && (
+          <button className="linkish" onClick={reextract} disabled={reextracting} title="Run this post through the LLM again (1 call)">
+            {reextracting ? "Re-extracting…" : "Re-extract"}
+          </button>
+        )}
+        {!post.flag && <FlagControl post={post} onChange={onChange} />}
         <button className="linkish" onClick={toggleLog}>
           {events ? "Hide log" : "Log"}
         </button>
       </div>
-      {post.reject_reason && <div className="small muted">Reason: {post.reject_reason}</div>}
+      {post.flag && <FlagControl post={post} onChange={onChange} />}
+      {actionError && <div className="small state-bad">{actionError}</div>}
       {events && (
         <ul className="events small mono">
           {events.length === 0 && <li className="muted">No events.</li>}
@@ -169,7 +335,13 @@ export function PostsPage() {
 
   const load = useCallback(async () => {
     try {
-      const d = await postsApi.list({ status, q: query, limit });
+      const d = await postsApi.list({
+        status: status === "flagged" ? "all" : status,
+        flagged: status === "flagged" ? 1 : undefined,
+        sort: SORT_BY_SCORE.has(status) ? "score" : undefined,
+        q: query,
+        limit,
+      });
       if (!d.ok) throw new Error("API error");
       setData(d);
       setError(null);
@@ -206,7 +378,7 @@ export function PostsPage() {
                 setLimit(PAGE);
               }}
             >
-              {t.label} <span className="count">{t.id === "all" ? allCount : (counts[t.id] ?? 0)}</span>
+              {t.label} <span className="count">{t.id === "all" ? allCount : t.id === "flagged" ? (data?.flagged ?? 0) : (counts[t.id] ?? 0)}</span>
             </button>
           ))}
         </div>
@@ -244,7 +416,7 @@ export function PostsPage() {
         </section>
       )}
 
-      {data?.posts.map((p) => <PostCard key={p.id} post={p} />)}
+      {data?.posts.map((p) => <PostCard key={p.id} post={p} onChange={load} />)}
 
       {data && data.total > data.posts.length && (
         <button className="more" onClick={() => setLimit(limit + PAGE)}>

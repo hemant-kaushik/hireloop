@@ -1,6 +1,6 @@
 // npm run llm:check -w server            → free: list models per provider, confirm the configured one exists
 // npm run llm:check -w server -- --call  → also ONE real extraction call per provider on a DUMMY post
-//                                          (costs one call each; OpenAI is paid). Nothing is written to the DB.
+//                                          (costs one call each). Nothing is written to the DB.
 
 import { config } from "../config.js";
 import { ALL_PROVIDERS } from "../llm/providers.js";
@@ -11,7 +11,6 @@ const doCall = process.argv.includes("--call");
 const HINT: Record<string, RegExp> = {
   gemini: /flash/i,
   groq: /llama|gpt-oss|qwen|kimi/i,
-  openai: /^(gpt-4\.1|gpt-4o|gpt-5)(?!.*(audio|realtime|search|transcribe|tts|image|codex))/i,
   ollama: /./,
 };
 
@@ -59,10 +58,13 @@ for (const name of config.llm.order) {
       continue;
     }
     const e = parsed.data;
-    console.log(
-      `  ✓ live call (${ms} ms): job=${e.is_job_post} title="${e.title}" also=[${e.other_titles.join(", ")}] exp=${e.exp_min}–${e.exp_max} ` +
-        `location="${e.location}" mode=${e.work_mode} stack=[${e.tech_stack.join(", ")}] apply=${e.apply_url}`,
-    );
+    console.log(`  ✓ live call (${ms} ms): job=${e.is_job_post} roles=${e.roles.length} apply=${e.apply_url}`);
+    for (const r of e.roles) {
+      console.log(
+        `      · "${r.title}" exp=${r.exp_min}–${r.exp_max} location="${r.location}" mode=${r.work_mode} ` +
+          `stack=[${r.tech_stack.join(", ")}] emails=[${r.email_refs.join(",")}] apply=${r.apply_url}`,
+      );
+    }
   } catch (err) {
     problems++;
     console.log(`✗ ${name}: ${err instanceof Error ? err.message : String(err)}`);

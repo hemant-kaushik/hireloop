@@ -131,41 +131,6 @@ export const groq: Provider = {
   },
 };
 
-/** OpenAI (paid API). Chat Completions + JSON mode. No temperature: some newer models accept only the default. */
-export const openai: Provider = {
-  name: "openai",
-  get model() {
-    return config.llm.openai.model;
-  },
-  get rpm() {
-    return config.llm.openai.rpm;
-  },
-  configured: () => !!config.llm.openai.apiKey,
-  async call({ system, prompt }) {
-    const data = (await request("openai", "https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.llm.openai.apiKey}` },
-      body: JSON.stringify({
-        model: config.llm.openai.model,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: prompt },
-        ],
-      }),
-    })) as { choices?: { message?: { content?: string } }[] };
-    const text = data.choices?.[0]?.message?.content;
-    if (!text) throw new ProviderError("bad_response", "openai: empty reply");
-    return text;
-  },
-  async listModels() {
-    const data = (await request("openai", "https://api.openai.com/v1/models", {
-      headers: { Authorization: `Bearer ${config.llm.openai.apiKey}` },
-    })) as { data?: { id: string }[] };
-    return (data.data ?? []).map((m) => m.id);
-  },
-};
-
 export const ollama: Provider = {
   name: "ollama",
   get model() {
@@ -200,4 +165,4 @@ export const ollama: Provider = {
   },
 };
 
-export const ALL_PROVIDERS: Record<string, Provider> = { gemini, groq, openai, ollama };
+export const ALL_PROVIDERS: Record<string, Provider> = { gemini, groq, ollama };

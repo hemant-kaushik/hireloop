@@ -125,3 +125,23 @@ h2 { font-size: 1.05rem; }
 .badge.status-matched { color: var(--ok); border-color: var(--ok); }
 .badge.status-no_email { color: var(--warn); border-color: var(--warn); }
 .badge.status-error { color: var(--bad); border-color: var(--bad); }
+
+/* ---- 010: job lists, drop reasons, flags ---- */
+.tiny { font-size: 11px; }
+.reason { padding: 6px 10px; border-radius: 6px; background: var(--bg); }
+table.roles { width: 100%; border-collapse: collapse; margin: 4px 0; }
+table.roles th { text-align: left; font-weight: 600; opacity: 0.7; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+table.roles td { padding: 4px 6px; vertical-align: top; border-bottom: 1px solid var(--line); }
+table.roles tr.best td { background: rgba(46, 160, 67, 0.08); }
+table.roles tr.best td:first-child { box-shadow: inset 3px 0 0 rgb(46, 160, 67); }
+table.roles .role-links { white-space: nowrap; text-align: right; }
+table.roles .role-links > * + * { margin-left: 6px; }
+.flag { padding: 4px 8px; border-left: 3px solid #d29922; background: rgba(210, 153, 34, 0.08); }
+.flag-form { display: flex; gap: 6px; align-items: center; }
+.flag-form input { flex: 1; min-width: 0; }
+@media (max-width: 640px) {
+  table.roles thead { display: none; }
+  table.roles tr { display: block; padding: 4px 0; border-bottom: 1px solid var(--line); }
+  table.roles td { display: inline-block; border: 0; padding: 2px 6px; }
+  table.roles .role-links { text-align: left; }
+}
