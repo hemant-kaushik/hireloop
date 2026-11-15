@@ -90,7 +90,7 @@ test("Process: every post ends in the expected status, with a reason", async () 
 test("only the LLM-worthy posts reached the LLM, with emails masked", () => {
   assert.equal(seenPrompts.length, 5); // match, noEmail, seeker, senior, flaky (gate dropped 3)
   for (const p of seenPrompts) assert.ok(!/@acme\.example|@big\.example/.test(p), "no raw emails sent");
-  assert.ok(seenPrompts.some((p) => p.includes("Send CV to [EMAIL]")));
+  assert.ok(seenPrompts.some((p) => p.includes("Send CV to [EMAIL1]")));
   assert.ok(seenPrompts.every((p) => !p.includes("HR One")), "author name is not sent");
 });
 

@@ -4,12 +4,16 @@ import { processApi, type RunState } from "../lib/api";
 /** Process (LLM) and Re-apply rules (no LLM) buttons, with live progress. */
 export function ProcessBar({ pending, onChange }: { pending: number; onChange: () => void }) {
   const [state, setState] = useState<RunState | null>(null);
+  const [legacy, setLegacy] = useState(0); // posts extracted before per-role support (010)
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const poll = useCallback(async () => {
     const r = await processApi.status().catch(() => null);
-    if (r) setState(r.state);
+    if (r) {
+      setState(r.state);
+      setLegacy(r.legacy ?? 0);
+    }
     return r?.state ?? null;
   }, []);
 
@@ -31,11 +35,11 @@ export function ProcessBar({ pending, onChange }: { pending: number; onChange: (
     return () => clearInterval(id);
   }, [state?.running, poll, onChange]);
 
-  const start = async () => {
+  const start = async (reextractLegacy = false) => {
     setError(null);
     setMessage(null);
     try {
-      const r = await processApi.start();
+      const r = await processApi.start({ reextract_legacy: reextractLegacy });
       setState(r.state);
       if (r.state.total === 0) setMessage("Nothing to process.");
     } catch (err) {
@@ -50,6 +54,7 @@ export function ProcessBar({ pending, onChange }: { pending: number; onChange: (
       const parts = Object.entries(r.counts).map(([k, v]) => `${v} ${k.replace(/_/g, " ")}`);
       setMessage(`Re-applied rules to ${r.total} posts (no LLM calls)${parts.length ? `: ${parts.join(", ")}` : ""}.`);
       onChange();
+      poll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -59,12 +64,21 @@ export function ProcessBar({ pending, onChange }: { pending: number; onChange: (
   return (
     <section className="card process">
       <div className="process-row">
-        <button className="btn primary" onClick={start} disabled={running || pending === 0}>
+        <button className="btn primary" onClick={() => start()} disabled={running || pending === 0}>
           {running ? `Processing ${state!.done}/${state!.total}…` : `Process ${pending} post${pending === 1 ? "" : "s"}`}
         </button>
         <button className="btn" onClick={reapply} disabled={running} title="After editing preferences.yaml: re-check processed posts without calling the LLM">
           Re-apply rules
         </button>
+        {legacy > 0 && !running && (
+          <button
+            className="btn"
+            onClick={() => start(true)}
+            title="These were extracted before job lists were split into roles. Runs them through the LLM again (1 call each)."
+          >
+            Re-extract {legacy} older post{legacy === 1 ? "" : "s"}
+          </button>
+        )}
         <span className="muted small">New and failed posts. The LLM is used only for posts that pass the free pre-filter.</span>
       </div>
       {running && (

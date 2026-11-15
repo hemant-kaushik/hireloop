@@ -5,7 +5,7 @@
 // © 2025 LinkedIn Feed Email Extractor Contributors), keeping their regexes and exceptions.
 // Changes: plurals in the internship rule ("interns" was missed); curly apostrophes normalized;
 // the job-seeker exception also accepts recruiter/job-list wording; each rule has an id so it can be switched off via preferences.yaml `disable_rules`,
-// and a hiring-signal gate + block_authors run first.
+// and a hiring-signal gate + block_authors run first. The internship rule skips job lists (010).
 
 import { hasPhrase } from "../lib/match.js";
 
@@ -55,6 +55,22 @@ const STAFFING_PATTERN = /\b(empanelment|recruitment agency|staffing (company|ag
 
 type RuleHit = { rule: RuleId; reason: string } | null;
 
+// HireLoop (010): job-list posts ("1️⃣ Full Stack – Noida … 2️⃣ QA Intern – Pune …"). One internship line in a
+// list must not drop the whole post, so the `internship` rule skips lists; the rules drop internship roles one by one.
+const LIST_ITEM = [
+  /^\d{1,2}\uFE0F?\u20E3/u, // 1️⃣ keycap numbers
+  /^[•●▪◦‣]/u, // bullets
+  /^(?:\p{Extended_Pictographic}\uFE0F?\s*)?\d{1,2}\s*[.)–—-]\s/u, // "1. …", "🔹 2) …", "3 – …"
+  /^📍/u, // one location line per listed job
+  /^apply\b/i, // one "Apply: <link>" line per listed job
+];
+
+/** True if the post lists 3+ jobs (any one marker type on 3+ lines). */
+export function isJobList(text: string): boolean {
+  const lines = text.split("\n").map((l) => l.trim());
+  return LIST_ITEM.some((re) => lines.filter((l) => re.test(l)).length >= 3);
+}
+
 /** Port of checkLocation(): first matching rule wins, in the friend's order. */
 /** LinkedIn uses curly apostrophes ("We’re hiring"); the ported regexes expect straight ones. */
 const straightQuotes = (t: string) => t.replace(/[\u2018\u2019\u02BC]/g, "'");
@@ -102,7 +118,7 @@ export function checkRules(rawText: string, disabled: ReadonlySet<string> = new 
     }
   }
 
-  if (on("internship")) {
+  if (on("internship") && !isJobList(text)) {
     const m = text.match(INTERNSHIP_PATTERN);
     if (m) {
       const word = m[0].toLowerCase();
