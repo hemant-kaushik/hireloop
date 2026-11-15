@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { db } from "../db/index.js";
-import { eventsForPost } from "../lib/events.js";
+import { eventsForPost, logEvent } from "../lib/events.js";
+import { LlmBudgetError } from "../llm/gateway.js";
+import { reprocessOne } from "../pipeline/process.js";
 
 type PostRow = Record<string, unknown> & { emails: string };
 
@@ -11,25 +13,46 @@ const toApi = (r: PostRow) => ({ ...r, emails: JSON.parse(r.emails) as string[] 
 
 type JobRow = Record<string, unknown> & { post_id: number };
 const JSON_COLS = ["other_titles", "tech_stack", "emails", "match_reasons", "filter_reasons"];
+const inList = (ids: number[]) => ids.map(() => "?").join(",");
 
-/** Extracted job rows (Phase 2) for these posts, JSON columns parsed. */
+/**
+ * Extracted job rows (Phase 2) for these posts, JSON columns parsed. `roles` is each extracted role merged with its
+ * rules result (fit, score, reasons, emails). Pre-010 rows have no roles; the UI shows their flat fields.
+ */
 function jobsFor(ids: number[]): Map<number, Record<string, unknown>> {
   if (!ids.length) return new Map();
-  const rows = db.prepare(`SELECT * FROM jobs WHERE post_id IN (${ids.map(() => "?").join(",")})`).all(...ids) as JobRow[];
+  const rows = db.prepare(`SELECT * FROM jobs WHERE post_id IN (${inList(ids)})`).all(...ids) as JobRow[];
   return new Map(
     rows.map((j) => {
-      const out: Record<string, unknown> = { ...j, is_job_post: !!j.is_job_post, is_job_seeker: !!j.is_job_seeker };
+      const { role_results, ...rest } = j;
+      const out: Record<string, unknown> = { ...rest, is_job_post: !!j.is_job_post, is_job_seeker: !!j.is_job_seeker };
       for (const c of JSON_COLS) out[c] = JSON.parse(j[c] as string);
+      const results = JSON.parse(role_results as string) as Record<string, unknown>[];
+      out.roles = (JSON.parse(j.roles as string) as Record<string, unknown>[]).map((r, i) => ({ ...r, ...(results[i] ?? {}) }));
       return [j.post_id, out];
     }),
   );
 }
 
+type FlagRow = { post_id: number; note: string; status: string; reason: string | null; created_at: number };
+function flagsFor(ids: number[]): Map<number, Omit<FlagRow, "post_id">> {
+  if (!ids.length) return new Map();
+  const rows = db.prepare(`SELECT * FROM flags WHERE post_id IN (${inList(ids)})`).all(...ids) as FlagRow[];
+  return new Map(rows.map(({ post_id, ...f }) => [post_id, f]));
+}
+
+const withDetails = (rows: PostRow[]) => {
+  const ids = rows.map((r) => r.id as number);
+  const jobs = jobsFor(ids);
+  const flags = flagsFor(ids);
+  return rows.map((r) => ({ ...toApi(r), job: jobs.get(r.id as number) ?? null, flag: flags.get(r.id as number) ?? null }));
+};
+
 export const postsRouter = Router();
 
 /**
- * GET /api/posts?status=all|new|duplicate|…&q=text&limit=50&offset=0
- * status=all (default) means every post except duplicates.
+ * GET /api/posts?status=all|new|duplicate|…&q=text&flagged=1&sort=recent|score&limit=50&offset=0
+ * status=all (default) means every post except duplicates. sort=score: best job score first.
  */
 postsRouter.get("/", (req, res) => {
   const status = typeof req.query.status === "string" ? req.query.status : "all";
@@ -44,6 +67,7 @@ postsRouter.get("/", (req, res) => {
     where.push("status = ?");
     params.push(status);
   }
+  if (req.query.flagged === "1") where.push("id IN (SELECT post_id FROM flags)");
   if (search) {
     where.push("(text LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR author_headline LIKE ? ESCAPE '\\')");
     const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -51,9 +75,11 @@ postsRouter.get("/", (req, res) => {
   }
   const whereSql = `WHERE ${where.join(" AND ")}`;
 
-  const rows = db
-    .prepare(`SELECT ${COLUMNS} FROM posts ${whereSql} ORDER BY seen_at DESC, id DESC LIMIT ? OFFSET ?`)
-    .all(...params, limit, offset) as PostRow[];
+  const order =
+    req.query.sort === "score"
+      ? "ORDER BY (SELECT score FROM jobs WHERE post_id = posts.id) DESC NULLS LAST, seen_at DESC, id DESC"
+      : "ORDER BY seen_at DESC, id DESC";
+  const rows = db.prepare(`SELECT ${COLUMNS} FROM posts ${whereSql} ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as PostRow[];
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM posts ${whereSql}`).get(...params) as { total: number };
   const counts = Object.fromEntries(
     (db.prepare("SELECT status, COUNT(*) AS n FROM posts GROUP BY status").all() as { status: string; n: number }[]).map(
@@ -61,8 +87,8 @@ postsRouter.get("/", (req, res) => {
     ),
   );
 
-  const jobs = jobsFor(rows.map((r) => r.id as number));
-  res.json({ ok: true, posts: rows.map((r) => ({ ...toApi(r), job: jobs.get(r.id as number) ?? null })), total, limit, offset, counts });
+  const { flagged } = db.prepare("SELECT COUNT(*) AS flagged FROM flags").get() as { flagged: number };
+  res.json({ ok: true, posts: withDetails(rows), total, limit, offset, counts, flagged });
 });
 
 /** GET /api/posts/:id → the post with its full text and its event log. */
@@ -73,5 +99,54 @@ postsRouter.get("/:id", (req, res) => {
     res.status(404).json({ ok: false, error: "Post not found" });
     return;
   }
-  res.json({ ok: true, post: { ...toApi(row), job: jobsFor([id]).get(id) ?? null }, events: eventsForPost(id) });
+  res.json({ ok: true, post: withDetails([row])[0], events: eventsForPost(id) });
+});
+
+const postStatus = (id: number) =>
+  Number.isInteger(id) ? (db.prepare("SELECT status, reject_reason FROM posts WHERE id = ?").get(id) as { status: string; reject_reason: string | null } | undefined) : undefined;
+
+/** POST /api/posts/:id/reextract — pre-filter → LLM → rules on this one post (1 LLM call). Waits for the result. */
+postsRouter.post("/:id/reextract", async (req, res) => {
+  const id = Number(req.params.id);
+  const p = postStatus(id);
+  if (!p) {
+    res.status(404).json({ ok: false, error: "Post not found" });
+    return;
+  }
+  if (p.status === "duplicate") {
+    res.status(400).json({ ok: false, error: "Duplicates are not processed" });
+    return;
+  }
+  try {
+    const status = await reprocessOne(id);
+    res.json({ ok: true, status });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/finish/.test(msg) ? 409 : err instanceof LlmBudgetError ? 429 : 400).json({ ok: false, error: msg });
+  }
+});
+
+/** PUT /api/posts/:id/flag { note } — "this decision is wrong". Kept with the status/reason at the time. */
+postsRouter.put("/:id/flag", (req, res) => {
+  const id = Number(req.params.id);
+  const p = postStatus(id);
+  if (!p) {
+    res.status(404).json({ ok: false, error: "Post not found" });
+    return;
+  }
+  const raw = (req.body as { note?: unknown } | undefined)?.note;
+  const note = typeof raw === "string" ? raw.trim().slice(0, 1000) : "";
+  db.prepare(
+    `INSERT INTO flags (post_id, note, status, reason, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(post_id) DO UPDATE SET note = excluded.note, status = excluded.status, reason = excluded.reason, created_at = excluded.created_at`,
+  ).run(id, note, p.status, p.reject_reason, Date.now());
+  logEvent(id, "user_flag", { note, status: p.status, reason: p.reject_reason });
+  res.json({ ok: true });
+});
+
+postsRouter.delete("/:id/flag", (req, res) => {
+  const id = Number(req.params.id);
+  const { changes } = db.prepare("DELETE FROM flags WHERE post_id = ?").run(id);
+  if (changes) logEvent(id, "user_unflag", {});
+  res.json({ ok: true, removed: Number(changes) });
 });

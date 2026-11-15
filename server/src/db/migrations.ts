@@ -84,4 +84,20 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_llm_calls_at ON llm_calls(at DESC);
   `,
+
+  // v4 — per-role extraction, "Wrong?" flags (010)
+  `
+  ALTER TABLE jobs ADD COLUMN roles TEXT NOT NULL DEFAULT '[]';         -- JSON: roles as extracted (job lists have many)
+  ALTER TABLE jobs ADD COLUMN role_results TEXT NOT NULL DEFAULT '[]';  -- JSON: per role fit/score/reasons/emails (rules output)
+  ALTER TABLE jobs ADD COLUMN best_role INTEGER;                        -- index into roles; the flat columns hold this role
+  ALTER TABLE jobs ADD COLUMN extract_version INTEGER NOT NULL DEFAULT 1; -- 1 = before 010 (one role per post), 2 = per-role
+
+  CREATE TABLE flags (
+    post_id     INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+    note        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL,                   -- post status when flagged
+    reason      TEXT,                            -- reject_reason when flagged
+    created_at  INTEGER NOT NULL
+  );
+  `,
 ];

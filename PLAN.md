@@ -83,7 +83,7 @@ That's about 23 LLM calls per session, well within free quotas. Matching posts w
 | **Popup** (`extension/popup.html`) | Shows server status, captured / delivered / queued counts, a pause switch. | So you can see capture is working without opening anything. |
 | **Ingest API** (`POST /api/ingest`) | Stores posts by key (URN or `ck:` hash). Same key with longer text → update. Same text + same author under a new key → ignored. Same text, different author → `duplicate`. Every decision goes to `events`. Returns right away. | The extension never waits on an LLM. Accept fast, process later. |
 | **Stage 1 · Keyword gate** | Regex for hiring signals (hiring, opening, vacancy, JD, send your CV, DM me, email address…). | Free and instant. Keeps you on the free tier. |
-| **Stage 2 · Classify + extract** | One LLM call → JSON: `is_job_post, role, company, exp_min, exp_max, location, work_mode, tech_stack[], emails[], apply_url, summary`. Zod-validated. | One call instead of two halves quota use. **Safety rule:** keep an email only if it appears literally in the post text. |
+| **Stage 2 · Classify + extract** | One LLM call → JSON: `is_job_post, is_job_seeker, company, summary, roles[]`; each role has `title, exp_min, exp_max, location, work_mode, tech_stack[], apply_url, email_refs` (job lists have many roles, 010). Zod-validated. | One call instead of two halves quota use. **Safety rule:** emails come only from the server's regex; the LLM sees numbered `[EMAILn]` placeholders and links are kept only if they appear in the post. |
 | **Stage 3 · Filter + score** | Plain code reads `preferences.yaml`: roles, years vs. required range, locations, must-have / avoid keywords. Score = stack overlap with your skills, plus reasons. | Predictable, free, and you can see exactly why a post was dropped. |
 | **Stage 4 · Draft email** | Prompt = `profile.md` + extracted job + style rules (under 150 words, plain text, name 2–3 matching skills, one clear ask, no invented experience). | Runs only on the few posts worth sending, so it can use the better model. |
 | **LLM gateway** | `generateJSON(prompt, schema)`: Gemini → Groq → Ollama fallback, token-bucket rate limiter, one retry on invalid JSON. | Providers are interchangeable, so a quota cut never stops the job search. |
@@ -111,8 +111,7 @@ LinkedIn now serves a server-driven UI with **hashed class names, no `data-urn`,
 | Config parsing | `yaml` | free | Reads `preferences.yaml`. |
 | Validation | Zod | free | Rejects malformed LLM JSON (phase 2). |
 | LLM primary | Google Gemini API (Flash-Lite to extract, Flash to draft) | free tier | Native JSON output. AI Studio key, no card needed. |
-| LLM paid fallback | OpenAI (`gpt-4.1-mini`) | paid | Optional third provider, used only when the free ones fail (009). |
-| LLM fallback | Groq (Llama 3.3 70B / gpt-oss-120b) | free tier | Fast, separate quota. |
+| LLM fallback | Groq (`openai/gpt-oss-120b`, an open-weights model hosted by Groq) | free tier | Fast, separate quota. |
 | LLM offline | Ollama + 7–8B model (optional) | free | No limits if you have ~8 GB of RAM free. |
 | Email | Nodemailer + Gmail SMTP + App Password | free | Sends from your real address. Needs 2-step verification. |
 
@@ -163,6 +162,10 @@ jobs      post_id UNIQUE, is_job_post, title, company, exp_min, exp_max,
           location, work_mode, tech_stack(json), emails(json), apply_url,
           summary, score (0–100), match_reasons(json), filter_reasons(json),
           provider, model, extracted_at                          ← phase 2
+          roles(json), role_results(json), best_role, extract_version
+                                     ← v4 (010): the flat fields hold the best role
+
+flags     post_id UNIQUE, note, status, reason, created_at       ← v4: "Wrong?" flags
 
 drafts    job_id, to_email, subject, body, status, approved_at,
           sent_at, message_id, error                             ← phase 3
@@ -217,12 +220,12 @@ The goal is a job in 2 months, not a finished tool. Have it sending real emails 
 - `POST /api/ingest` with URN + text-hash dedupe. React page listing captured posts.
 - **Done when:** you scroll for 2 minutes and see every visible post in the React app exactly once.
 
-### Phase 2 — Understand + filter + score (days 4–6)
-Decisions from the owner's answers are recorded in `docs/006-phase-2-plan.md`. Built in three changes:
+### Phase 2 — Understand + filter + score (days 4–6) ✅ built (docs 006–010)
+Decisions from the owner's answers are recorded in `docs/006-phase-2-plan.md` and `docs/010-per-role-ui-and-replay.md`. Built in four changes (plus 011, which removed the paid OpenAI provider):
 
 **007 — Keyword gate + LLM gateway** ✅ built
 - `block_authors` check, then a keyword gate (free regex): needs a hiring signal; then the friend's rules (f2f, non_india, local_only, internship, job_seeker, low_salary, staffing; each can be switched off with `disable_rules`); drops job-seeker posts ("#OpenToWork", "looking for a job" without a hiring signal). Reason logged.
-- LLM gateway `generateJSON(prompt, zodSchema)`: Gemini → Groq → OpenAI (paid, last) → Ollama (optional, off by default). Token-bucket rate limiter per provider, one retry on invalid JSON, daily call budget. Model names live in `server/.env`; current free-tier models and limits are checked when this is built.
+- LLM gateway `generateJSON(prompt, zodSchema)`: Gemini → Groq → Ollama (optional, off by default). Token-bucket rate limiter per provider, one retry on invalid JSON, daily call budget. Model names live in `server/.env`; current free-tier models and limits are checked when this is built.
 - **Privacy:** only the post text goes to the LLM, with emails and phone numbers masked (`[EMAIL]`, `[PHONE]`). No author name and no profile in Phase 2. Emails come from the server's regex, never from the LLM.
 
 **008 — Extract + filter + score** ✅ built (live LLM run pending keys)
@@ -237,17 +240,19 @@ Decisions from the owner's answers are recorded in `docs/006-phase-2-plan.md`. B
 - Score 0–100 = stack overlap 50 + role 20 + experience fit 20 + location 10 (half credit when not stated). Weights in one config object.
 - Matched with an email → `matched`. Matched without an email → `no_email` (Apply manually list, with the job card link if there is one).
 
-**009 — OpenAI provider + verified models** ✅ built
-- OpenAI added as a third provider (paid, so last in the order). Defaults verified with live calls: Gemini `gemini-3.5-flash-lite`, Groq `openai/gpt-oss-120b`, OpenAI `gpt-4.1-mini`. `llm:check -- --call` makes one test call per provider.
+**009 — Verified models** ✅ built
+- Defaults verified with live calls: Gemini `gemini-3.5-flash-lite`, Groq `openai/gpt-oss-120b`. `llm:check -- --call` makes one test call per provider. (009 also added a paid OpenAI provider; removed in 011 at the owner's request.)
 
-**010 — UI + replay**
-- Post cards show the extracted job, score and reasons; tabs for Matched, Apply manually, Filtered out, Not a job; Reprocess button.
-- Tests use **dummy posts only** (about 30 synthetic posts covering each rule and edge case). Optional `npm run replay` reads your local DB read-only and prints a report without copying posts anywhere.
+**010 — Per-role extraction + review UI + replay** ✅ built
+- Found on the first real run: job-list posts (one post, many roles) were dropped because of one line ("(Intern)", "sales"), or judged on one role. Now the LLM returns `roles[]` (each with its own experience, location, stack, apply link and `email_refs` to numbered `[EMAILn]` placeholders), the rules check every role, and the post is kept if **any** role fits; the best fitting role (preferring one with an email) fills the job's main fields. The internship pre-filter skips job lists; internship roles are dropped one by one.
+- Prompt: recruiter posts and job lists are job posts even when they open with "Looking for a new opportunity?".
+- UI: tabs Matched / Apply manually (sorted by score) / Filtered out / Not a job / Flagged; role table for lists; drop reason at the top of the card; **Re-extract** (one post) and **Wrong?** flag per card; "Re-extract older posts" for pre-010 rows.
+- Tests use **dummy posts only** (34-post synthetic suite covering each rule and edge case). `npm run replay` reads your local DB read-only and prints funnel, reasons, LLM usage, flags and a what-if for the current preferences, without copying posts anywhere.
 
 - **Done when:** job posts show correct fields, and every dropped post shows a reason you agree with.
 
 ### Phase 3 — Draft + review + send (days 7–10)
-- Email drafting prompt from profile + extracted job.
+- Email drafting prompt from profile + extracted job. For a job list, draft for the best role and send to that role's email (`role_results[best_role].emails`).
 - Review page: summary, post link, editable draft, Approve / Reject / Regenerate. Apply manually tab.
 - Nodemailer + Gmail SMTP, resume attached, throttled queue, daily cap, contacts dedupe.
 - **Dry-run first:** everything goes to your own address until you switch it off.
