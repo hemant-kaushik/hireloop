@@ -1,10 +1,12 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import "./db/index.js"; // opens the DB and runs migrations
+import { draftsRouter } from "./routes/drafts.js";
 import { healthRouter } from "./routes/health.js";
 import { ingestRouter } from "./routes/ingest.js";
 import { postsRouter } from "./routes/posts.js";
 import { processRouter } from "./routes/process.js";
 import { profileRouter } from "./routes/profile.js";
+import { sendRouter } from "./routes/send.js";
 
 /**
  * Browsers attach an Origin header. Only the extension and pages on this machine may call the API,
@@ -36,6 +38,8 @@ export function createApp() {
   app.use("/api/ingest", ingestRouter);
   app.use("/api/posts", postsRouter);
   app.use("/api/process", processRouter);
+  app.use("/api/drafts", draftsRouter);
+  app.use("/api/send", sendRouter);
 
   // Unknown API route → JSON 404 (not Express's HTML page)
   app.use("/api", (req, res) => {

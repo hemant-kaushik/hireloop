@@ -33,3 +33,6 @@ send:
   gap_seconds: [60, 120]     # random wait between emails
   recontact_after_days: 30   # never email the same address again within this many days
   dry_run: true              # true = every email goes to YOUR address instead of HR
+  days: [mon, tue, wed, thu, fri]   # send only on these days…
+  hours: ["09:30", "18:30"]         # …between these times (quoted)…
+  timezone: Asia/Kolkata            # …in this time zone. Approved emails wait in the queue outside it.

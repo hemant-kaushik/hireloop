@@ -10,13 +10,13 @@ Scroll feed → Extension captures → Server filters → Summary + draft → Yo
 
 ### The user flow
 
-1. **One time:** fill in `profile/profile.md` (who you are), `profile/preferences.yaml` (filters + sending limits), and drop in `profile/resume.pdf`.
+1. **One time:** fill in `profile/profile.md` (who you are), `profile/preferences.yaml` (filters + sending limits), and `profile/email.yaml` (your resume Drive links + email template).
 2. Run `npm run dev` (starts the Express API and the React UI).
 3. Open LinkedIn. The extension captures every post that appears on screen and sends it to the server.
 4. The server keeps only hiring posts, then only the ones that match your filters.
 5. For each match it extracts a summary (title, experience, tech stack, HR email, location…) and writes an email draft.
 6. You review the summary and draft in the React app, then edit, approve or reject.
-7. Approved emails are sent to the email address found in the post, with your resume attached.
+7. Approved emails are sent to the email address found in the post, with a link to the resume that fits the role (no attachment; owner's choice in 012).
 
 ---
 
@@ -108,9 +108,9 @@ LinkedIn now serves a server-driven UI with **hashed class names, no `data-urn`,
 | Backend | Node.js + Express + TypeScript (`tsx` in dev) | free | Chosen stack. Owns API, pipeline, secrets, sender. |
 | Frontend | React + TypeScript + Vite | free | Chosen stack. Vite proxies `/api` to Express. |
 | Database | SQLite via built-in `node:sqlite` | free | Ships with Node ≥ 22.13, nothing native to compile. |
-| Config parsing | `yaml` | free | Reads `preferences.yaml`. |
+| Config parsing | `yaml` | free | Reads `preferences.yaml` and `email.yaml`. |
 | Validation | Zod | free | Rejects malformed LLM JSON (phase 2). |
-| LLM primary | Google Gemini API (Flash-Lite to extract, Flash to draft) | free tier | Native JSON output. AI Studio key, no card needed. |
+| LLM primary | Google Gemini API (one Flash-Lite model extracts and drafts) | free tier | Native JSON output. AI Studio key, no card needed. |
 | LLM fallback | Groq (`openai/gpt-oss-120b`, an open-weights model hosted by Groq) | free tier | Fast, separate quota. |
 | LLM offline | Ollama + 7–8B model (optional) | free | No limits if you have ~8 GB of RAM free. |
 | Email | Nodemailer + Gmail SMTP + App Password | free | Sends from your real address. Needs 2-step verification. |
@@ -167,10 +167,19 @@ jobs      post_id UNIQUE, is_job_post, title, company, exp_min, exp_max,
 
 flags     post_id UNIQUE, note, status, reason, created_at       ← v4: "Wrong?" flags
 
-drafts    job_id, to_email, subject, body, status, approved_at,
-          sent_at, message_id, error                             ← phase 3
+drafts    id, post_id + role_index UNIQUE, role_title, to_email, subject, body,
+          status (drafted|approved|rejected|skipped; 013 adds sending states),
+          skip_reason, resume, hr_name, parts(json: LLM intro/highlights),
+          warnings(json), edited, hint, provider, model, created_at,
+          updated_at, approved_at, sent_at, message_id, error    ← v5 (012)
 
-contacts  email UNIQUE, last_contacted_at, times_contacted       ← phase 3
+contacts  email PK, last_contacted_at, times_contacted           ← v5; written by the sender (013)
+          drafts.attempts, drafts.retry_at                       ← v6 (013)
+
+notes     post_id PK, body, resume, parts, warnings, hint,
+          provider, model, created_at, updated_at, applied_at    ← v6: Apply-manually notes
+
+app_state key PK, value                                          ← v6: send pause flag
 
 events    id, at, post_id, type, data(json)
 ```
@@ -184,9 +193,15 @@ new ─┬─► duplicate                 (same text, other author)
      ├─► not_job                   (LLM: not a job post)
      ├─► filtered_out              (your rules; reason stored)
      ├─► error                     (all LLM providers failed; retried later)
-     └─► matched ─┬─► no_email  (→ Apply manually list, with job card link if any)
-                  └─► drafted ─► approved ─► sent | failed
-                                └► rejected
+     ├─► matched                   (has an email → gets a draft)
+     └─► no_email                  (→ Apply manually list, with job card link if any)
+
+Draft status (drafts table; the post stays `matched`)
+skipped                            (address emailed/approved within recontact_after_days; no LLM call)
+drafted ─┬─► approved ─► sending ─┬─► sent         (real; contacts updated)
+         │                         ├─► test_sent    (dry run, to you; "Send for real" → approved)
+         │                         └─► failed       ("Retry" → approved)
+         └─► rejected               (approved/rejected/failed/test_sent → "Back to review" → drafted)
 ```
 
 **`preferences.yaml` shape**
@@ -204,6 +219,9 @@ send:
   gap_seconds: [60, 120]
   recontact_after_days: 30
   dry_run: true
+  days: [mon, tue, wed, thu, fri]   # send window (013)
+  hours: ["09:30", "18:30"]
+  timezone: Asia/Kolkata
 ```
 
 ---
@@ -252,10 +270,26 @@ Decisions from the owner's answers are recorded in `docs/006-phase-2-plan.md` an
 - **Done when:** job posts show correct fields, and every dropped post shows a reason you agree with.
 
 ### Phase 3 — Draft + review + send (days 7–10)
-- Email drafting prompt from profile + extracted job. For a job list, draft for the best role and send to that role's email (`role_results[best_role].emails`).
-- Review page: summary, post link, editable draft, Approve / Reject / Regenerate. Apply manually tab.
-- Nodemailer + Gmail SMTP, resume attached, throttled queue, daily cap, contacts dedupe.
-- **Dry-run first:** everything goes to your own address until you switch it off.
+Owner decisions are in `docs/012-drafts-and-review.md`.
+
+**012 — Drafts + review page** ✅ built
+- **Template:** `profile/email.yaml` holds the owner's own email format with `{{placeholders}}`, several resumes as Google Drive **links** (no PDF attachment), each with `match` words, and the signature title.
+- **What the LLM writes:** only `{{intro}}` and `{{highlights}}`. It sees `profile.md` without Contact and with the name masked, plus the role's extracted facts; never the post, author or emails.
+- **What the app fills in:** the greeting (author's first name or "there"), the resume link (best `match`), and the signature (from profile.md Contact).
+- **Claim check:** stack terms and numbers not in profile.md are flagged on the card.
+- **When drafts are made:** automatically at the end of every Process run, for each Matched post (best role, that role's own email). A job list's other fitting roles can be drafted one by one if their address differs.
+- **Re-contact rule:** an address emailed or approved within `recontact_after_days` → `skipped`, with no LLM call; Approve re-checks it.
+- **Drafts page:** To review / Approved / Skipped / Rejected. Edit To, resume, subject and body; Approve / Reject / Regenerate (with a hint) / Back to review.
+
+**013 — Send + Apply-manually notes** ✅ built (live Gmail send pending the owner's app password)
+- **Sending:** Nodemailer → Gmail SMTP (465/TLS) with an app password, From = the profile.md address (must equal `GMAIL_USER`, else blocked).
+  - Approve = queued. A 15 s tick sends one email at a time, only Mon–Fri 09:30–18:30 IST (`send.days/hours/timezone`), under `daily_cap`, and a random `gap_seconds` apart.
+  - The re-contact rule is re-checked just before sending. **Pause** is kept in the DB.
+- **Dry run** (`dry_run: true`): emails go to the owner as `[DRY RUN → hr@…]` and the draft becomes `test_sent` (final). **Send for real** re-queues it.
+- **Real send:** `sent` + `contacts` updated (Gmail keeps it in Sent).
+- **Failures:** wrong password / Gmail quota → paused; network/4xx → retry in 5 min (3 tries); other 5xx → `failed` (Retry button).
+- **Never twice:** a draft found `sending` at startup becomes `failed` ("check your Sent folder"), never resent.
+- **Apply manually:** **Write note** (on click, 1 LLM call) → 2–3 sentences + the best-fit resume link, editable, Copy, Regenerate, **Mark applied**.
 - **Done when:** the first real approved email arrives and appears in your Gmail Sent folder.
 
 ### Phase 4 — Friendlier UI for beginners (optional, week 3+)
@@ -282,7 +316,7 @@ Decisions from the owner's answers are recorded in `docs/006-phase-2-plan.md` an
 | LinkedIn terms of service | Reading the page you're viewing is low risk but not zero. Never auto-scroll, auto-click, auto-connect or auto-message. Only email leaves the tool. |
 | Post text cut off at "…more" | Full text is often already in the DOM. Otherwise mark `parse_quality=truncated`; expand it by hand if it looks good. |
 | Email only in an image or comment | Out of scope for v1 → Apply manually list. |
-| LLM invents an email or skill | Emails come only from a regex over the post text (they're masked before the LLM sees the text). The drafting prompt only allows claims from `profile.md`. You review every draft. |
+| LLM invents an email or skill | Emails come only from a regex over the post text (they're masked before the LLM sees the text). The LLM writes only two slots of your template, from `profile.md` alone; stack terms and numbers not in `profile.md` are flagged on the card. You review every draft. |
 | Gmail spam flags | 25 a day or fewer, 60–120 s apart, plain text, personalized, no repeat recipient within 30 days. |
 | A free tier gets cut | Gateway falls back to the next provider; Ollama has no limits. |
 
