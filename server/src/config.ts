@@ -25,6 +25,10 @@ export const config = {
   dbPath: resolveFromRoot(process.env.DB_PATH ?? "data/hireloop.db"),
   profileDir: resolveFromRoot(process.env.PROFILE_DIR ?? "profile"), // tests point this at dummy files
   envFileLoaded: existsSync(envFile),
+  gmail: {
+    user: (process.env.GMAIL_USER ?? "").trim(),
+    appPassword: (process.env.GMAIL_APP_PASSWORD ?? "").replace(/\s+/g, ""), // Google shows it in groups of 4
+  },
   llm: {
     // Providers are tried in this order; one without a key/model is skipped.
     order: (process.env.LLM_ORDER ?? "gemini,groq,ollama").split(",").map((s) => s.trim()).filter(Boolean),

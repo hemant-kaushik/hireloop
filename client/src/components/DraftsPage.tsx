@@ -1,0 +1,500 @@
+import { useCallback, useEffect, useState } from "react";
+import { draftsApi, processApi, sendApi, type Draft, type DraftList, type RunState, type SendStatus } from "../lib/api";
+
+const POLL_MS = 5000;
+const TABS = [
+  { id: "drafted", label: "To review" },
+  { id: "approved", label: "Queued" },
+  { id: "sent", label: "Sent" },
+  { id: "test_sent", label: "Test sent" },
+  { id: "failed", label: "Failed" },
+  { id: "skipped", label: "Skipped" },
+  { id: "rejected", label: "Rejected" },
+];
+
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function expLabel(min: number | null, max: number | null): string | null {
+  if (min === null && max === null) return null;
+  if (min !== null && max !== null) return min === max ? `${min} yrs` : `${min}–${max} yrs`;
+  return min !== null ? `${min}+ yrs` : `≤${max} yrs`;
+}
+const scoreClass = (n: number) => `score ${n >= 70 ? "hi" : n >= 45 ? "mid" : "lo"}`;
+
+/** The job this email is for, and a link back to the post. */
+function JobLine({ d }: { d: Draft }) {
+  const j = d.job;
+  const facts = j ? [j.company, expLabel(j.exp_min, j.exp_max), [j.location, j.work_mode].filter(Boolean).join(" · ") || null].filter(Boolean) : [];
+  return (
+    <div className="job">
+      <div className="job-title">
+        {j?.score != null && <span className={scoreClass(j.score)}>{j.score}</span>}
+        <strong>{d.role_title ?? "Untitled role"}</strong>
+        {facts.length > 0 && <span className="muted small"> · {facts.join(" · ")}</span>}
+        {j && j.roles > 1 && <span className="muted small"> · 1 of {j.roles} roles in a list</span>}
+      </div>
+      {j?.summary && <div className="small">{j.summary}</div>}
+      {j && j.tech_stack.length > 0 && (
+        <div className="chips">
+          {j.tech_stack.map((t) => (
+            <span key={t} className="chip small">
+              {t}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="small post-foot">
+        {d.post && <span className="muted">Posted by {d.post.author ?? "unknown"}</span>}
+        <span className="spacer" />
+        {d.post?.url && (
+          <a href={d.post.url} target="_blank" rel="noreferrer">
+            Open post
+          </a>
+        )}
+        {j?.apply_url && (
+          <a href={j.apply_url} target="_blank" rel="noreferrer">
+            Apply link
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One editable draft: To, resume, subject, body; Save / Approve / Reject / Regenerate. */
+function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["resumes"]; onChange: () => void }) {
+  const [to, setTo] = useState(d.to_email);
+  const [subject, setSubject] = useState(d.subject);
+  const [body, setBody] = useState(d.body);
+  const [hintOpen, setHintOpen] = useState(false);
+  const [hint, setHint] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = to !== d.to_email || subject !== d.subject || body !== d.body;
+
+  // Take the server's version when it changes, unless you're in the middle of an edit.
+  useEffect(() => {
+    if (dirty) return;
+    setTo(d.to_email);
+    setSubject(d.subject);
+    setBody(d.body);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.id, d.updated_at]);
+
+  /** Runs an action; if it returns the updated draft, show the server's text (drops local edits it already saved). */
+  const act = async (name: string, fn: () => Promise<{ draft: Draft } | void>) => {
+    setBusy(name);
+    setError(null);
+    try {
+      const r = await fn();
+      if (r) {
+        setTo(r.draft.to_email);
+        setSubject(r.draft.subject);
+        setBody(r.draft.body);
+      }
+      onChange();
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const fields = { to_email: to, subject, body };
+  const save = () => act("save", () => draftsApi.save(d.id, fields));
+  const approve = () =>
+    act("approve", async () => {
+      if (dirty) await draftsApi.save(d.id, fields);
+      return draftsApi.approve(d.id);
+    });
+  const setResume = (resume: string) => act("resume", () => draftsApi.save(d.id, dirty ? { ...fields, resume } : { resume }));
+  const regenerate = () => {
+    if ((dirty || d.edited) && !confirm("Regenerating replaces your edits to this email. Continue?")) return;
+    act("regenerate", async () => {
+      const r = await draftsApi.regenerate(d.id, hint);
+      setHintOpen(false);
+      setHint("");
+      return r;
+    });
+  };
+
+  return (
+    <div className="draft-form">
+      <div className="draft-fields">
+        <label className="small">
+          <span className="muted">To</span>
+          <input className="mono" value={to} onChange={(e) => setTo(e.target.value)} />
+        </label>
+        <label className="small">
+          <span className="muted">Resume</span>
+          <select value={d.resume ?? ""} onChange={(e) => setResume(e.target.value)} disabled={!!busy}>
+            {!resumes.some((r) => r.name === d.resume) && <option value={d.resume ?? ""}>{d.resume ?? "—"}</option>}
+            {resumes.map((r) => (
+              <option key={r.name} value={r.name}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label className="small">
+        <span className="muted">Subject</span>
+        <input value={subject} onChange={(e) => setSubject(e.target.value)} />
+      </label>
+      <label className="small">
+        <span className="muted">
+          Email {d.edited || dirty ? "(edited)" : ""}
+        </span>
+        <textarea value={body} rows={Math.min(30, Math.max(12, body.split("\n").length + 1))} onChange={(e) => setBody(e.target.value)} />
+      </label>
+
+      {d.warnings.length > 0 && !d.edited && (
+        <ul className="warnings small state-warn">
+          {d.warnings.map((w) => (
+            <li key={w}>⚠ {w}</li>
+          ))}
+        </ul>
+      )}
+
+      <div className="post-foot small">
+        <button className="btn primary" onClick={approve} disabled={!!busy}>
+          {busy === "approve" ? "Approving…" : dirty ? "Save + approve" : "Approve"}
+        </button>
+        {dirty && (
+          <button className="btn" onClick={save} disabled={!!busy}>
+            {busy === "save" ? "Saving…" : "Save"}
+          </button>
+        )}
+        <button className="btn" onClick={() => act("reject", () => draftsApi.reject(d.id))} disabled={!!busy}>
+          Reject
+        </button>
+        <button className="linkish" onClick={() => setHintOpen(!hintOpen)} disabled={!!busy}>
+          Regenerate…
+        </button>
+        <span className="spacer" />
+        <span className="tiny muted">
+          {d.provider ? `written by ${d.provider}` : ""}
+          {d.hint ? ` · hint: “${d.hint}”` : ""}
+        </span>
+      </div>
+      {hintOpen && (
+        <form
+          className="flag-form small"
+          onSubmit={(e) => {
+            e.preventDefault();
+            regenerate();
+          }}
+        >
+          <input autoFocus value={hint} maxLength={300} placeholder="Optional: e.g. shorter, mention my RAG chatbot" onChange={(e) => setHint(e.target.value)} />
+          <button className="btn" disabled={!!busy}>
+            {busy === "regenerate" ? "Writing…" : "Regenerate (1 LLM call)"}
+          </button>
+        </form>
+      )}
+      {error && <div className="small state-bad">{error}</div>}
+    </div>
+  );
+}
+
+/** Other roles in the same job list that fit you: draft one if it goes to a different address. */
+function OtherRoles({ d, onChange }: { d: Draft; onChange: () => void }) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!d.other_roles.length) return null;
+  const draft = async (index: number) => {
+    setBusy(index);
+    setError(null);
+    try {
+      await draftsApi.create(d.post_id, index);
+      onChange();
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="small">
+      <div className="muted">Other roles in this post that fit you:</div>
+      <ul className="other-roles">
+        {d.other_roles.map((r) => (
+          <li key={r.index}>
+            {r.score != null && <span className={scoreClass(r.score)}>{r.score}</span>} <strong>{r.title ?? "Untitled role"}</strong>{" "}
+            <span className="mono muted">{r.emails.join(", ") || "no email"}</span>{" "}
+            {r.draft ? (
+              <span className="badge">draft {r.draft.status}</span>
+            ) : r.same_email ? (
+              <span className="muted">same address: mention it in this email instead</span>
+            ) : r.emails.length ? (
+              <button className="linkish" onClick={() => draft(r.index)} disabled={busy !== null}>
+                {busy === r.index ? "Drafting…" : "Draft this role (1 LLM call)"}
+              </button>
+            ) : (
+              <span className="muted">apply manually</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error && <div className="state-bad">{error}</div>}
+    </div>
+  );
+}
+
+const fmt = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : "");
+
+/** Everything except "To review": read-only, with the actions that status allows. */
+function DraftReadOnly({ d, onChange }: { d: Draft; onChange: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = (fn: () => Promise<unknown>, ask?: string) => {
+    if (ask && !confirm(ask)) return;
+    setBusy(true);
+    setError(null);
+    fn()
+      .then(onChange)
+      .catch((err) => setError(errText(err)))
+      .finally(() => setBusy(false));
+  };
+  const interrupted = d.status === "failed" && /stopped while sending/.test(d.error ?? "");
+  return (
+    <div className="draft-form">
+      <div className="small">
+        <span className="muted">To</span> <span className="mono">{d.to_email}</span>
+        {d.resume && <span className="muted"> · resume: {d.resume}</span>}
+        {d.status === "approved" && d.approved_at && <span className="muted"> · approved {fmt(d.approved_at)}</span>}
+        {(d.status === "sent" || d.status === "test_sent") && <span className="muted"> · {d.status === "sent" ? "sent" : "test sent to you"} {fmt(d.sent_at)}</span>}
+      </div>
+      {d.status === "skipped" ? (
+        <div className="reason small">
+          <strong>Skipped:</strong> {d.skip_reason}
+        </div>
+      ) : (
+        <>
+          {d.error && (
+            <div className={`reason small ${d.status === "failed" ? "state-bad" : "state-warn"}`}>
+              <strong>{d.status === "failed" ? "Failed" : "Last try failed, will retry"}:</strong> {d.error}
+            </div>
+          )}
+          <div>
+            <strong>{d.subject}</strong>
+          </div>
+          <div className="post-text email-body">{d.body}</div>
+        </>
+      )}
+      <div className="post-foot small">
+        {d.status === "approved" && <span className="muted">In the send queue.</span>}
+        {d.status === "sending" && <span className="muted">Sending now…</span>}
+        {d.status === "sent" && <span className="state-ok">✓ Sent from your Gmail (see your Sent folder).</span>}
+        <span className="spacer" />
+        {d.status === "test_sent" && (
+          <button
+            className="btn primary"
+            disabled={busy}
+            onClick={() => run(() => draftsApi.sendReal(d.id), "Queue this email to HR? (If dry_run is still true in preferences.yaml, it goes to you again.)")}
+          >
+            Send for real
+          </button>
+        )}
+        {d.status === "failed" && (
+          <button
+            className="btn primary"
+            disabled={busy}
+            onClick={() => run(() => draftsApi.retry(d.id), interrupted ? "Check your Gmail Sent folder first: if this email is there, it was already sent. Send it again?" : undefined)}
+          >
+            Retry
+          </button>
+        )}
+        {d.status === "failed" && (
+          <button className="btn" disabled={busy} onClick={() => run(() => draftsApi.reject(d.id))}>
+            Reject
+          </button>
+        )}
+        {["approved", "rejected", "failed", "test_sent"].includes(d.status) && (
+          <button className="btn" disabled={busy} onClick={() => run(() => draftsApi.reopen(d.id))}>
+            Back to review
+          </button>
+        )}
+      </div>
+      {error && <div className="small state-bad">{error}</div>}
+    </div>
+  );
+}
+
+/** Gmail sender: what it's doing, why it's waiting, Pause/Resume, test email. */
+function SendPanel() {
+  const [st, setSt] = useState<SendStatus | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => sendApi.status().then(setSt, () => null), []);
+  useEffect(() => {
+    load();
+    const id = setInterval(load, POLL_MS);
+    return () => clearInterval(id);
+  }, [load]);
+  if (!st) return null;
+  const act = (fn: () => Promise<unknown>, done?: (r: unknown) => string) => {
+    setBusy(true);
+    setMsg(null);
+    fn()
+      .then((r) => {
+        if (done) setMsg(done(r));
+        load();
+      })
+      .catch((err) => setMsg(errText(err)))
+      .finally(() => setBusy(false));
+  };
+  const w = st.window;
+  const state = !st.configured || !st.fromOk ? "bad" : st.paused ? "warn" : "ok";
+  return (
+    <section className="card process">
+      <div className="process-row">
+        <span className={`dot ${state}`} aria-hidden />
+        <strong>Sending</strong>
+        <span className="small">
+          {st.dryRun ? <span className="state-warn">Dry run: emails go to you ({st.gmailUser ?? "GMAIL_USER"}), not HR</span> : <span className="state-ok">Live: emails go to HR</span>}
+          <span className="muted">
+            {" "}
+            · {st.sentToday}/{st.cap} today · {st.queued} queued
+            {w && ` · ${w.days.join(", ")} ${w.hours[0]}–${w.hours[1]} (${w.timezone})`}
+          </span>
+        </span>
+        <span className="spacer" />
+        {st.configured && (
+          <button className="btn" disabled={busy} onClick={() => act(st.paused ? sendApi.resume : sendApi.pause)}>
+            {st.paused ? "Resume" : "Pause"}
+          </button>
+        )}
+        {st.configured && (
+          <button className="btn" disabled={busy} onClick={() => act(sendApi.test, (r) => `Test email sent to ${(r as { to: string }).to}. Check your inbox.`)}>
+            Send test email
+          </button>
+        )}
+      </div>
+      {!st.configured && !st.blocker && (
+        <div className="small state-warn">Gmail isn't set up: add GMAIL_USER and GMAIL_APP_PASSWORD to server/.env, then restart npm run dev.</div>
+      )}
+      {st.configured && !st.fromOk && !st.blocker && (
+        <div className="small state-warn">
+          GMAIL_USER ({st.gmailUser}) must be the Email in profile.md ({st.profileEmail ?? "none"}).
+        </div>
+      )}
+      {st.blocker && <div className="small state-warn">{st.blocker}</div>}
+      {!st.blocker && st.queued > 0 && <div className="small muted">Next email goes out within a minute.</div>}
+      {st.lastError && !st.paused && <div className="small state-bad">Last error: {st.lastError}</div>}
+      {msg && <div className="small">{msg}</div>}
+    </section>
+  );
+}
+
+export function DraftsPage() {
+  const [tab, setTab] = useState("drafted");
+  const [data, setData] = useState<DraftList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [run, setRun] = useState<RunState | null>(null);
+  const [runMsg, setRunMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await draftsApi.list(tab);
+      setData(d);
+      setError(null);
+    } catch (err) {
+      setError(errText(err));
+    }
+  }, [tab]);
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, POLL_MS);
+    return () => clearInterval(id);
+  }, [load]);
+
+  // Progress of "Draft them" (it runs as a Process run on the server).
+  useEffect(() => {
+    if (!run?.running) return;
+    const id = setInterval(async () => {
+      const r = await processApi.status().catch(() => null);
+      if (!r) return;
+      setRun(r.state);
+      load();
+      if (!r.state.running) {
+        const parts = Object.entries(r.state.counts).map(([k, v]) => `${v} ${k.replace(/_/g, " ")}`);
+        setRunMsg(`Done${parts.length ? `: ${parts.join(", ")}` : ""}.${r.state.stoppedReason ? ` ${r.state.stoppedReason}` : r.state.lastError ? ` ${r.state.lastError}` : ""}`);
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [run?.running, load]);
+
+  const draftAll = async () => {
+    setRunMsg(null);
+    try {
+      const r = await draftsApi.run();
+      setRun(r.state);
+    } catch (err) {
+      setRunMsg(errText(err));
+    }
+  };
+
+  const counts = data?.counts ?? {};
+  const settingsOk = data?.settings.state === "ok";
+  const running = !!run?.running;
+
+  return (
+    <div className="main">
+      <SendPanel />
+      <section className="card process">
+        <div className="process-row">
+          {data && data.pending > 0 && (
+            <button className="btn primary" onClick={draftAll} disabled={running || !settingsOk}>
+              {running ? `Drafting ${run!.done}/${run!.total}…` : `Draft ${data.pending} matched post${data.pending === 1 ? "" : "s"} (${data.pending} LLM call${data.pending === 1 ? "" : "s"})`}
+            </button>
+          )}
+          <span className="muted small">
+            {data?.pending === 0 ? "Every matched post has a draft. " : ""}
+            Process also drafts new matches automatically. Approved emails join the send queue.
+            {data?.from && (
+              <>
+                {" "}
+                From: <span className="mono">{data.from}</span>
+              </>
+            )}
+          </span>
+        </div>
+        {data && !settingsOk && (
+          <div className="small state-warn">
+            ⚠ <span className="mono">profile/email.yaml</span> is {data.settings.state}
+            {data.settings.reason ? `: ${data.settings.reason}` : ""} <a href="#/setup">Open Setup</a>
+          </div>
+        )}
+        {data?.settings.warnings.map((w) => (
+          <div key={w} className="small state-warn">
+            ⚠ {w}
+          </div>
+        ))}
+        {runMsg && <div className="small">{runMsg}</div>}
+      </section>
+
+      <div className="tabs" role="tablist">
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)}>
+            {t.label} <span className="count">{counts[t.id] ?? 0}</span>
+          </button>
+        ))}
+      </div>
+
+      {error && <div className="card state-bad small">Could not load drafts: {error}. Is the API running?</div>}
+      {data && data.drafts.length === 0 && (
+        <section className="card muted small">
+          {tab === "drafted" ? "No drafts to review. Matched posts get a draft when you Process them, or with the button above." : "Nothing here."}
+        </section>
+      )}
+
+      {data?.drafts.map((d) => (
+        <article key={d.id} className="card post">
+          <JobLine d={d} />
+          {d.status === "drafted" ? <DraftEditor d={d} resumes={data.resumes} onChange={load} /> : <DraftReadOnly d={d} onChange={load} />}
+          {d.status === "drafted" && <OtherRoles d={d} onChange={load} />}
+        </article>
+      ))}
+    </div>
+  );
+}

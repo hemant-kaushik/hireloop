@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
+import { DraftsPage } from "./components/DraftsPage";
 import { HealthCard } from "./components/HealthCard";
 import { PostsPage } from "./components/PostsPage";
 import { ProfileCard } from "./components/ProfileCard";
 import { useHealth } from "./lib/useHealth";
 
-type View = "posts" | "setup";
-const viewFromHash = (): View => (location.hash === "#/setup" ? "setup" : "posts");
+type View = "posts" | "drafts" | "setup";
+const viewFromHash = (): View => (location.hash === "#/setup" ? "setup" : location.hash === "#/drafts" ? "drafts" : "posts");
 
 export function App() {
   const health = useHealth();
@@ -30,6 +31,9 @@ export function App() {
           <a href="#/posts" className={view === "posts" ? "active" : ""}>
             Posts
           </a>
+          <a href="#/drafts" className={view === "drafts" ? "active" : ""}>
+            Drafts
+          </a>
           <a href="#/setup" className={view === "setup" ? "active" : ""}>
             Setup {setupNeeded && <span className="dot bad inline" aria-label="needs attention" />}
           </a>
@@ -49,7 +53,7 @@ export function App() {
               <a href="#/setup">Open Setup</a>
             </div>
           )}
-          <PostsPage />
+          {view === "drafts" ? <DraftsPage /> : <PostsPage />}
         </>
       )}
     </div>

@@ -1,0 +1,316 @@
+// 012 drafts: template rendering, resume choice, greeting, privacy of the drafting prompt, the re-contact rule,
+// and the review API (edit / resume swap / regenerate / approve / reject / reopen). Dummy data + a fake LLM only.
+import assert from "node:assert/strict";
+import { rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { DUMMY_PROFILE, cleanup, profileDir, writeProfile } from "./helpers.ts";
+
+const CONTACT = `## Contact
+- Email: test.candidate@example.com
+- Phone: +91 90000 00000
+- LinkedIn: https://www.linkedin.com/in/test-candidate
+- GitHub: https://github.com/test-candidate
+
+`;
+const PROFILE = DUMMY_PROFILE.replace("## Summary", `${CONTACT}## Summary`);
+
+const EMAIL_YAML = `
+title: Software Developer
+resumes:
+  - name: Full stack
+    link: https://drive.google.com/file/d/FULLSTACK123/view
+    match: [full stack, react, node]
+    relevant_experience: "2 years"
+  - name: AI
+    link: https://drive.google.com/file/d/AI456/view
+    match: [llm, rag, genai]
+subject: "Application for {{role}} | {{my_name}}"
+body: |
+  Hi {{hr_name}},
+
+  I hope you're doing well.
+
+  {{intro}}
+
+  {{highlights}}
+
+  Profile Summary
+  Total Relevant Experience: {{relevant_experience}}
+
+  Resume:
+  {{resume_link}}
+
+  Thank you for your time!
+
+  {{signature}}
+`;
+
+writeProfile();
+writeFileSync(path.join(profileDir, "profile.md"), PROFILE);
+const emailFile = path.join(profileDir, "email.yaml");
+
+const { createApp } = await import("../src/app.ts");
+const { ingestPosts } = await import("../src/routes/ingest.ts");
+const { startProcessing, runState } = await import("../src/pipeline/process.ts");
+const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
+const { DRAFT_SYSTEM_PROMPT, profileForLlm, checkClaims } = await import("../src/pipeline/draft-prompt.ts");
+const { greetingName, pickResume, renderTemplate } = await import("../src/pipeline/drafts.ts");
+const { validateEmailSettings } = await import("../src/lib/email-settings.ts");
+const { contactFromProfile, checkProfile } = await import("../src/lib/profile.ts");
+const { db } = await import("../src/db/index.ts");
+type Provider = import("../src/llm/providers.ts").Provider;
+
+// ---------- pure helpers ----------
+
+test("greeting: a person's first name; 'there' for company pages and unreadable names", () => {
+  assert.equal(greetingName("Divya Sharma", "HR at Example"), "Divya");
+  assert.equal(greetingName("Dr. ANKIT verma", null), "Ankit");
+  assert.equal(greetingName("Example Technologies Pvt Ltd", null), "there");
+  assert.equal(greetingName("Acme Careers", null), "there");
+  assert.equal(greetingName("Acme", "12,345 followers"), "there");
+  assert.equal(greetingName("Rahul", null), "there"); // one word: could be a brand
+  assert.equal(greetingName(null, null), "there");
+});
+
+test("resume: most match words in title + stack; ties → the first", () => {
+  const rs = [
+    { name: "Full stack", link: "x", match: ["full stack", "react", "node"], relevant_experience: null },
+    { name: "AI", link: "y", match: ["llm", "rag"], relevant_experience: null },
+  ];
+  assert.equal(pickResume(rs, { title: "AI Engineer", tech_stack: ["Python", "LLM", "RAG"] }).name, "AI");
+  assert.equal(pickResume(rs, { title: "Full Stack Developer", tech_stack: ["Node.js", "LLM"] }).name, "Full stack");
+  assert.equal(pickResume(rs, { title: "Java Developer", tech_stack: [] }).name, "Full stack");
+});
+
+test("template: placeholders filled, a line with an empty placeholder is dropped", () => {
+  const v = { hr_name: "Divya", my_name: "T C", role: "SDE", company: "", intro: "I'm T C.", highlights: "Built things.", relevant_experience: "", resume_link: "L", signature: "T C" };
+  const out = renderTemplate("Hi {{hr_name}},\n\n{{intro}}\nAt {{company}}\nRelevant: {{relevant_experience}}\n\n\nResume: {{resume_link}}", v);
+  assert.equal(out, "Hi Divya,\n\nI'm T C.\n\nResume: L");
+});
+
+test("drafting prompt input: no contact section, no name, no emails/phones/links", () => {
+  const t = profileForLlm(PROFILE.replace("# Test Candidate", "# Test Candidate\nTest Candidate likes Node."), "Test Candidate");
+  for (const bad of ["test.candidate@example.com", "90000", "linkedin.com", "github.com", "Test Candidate", "## Contact"]) assert.ok(!t.includes(bad), bad);
+  assert.match(t, /\[MY_NAME\] likes Node\./);
+  assert.match(t, /## Skills/);
+});
+
+test("claim check: stack terms and numbers that aren't in profile.md are flagged", () => {
+  const w = checkClaims({ intro: "I'm [MY_NAME], a Node.js developer.", highlights: "I built Kafka pipelines and cut latency by 73% at Example Co." }, PROFILE, ["Node.js", "Kafka"]);
+  assert.deepEqual(w.length, 2);
+  assert.match(w[0], /Kafka/);
+  assert.match(w[1], /73/);
+  assert.deepEqual(checkClaims({ intro: "I'm [MY_NAME], a Node.js and React developer.", highlights: "I build Node.js and React apps with PostgreSQL." }, PROFILE, ["Node.js"]), []);
+});
+
+test("contact + email.yaml validation", () => {
+  assert.deepEqual(contactFromProfile(PROFILE), {
+    name: "Test Candidate", email: "test.candidate@example.com", phone: "+91 90000 00000",
+    linkedin: "https://www.linkedin.com/in/test-candidate", github: "https://github.com/test-candidate",
+  });
+  const bad = validateEmailSettings({ resumes: [{ name: "A", link: "https://drive.google.com/file/d/YOUR_FILE_ID/view" }], subject: "Hi {{nope}}", body: "x" });
+  assert.ok(!bad.settings);
+  assert.match(bad.errors.join(" "), /still the example/);
+  assert.match(bad.errors.join(" "), /\{\{nope\}\}/);
+  const good = validateEmailSettings({ resumes: [{ name: "A", link: "https://drive.google.com/file/d/X/view" }], subject: "For {{role}} | {{my_name}}", body: "{{resume_link}}\n{{signature}}" });
+  assert.deepEqual(good.warnings, []);
+  assert.match(validateEmailSettings({ resumes: [{ name: "A", link: "https://drive.google.com/file/d/X/view" }], subject: "x", body: "{{resume_link}} {{signature}} }}" }).warnings.join(), /Stray/);
+});
+
+// ---------- pipeline + API ----------
+
+const role = (o: Record<string, unknown>) => ({
+  title: "Full Stack Developer", exp_min: 2, exp_max: 4, location: "Noida", tech_stack: ["Node.js", "React"], email_refs: [], ...o,
+});
+const extractReply: Record<string, unknown> = {
+  "[T:one]": { is_job_post: true, company: "Example Labs", summary: "Full stack role on a SaaS product.", roles: [role({})] },
+  "[T:same]": { is_job_post: true, roles: [role({ title: "Backend Developer" })] },
+  "[T:list]": {
+    is_job_post: true,
+    roles: [role({ title: "Node.js Developer", email_refs: [1] }), role({ title: "MERN Developer", email_refs: [2] }), role({ title: "Sales Executive", tech_stack: [] })],
+  },
+};
+const draftPrompts: string[] = [];
+let failDrafts = false;
+const fakeLlm: Provider = {
+  name: "fake",
+  model: "fake-1",
+  rpm: 60_000,
+  configured: () => true,
+  listModels: async () => [],
+  async call({ system, prompt }) {
+    if (system === DRAFT_SYSTEM_PROMPT) {
+      draftPrompts.push(prompt);
+      if (failDrafts) throw new Error("boom");
+      const hinted = /asks: (.+)/.exec(prompt)?.[1];
+      return JSON.stringify({
+        intro: "I'm [MY_NAME], a full stack developer building Node.js and React applications with PostgreSQL.",
+        highlights: `In my current role, I've built Node.js and React apps on PostgreSQL and MongoDB.${hinted ? " (shorter)" : ""}`,
+      });
+    }
+    const tag = Object.keys(extractReply).find((t) => prompt.includes(t));
+    if (!tag) throw new Error("unknown post");
+    return JSON.stringify(extractReply[tag]);
+  },
+};
+
+let base = "";
+let close: () => void;
+const ids: Record<string, number> = {};
+
+async function run(opts = {}) {
+  startProcessing(500, opts);
+  for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
+  return runState();
+}
+
+before(async () => {
+  resetGatewayState();
+  setProvidersForTest([fakeLlm]);
+  ingestPosts([
+    { key: "ck:draft-one-00000000001", author: "Divya Sharma", text: "[T:one] We're hiring a Full Stack Developer at Example Labs, Noida, 2-4 yrs. Mail hr@labs.example or call 98765 43210" },
+    { key: "ck:draft-same-0000000002", author: "Example Careers", text: "[T:same] We're hiring a Backend Developer, Noida, 2-4 yrs. Send CV to hr@labs.example" },
+    { key: "ck:draft-list-0000000003", author: "Ravi Kumar", text: "[T:list] Hiring now:\n1. Node.js Developer — node@list.example\n2. MERN Developer — react@list.example\n3. Sales Executive" },
+  ]);
+  for (const r of db.prepare("SELECT id, text FROM posts").all() as { id: number; text: string }[]) ids[/\[T:(\w+)\]/.exec(r.text)![1]] = r.id;
+  const server = createApp().listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  close = () => server.close();
+});
+after(() => {
+  close();
+  cleanup();
+});
+
+async function call(method: string, p: string, body?: unknown) {
+  const res = await fetch(`${base}${p}`, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  return { status: res.status, body: (await res.json()) as Record<string, any> };
+}
+
+test("without email.yaml: Process still runs, drafting is skipped with a note, Setup shows the file missing", async () => {
+  rmSync(emailFile, { force: true });
+  const s = await run();
+  assert.equal(s.counts.matched, 3);
+  assert.match(s.lastError ?? "", /Drafts skipped for 3 matched post\(s\): profile\/email\.yaml is missing/);
+  assert.equal(draftPrompts.length, 0);
+  const p = checkProfile();
+  assert.equal(p.files.email.state, "missing");
+  assert.equal(p.ready, true); // email.yaml doesn't block Phase 2
+});
+
+test("Draft them: best role, its own email, resume link, greeting, signature, other fitting roles, prompt privacy", async () => {
+  writeFileSync(emailFile, EMAIL_YAML);
+  const { status } = await call("POST", "/api/drafts/run");
+  assert.equal(status, 202);
+  for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(draftPrompts.length, 3); // all three were "drafted"-eligible when the run started (none approved yet)
+
+  const { body } = await call("GET", "/api/drafts?status=drafted");
+  assert.equal(body.from, "test.candidate@example.com");
+  assert.deepEqual(body.resumes.map((r: any) => r.name), ["Full stack", "AI"]);
+  const one = body.drafts.find((d: any) => d.post_id === ids.one);
+  assert.equal(one.to_email, "hr@labs.example");
+  assert.equal(one.subject, "Application for Full Stack Developer | Test Candidate");
+  assert.match(one.body, /^Hi Divya,\n\nI hope you're doing well\.\n\nI'm Test Candidate, a full stack developer/);
+  assert.match(one.body, /Total Relevant Experience: 2 years\n\nResume:\nhttps:\/\/drive\.google\.com\/file\/d\/FULLSTACK123\/view/);
+  assert.match(one.body, /Test Candidate\nSoftware Developer\n\+91 90000 00000\nhttps:\/\/www\.linkedin\.com\/in\/test-candidate\nhttps:\/\/github\.com\/test-candidate$/);
+  assert.deepEqual(one.warnings, []);
+  assert.equal(one.job.company, "Example Labs");
+
+  const list = body.drafts.find((d: any) => d.post_id === ids.list);
+  assert.equal(list.role_title, "Node.js Developer");
+  assert.equal(list.to_email, "node@list.example");
+  assert.match(list.body, /^Hi Ravi,/);
+  assert.deepEqual(list.other_roles.map((r: any) => [r.title, r.emails, r.same_email, r.draft]), [["MERN Developer", ["react@list.example"], false, null]]);
+
+  // Privacy: the drafting prompt never contains the post text, author, HR email, phone or the owner's name/contact.
+  for (const p of draftPrompts) {
+    for (const bad of ["hr@labs.example", "98765", "Divya", "Ravi", "test.candidate@example.com", "90000", "Test Candidate", "[T:"]) assert.ok(!p.includes(bad), bad);
+    assert.match(p, /Role: /);
+  }
+  const events = (await call("GET", `/api/posts/${ids.one}`)).body.events.map((e: any) => e.type);
+  assert.ok(events.includes("draft_created"));
+  const posts = (await call("GET", "/api/posts?status=matched")).body.posts;
+  assert.deepEqual(posts.find((p: any) => p.id === ids.one).drafts.map((d: any) => d.status), ["drafted"]);
+});
+
+test("approve → the other draft to the same address can't be approved; a new draft to it is skipped", async () => {
+  const drafts = (await call("GET", "/api/drafts?status=drafted")).body.drafts;
+  const one = drafts.find((d: any) => d.post_id === ids.one);
+  const same = drafts.find((d: any) => d.post_id === ids.same);
+  assert.equal((await call("POST", `/api/drafts/${one.id}/approve`)).body.draft.status, "approved");
+  const blocked = await call("POST", `/api/drafts/${same.id}/approve`);
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.body.error, /Another email to hr@labs\.example is already approved \(post #\d+/);
+
+  // Reject it, and drafting that post again is now skipped with no LLM call.
+  await call("POST", `/api/drafts/${same.id}/reject`);
+  db.prepare("DELETE FROM drafts WHERE id = ?").run(same.id);
+  const before = draftPrompts.length;
+  const again = await call("POST", "/api/drafts", { post_id: ids.same });
+  assert.equal(again.body.draft.status, "skipped");
+  assert.match(again.body.draft.skip_reason, /already approved/);
+  assert.equal(draftPrompts.length, before);
+
+  // Reopen the approved one → the skipped one can be drafted for real.
+  assert.equal((await call("POST", `/api/drafts/${one.id}/reopen`)).body.draft.status, "drafted");
+  const real = await call("POST", "/api/drafts", { post_id: ids.same });
+  assert.equal(real.body.draft.status, "drafted");
+  assert.equal(draftPrompts.length, before + 1);
+  assert.equal((await call("POST", "/api/drafts", { post_id: ids.same })).status, 409); // already drafted
+});
+
+test("edit, resume swap, regenerate with a hint, draft another role of a list", async () => {
+  const drafts = (await call("GET", "/api/drafts?status=drafted")).body.drafts;
+  const one = drafts.find((d: any) => d.post_id === ids.one);
+
+  // Not edited yet: switching the resume re-renders (the AI resume has no relevant_experience → that line goes).
+  let d = (await call("PUT", `/api/drafts/${one.id}`, { resume: "AI" })).body.draft;
+  assert.equal(d.resume, "AI");
+  assert.match(d.body, /AI456/);
+  assert.ok(!d.body.includes("Total Relevant Experience"));
+
+  // Edited by hand: switching swaps only the link and keeps the edit.
+  d = (await call("PUT", `/api/drafts/${one.id}`, { body: `${d.body}\nP.S. Available immediately.` })).body.draft;
+  assert.equal(d.edited, true);
+  d = (await call("PUT", `/api/drafts/${one.id}`, { resume: "Full stack" })).body.draft;
+  assert.match(d.body, /FULLSTACK123[\s\S]*P\.S\. Available immediately\.$/);
+
+  assert.equal((await call("PUT", `/api/drafts/${one.id}`, { to_email: "not an email" })).status, 400);
+  assert.equal((await call("PUT", `/api/drafts/${one.id}`, { subject: "  " })).status, 400);
+
+  const before = draftPrompts.length;
+  d = (await call("POST", `/api/drafts/${one.id}/regenerate`, { hint: "make it shorter" })).body.draft;
+  assert.equal(draftPrompts.length, before + 1);
+  assert.match(draftPrompts.at(-1)!, /The candidate asks: make it shorter/);
+  assert.equal(d.edited, false);
+  assert.equal(d.hint, "make it shorter");
+  assert.ok(!d.body.includes("P.S."));
+
+  const list = drafts.find((x: any) => x.post_id === ids.list);
+  const other = await call("POST", "/api/drafts", { post_id: ids.list, role_index: list.other_roles[0].index });
+  assert.equal(other.body.draft.to_email, "react@list.example");
+  assert.equal(other.body.draft.role_title, "MERN Developer");
+  assert.equal((await call("POST", "/api/drafts", { post_id: ids.list, role_index: 2 })).status, 400); // Sales doesn't fit
+  assert.equal((await call("GET", "/api/drafts?status=drafted")).body.drafts.find((x: any) => x.id === list.id).other_roles[0].draft.status, "drafted");
+});
+
+test("reject / reopen, LLM failure keeps the post matched with no draft, counts", async () => {
+  const d = (await call("GET", "/api/drafts?status=drafted")).body.drafts[0];
+  assert.equal((await call("POST", `/api/drafts/${d.id}/reject`)).body.draft.status, "rejected");
+  assert.equal((await call("POST", `/api/drafts/${d.id}/reject`)).status, 409);
+  assert.equal((await call("POST", `/api/drafts/${d.id}/reopen`)).body.draft.status, "drafted");
+  assert.equal((await call("POST", "/api/drafts/99999/approve")).status, 404);
+
+  db.prepare("DELETE FROM drafts WHERE post_id = ?").run(ids.one);
+  failDrafts = true;
+  const r = await call("POST", "/api/drafts", { post_id: ids.one });
+  failDrafts = false;
+  assert.equal(r.status, 502);
+  const { body } = await call("GET", "/api/drafts?status=all");
+  assert.equal(body.pending, 1);
+  assert.equal(body.counts.drafted, 3);
+});
