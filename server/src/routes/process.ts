@@ -1,17 +1,21 @@
 import { Router } from "express";
-import { reapplyRules, runState, startProcessing } from "../pipeline/process.js";
+import { legacyCount, reapplyRules, runState, startProcessing } from "../pipeline/process.js";
 
 export const processRouter = Router();
 
-/** POST /api/process { limit? } — starts processing `new` + `error` posts in the background. */
+/**
+ * POST /api/process { limit?, reextract_legacy? } — starts processing `new` + `error` posts in the background.
+ * reextract_legacy: also re-runs posts extracted before per-role support (010).
+ */
 processRouter.post("/", (req, res) => {
   if (runState().running) {
     res.status(409).json({ ok: false, error: "A run is already in progress", state: runState() });
     return;
   }
-  const limit = Math.min(Math.max(Number((req.body as { limit?: unknown })?.limit) || 500, 1), 2000);
+  const body = (req.body ?? {}) as { limit?: unknown; reextract_legacy?: unknown };
+  const limit = Math.min(Math.max(Number(body.limit) || 500, 1), 2000);
   try {
-    res.status(202).json({ ok: true, state: startProcessing(limit) });
+    res.status(202).json({ ok: true, state: startProcessing(limit, { reextractLegacy: body.reextract_legacy === true }) });
   } catch (err) {
     res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }
@@ -31,5 +35,5 @@ processRouter.post("/reapply", (_req, res) => {
 });
 
 processRouter.get("/status", (_req, res) => {
-  res.json({ ok: true, state: runState() });
+  res.json({ ok: true, state: runState(), legacy: legacyCount() });
 });
