@@ -12,7 +12,7 @@ export type FileStatus = {
 
 export type ProfileStatus = {
   ready: boolean;
-  files: { profile: FileStatus; preferences: FileStatus; resume: FileStatus };
+  files: { profile: FileStatus; preferences: FileStatus; resume: FileStatus; email?: FileStatus };
 };
 
 export type Health = {
@@ -23,7 +23,28 @@ export type Health = {
   uptimeSec: number;
   db: { ok: boolean; schemaVersion: number; path: string; error?: string };
   profile: ProfileStatus;
+  send?: SendStatus;
 };
+
+/** Gmail sender (013). `blocker` = why the next approved email isn't going out right now. */
+export type SendStatus = {
+  configured: boolean;
+  gmailUser: string | null;
+  profileEmail: string | null;
+  fromOk: boolean;
+  paused: boolean;
+  pausedReason: string | null;
+  dryRun: boolean;
+  window: { days: string[]; hours: [string, string]; timezone: string; open: boolean; nextOpenAt: number | null; nextOpenLabel: string | null } | null;
+  sentToday: number;
+  cap: number;
+  queued: number;
+  nextSendAt: number | null;
+  blocker: string | null;
+  lastError: string | null;
+};
+
+export type Note = { body: string; resume: string | null; warnings: string[]; hint: string | null; provider: string | null; updated_at: number; applied_at: number | null };
 
 async function getJSON<T>(path: string): Promise<T> {
   const res = await fetch(path, { headers: { Accept: "application/json" } });
@@ -55,6 +76,8 @@ export type Post = {
   source: string | null;
   job: Job | null;
   flag: Flag | null;
+  drafts: { id: number; status: string; role_index: number }[];
+  note: Note | null;
 };
 
 /** "Wrong?" flag: the owner says this decision is wrong (010). */
@@ -82,6 +105,9 @@ export const postsApi = {
   reextract: (id: number) => postJSON<{ ok: boolean; status: string }>(`/api/posts/${id}/reextract`),
   flag: (id: number, note: string) => sendJSON<{ ok: boolean }>("PUT", `/api/posts/${id}/flag`, { note }),
   unflag: (id: number) => sendJSON<{ ok: boolean }>("DELETE", `/api/posts/${id}/flag`),
+  writeNote: (id: number, hint = "") => postJSON<{ ok: boolean; note: Note }>(`/api/posts/${id}/note`, { hint }),
+  saveNote: (id: number, body: string) => sendJSON<{ ok: boolean; note: Note }>("PUT", `/api/posts/${id}/note`, { body }),
+  applied: (id: number, applied: boolean) => postJSON<{ ok: boolean; applied_at: number | null }>(`/api/posts/${id}/applied`, { applied }),
 };
 
 /** One role in a post (job lists have many), merged with how your rules judged it. */
@@ -145,6 +171,71 @@ async function sendJSON<T>(method: string, path: string, body: unknown = {}): Pr
   return data as T;
 }
 const postJSON = <T>(path: string, body: unknown = {}) => sendJSON<T>("POST", path, body);
+
+// ---------- drafts (012) ----------
+
+export type Draft = {
+  id: number;
+  post_id: number;
+  role_index: number;
+  role_title: string | null;
+  to_email: string;
+  subject: string;
+  body: string;
+  status: "drafted" | "approved" | "sending" | "sent" | "test_sent" | "failed" | "rejected" | "skipped" | string;
+  skip_reason: string | null;
+  resume: string | null;
+  hr_name: string | null;
+  warnings: string[];
+  edited: boolean;
+  hint: string | null;
+  provider: string | null;
+  model: string | null;
+  created_at: number;
+  updated_at: number;
+  approved_at: number | null;
+  sent_at: number | null;
+  message_id: string | null;
+  error: string | null;
+  attempts: number;
+  post: { id: number; author: string | null; author_headline: string | null; author_url: string | null; url: string | null; job_url: string | null; text: string; posted_label: string | null; status: string } | null;
+  job: {
+    title: string | null; company: string | null; exp_min: number | null; exp_max: number | null; location: string | null; work_mode: string | null;
+    tech_stack: string[]; score: number | null; summary: string | null; apply_url: string | null; roles: number;
+  } | null;
+  other_roles: { index: number; title: string | null; score: number | null; emails: string[]; same_email: boolean; draft: { id: number; status: string } | null }[];
+};
+
+export type DraftList = {
+  ok: boolean;
+  drafts: Draft[];
+  counts: Record<string, number>;
+  pending: number;
+  from: string | null;
+  resumes: { name: string; link: string }[];
+  settings: { state: FileState; reason: string | null; warnings: string[] };
+};
+
+type One = { ok: boolean; draft: Draft };
+export const draftsApi = {
+  list: (status: string) => getJSON<DraftList>(`/api/drafts?status=${encodeURIComponent(status)}`),
+  create: (post_id: number, role_index?: number) => postJSON<One>("/api/drafts", { post_id, role_index }),
+  run: () => postJSON<{ ok: boolean; state: RunState }>("/api/drafts/run"),
+  save: (id: number, fields: { to_email?: string; subject?: string; body?: string; resume?: string }) => sendJSON<One>("PUT", `/api/drafts/${id}`, fields),
+  regenerate: (id: number, hint: string) => postJSON<One>(`/api/drafts/${id}/regenerate`, { hint }),
+  approve: (id: number) => postJSON<One>(`/api/drafts/${id}/approve`),
+  reject: (id: number) => postJSON<One>(`/api/drafts/${id}/reject`),
+  reopen: (id: number) => postJSON<One>(`/api/drafts/${id}/reopen`),
+  retry: (id: number) => postJSON<One>(`/api/drafts/${id}/retry`),
+  sendReal: (id: number) => postJSON<One>(`/api/drafts/${id}/send-real`),
+};
+
+export const sendApi = {
+  status: () => getJSON<{ ok: boolean } & SendStatus>("/api/send/status"),
+  pause: () => postJSON<{ ok: boolean } & SendStatus>("/api/send/pause"),
+  resume: () => postJSON<{ ok: boolean } & SendStatus>("/api/send/resume"),
+  test: () => postJSON<{ ok: boolean; to: string }>("/api/send/test"),
+};
 
 export const processApi = {
   status: () => getJSON<{ ok: boolean; state: RunState; legacy: number }>("/api/process/status"),

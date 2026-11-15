@@ -4,7 +4,7 @@ Scroll LinkedIn as usual. HireLoop captures the posts on your screen, finds hiri
 
 See [PLAN.md](PLAN.md) for the architecture and phases, and [docs/](docs/) for the log of every change.
 
-**Status:** Phase 1 (setup, profile, capture) and Phase 2 (pre-filter, LLM gateway, per-role extract + filter + score, review UI, replay; docs 007–010) are built. Phase 3 (draft + review + send) is next.
+**Status:** Phase 1 (setup, profile, capture) and Phase 2 (pre-filter, LLM gateway, per-role extract + filter + score, review UI, replay; docs 007–010) are built. Phase 3: email drafts, review page (012), Gmail sending and Apply-manually notes (013) are built. Next: Phase 4 (optional).
 
 ## Requirements
 - Node.js **22.13 or newer** (uses the built-in `node:sqlite`)
@@ -24,6 +24,7 @@ npm run dev
 cp profile/profile.example.md profile/profile.md            # then replace every <…> placeholder
 cp profile/preferences.example.yaml profile/preferences.yaml  # then edit filters and limits
 cp ~/path/to/your-resume.pdf profile/resume.pdf
+cp profile/email.example.yaml profile/email.yaml              # resume Drive links + your email template (Phase 3)
 ```
 The UI's **Setup** view shows what's missing and how to fix it. See [profile/README.md](profile/README.md). These files are gitignored.
 
@@ -45,6 +46,36 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
 - **Re-extract** on a card re-runs that one post through the LLM (1 call). **Wrong?** flags a decision with a note.
 - After editing `preferences.yaml`: preview with `npm run replay`, then click **Re-apply rules** (no LLM calls).
 - `npm run replay` prints a read-only report from your local DB: funnel, why posts were dropped, LLM usage, your flags, and what Re-apply would change. It never writes to the DB, never calls an LLM, and sends nothing anywhere. `-- --all` lists every decision; `-- --json` for JSON.
+
+## Email drafts (Phase 3)
+- `profile/email.yaml` holds your resumes (Google Drive links, each with `match` words), your signature title, and the subject/body template with `{{placeholders}}`.
+- At the end of every **Process** run, each Matched post gets a draft for its best role, sent to that role's own email. The **Drafts** page also has a **Draft N matched posts** button.
+- The LLM writes only two parts of your template: `{{intro}}` and `{{highlights}}`. It sees `profile.md` without your Contact section and with your name replaced by `[MY_NAME]`, plus the job's extracted facts. It never sees the post, the author or any email address.
+- The app fills in the greeting, resume link and signature. It picks the resume whose `match` words best fit the role.
+- Words or numbers in the draft that aren't in `profile.md` are flagged on the card.
+- **Drafts** page:
+  - Edit the To address, the resume, the subject and the body.
+  - **Approve**, **Reject**, or **Regenerate** with an optional hint (1 LLM call).
+  - For job lists, **Draft this role** for other fitting roles that use a different address.
+- An address already approved or emailed within `send.recontact_after_days` is **skipped**, with no LLM call.
+- Approved drafts join the send queue (below).
+
+## Sending through Gmail (Phase 3)
+1. Create an app password at https://myaccount.google.com/apppasswords (needs 2-step verification) and add it to `server/.env`:
+   ```
+   GMAIL_USER=you@gmail.com           # must be the Email in profile/profile.md
+   GMAIL_APP_PASSWORD=abcd efgh ijkl mnop
+   ```
+   Restart `npm run dev`. The Setup page's Gmail line turns green; **Drafts → Send test email** checks the password.
+2. **Dry run first** (`send.dry_run: true`, the default): approved emails go to **you** as `[DRY RUN → hr@…]` and land in **Test sent**. **Send for real** queues one for HR once `dry_run: false`.
+3. **When emails go out:**
+   - one at a time, only on `send.days` between `send.hours` (default Mon–Fri 09:30–18:30, Asia/Kolkata)
+   - at most `daily_cap` a day, a random `gap_seconds` apart
+   - never to an address emailed within `recontact_after_days`
+4. **Pause** stops the queue; it stays paused after a restart. A wrong password or Gmail's daily limit pauses it automatically.
+5. If the server stops mid-send, that draft becomes **Failed**: check your Gmail Sent folder before you click Retry.
+
+**Apply manually** posts (no email): **Write note** (1 LLM call) gives a 3–4 line note with your best-fit resume link to paste into the form or a LinkedIn message. Then **Mark applied**.
 
 ## Load the Chrome extension
 1. `chrome://extensions` → turn on **Developer mode** → **Load unpacked** → pick the `extension/` folder.
@@ -78,6 +109,17 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `POST /api/process` | Process `new` + `error` posts in the background (pre-filter → LLM → rules); `{ reextract_legacy: true }` also re-runs posts extracted before 010 |
 | `POST /api/process/reapply` | Re-run pre-filter + rules on processed posts, no LLM calls |
 | `GET /api/process/status` | Progress of the current/last run, and the count of pre-010 extractions |
+| `GET /api/drafts` | `?status=drafted\|approved\|skipped\|rejected\|all`: drafts with their job, other fitting roles, counts, `pending`, resumes, From address |
+| `POST /api/drafts` | `{ post_id, role_index? }`: draft one post or one role of a list (1 LLM call; none if skipped) |
+| `POST /api/drafts/run` | Draft every matched post without a draft, in the background (uses the Process run state) |
+| `PUT /api/drafts/:id` | `{ to_email?, subject?, body?, resume? }`: save edits; a resume change swaps the link |
+| `POST /api/drafts/:id/regenerate` | `{ hint? }`: new intro + highlights (1 LLM call); replaces edits |
+| `POST /api/drafts/:id/approve` · `/reject` · `/reopen` | Approve = queue for sending (re-checks the re-contact rule) / reject / back to review |
+| `POST /api/drafts/:id/retry` · `/send-real` | Failed → queue again / Test sent → queue for HR |
+| `GET /api/send/status` | Gmail set up?, From check, paused, dry run, send window, sent today / cap, queued, why it's waiting |
+| `POST /api/send/pause` · `/resume` · `/test` | Pause / resume the queue; send one test email to yourself |
+| `POST /api/posts/:id/note` · `PUT` | `{ hint? }` write the Apply-manually note (1 LLM call) / `{ body }` save edits |
+| `POST /api/posts/:id/applied` | `{ applied: true\|false }` mark that you applied |
 
 The API listens on 127.0.0.1 only and rejects browser requests from origins other than the extension and localhost.
 

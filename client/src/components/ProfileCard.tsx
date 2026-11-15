@@ -3,7 +3,8 @@ import type { FileState, FileStatus, ProfileStatus } from "../lib/api";
 const LABELS: Record<keyof ProfileStatus["files"], { name: string; purpose: string }> = {
   profile: { name: "Profile", purpose: "who you are, used to write drafts" },
   preferences: { name: "Preferences", purpose: "which posts to keep and sending limits" },
-  resume: { name: "Resume", purpose: "attached to every email" },
+  resume: { name: "Resume PDF", purpose: "kept as a backup; emails link your Drive resumes from email.yaml" },
+  email: { name: "Email drafts", purpose: "resume links, signature title and email template; needed for drafts" },
 };
 
 const STATE_TEXT: Record<FileState, string> = {
@@ -20,7 +21,8 @@ function Fix({ fix }: { fix: string }) {
   return fix.startsWith("cp ") ? <code className="cmd">{fix}</code> : <span>{fix}</span>;
 }
 
-function FileRow({ id, file }: { id: keyof ProfileStatus["files"]; file: FileStatus }) {
+function FileRow({ id, file }: { id: keyof ProfileStatus["files"]; file: FileStatus | undefined }) {
+  if (!file) return null;
   const { name, purpose } = LABELS[id];
   return (
     <li className="file-row">

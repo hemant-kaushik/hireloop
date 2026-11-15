@@ -29,7 +29,7 @@ export function ProcessBar({ pending, onChange }: { pending: number; onChange: (
       if (s && !s.running) {
         const parts = Object.entries(s.counts).map(([k, v]) => `${v} ${k.replace(/_/g, " ")}`);
         setMessage(`Processed ${s.done}/${s.total}${parts.length ? `: ${parts.join(", ")}` : ""}.`);
-        setError(s.stoppedReason ?? (s.counts.error ? `Some posts failed: ${s.lastError}` : null));
+        setError(s.stoppedReason ?? (s.counts.error || s.counts.draft_error ? `Some failed: ${s.lastError}` : s.lastError));
       }
     }, 1000);
     return () => clearInterval(id);

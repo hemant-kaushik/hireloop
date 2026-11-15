@@ -1,0 +1,102 @@
+// profile/email.yaml (012): resume links, signature title, and the subject/body templates for drafts.
+// Read fresh on every call like the other profile files. Only needed for drafting, so a problem here
+// shows on the Setup page but doesn't block Phase 2.
+
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { parse as parseYaml, YAMLParseError } from "yaml";
+import { config } from "../config.js";
+import type { FileStatus } from "./profile.js";
+
+export type Resume = { name: string; link: string; match: string[]; relevant_experience: string | null };
+export type EmailSettings = { title: string | null; resumes: Resume[]; subject: string; body: string };
+
+/** Filled locally. `intro` and `highlights` are the only slots the LLM writes. */
+export const PLACEHOLDERS = [
+  "hr_name", "my_name", "role", "company", "intro", "highlights", "relevant_experience", "resume_link", "signature",
+] as const;
+export type Placeholder = (typeof PLACEHOLDERS)[number];
+export const LLM_SLOTS = ["intro", "highlights"] as const;
+
+const file = () => path.join(config.profileDir, "email.yaml");
+const REL = "profile/email.yaml";
+const FIX_COPY = "cp profile/email.example.yaml profile/email.yaml";
+const EXAMPLE_MARKERS = ["YOUR_FILE_ID", "<"]; // the example's placeholder links
+
+export const placeholdersIn = (t: string): string[] => [...t.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/g)].map((m) => m[1]);
+
+export function validateEmailSettings(raw: unknown): { settings?: EmailSettings; errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { errors: ["The file must be a YAML mapping."], warnings };
+  const o = raw as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!["title", "resumes", "subject", "body"].includes(k)) warnings.push(`Unknown key \`${k}\` is ignored.`);
+
+  const str = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+  const title = str(o.title) || null;
+
+  const resumes: Resume[] = [];
+  if (!Array.isArray(o.resumes) || o.resumes.length === 0) errors.push("`resumes` must list at least one resume (name + link).");
+  else {
+    o.resumes.forEach((r, i) => {
+      const at = `resumes[${i + 1}]`;
+      if (r === null || typeof r !== "object" || Array.isArray(r)) return void errors.push(`${at} must have \`name\` and \`link\`.`);
+      const x = r as Record<string, unknown>;
+      const name = str(x.name);
+      const link = str(x.link);
+      if (!name) errors.push(`${at}: \`name\` is required.`);
+      if (!/^https:\/\/\S+$/.test(link)) errors.push(`${at}: \`link\` must be an https:// link (your Google Drive share link).`);
+      else if (EXAMPLE_MARKERS.some((m) => link.includes(m))) errors.push(`${at}: \`link\` is still the example; paste your Drive link.`);
+      else if (!/^https:\/\/(drive|docs)\.google\.com\//.test(link)) warnings.push(`${at}: not a Google Drive link; make sure anyone with the link can open it.`);
+      if (x.match !== undefined && !Array.isArray(x.match)) errors.push(`${at}: \`match\` must be a list, e.g. [react, node].`);
+      if (typeof x.relevant_experience === "number") warnings.push(`${at}: write relevant_experience in quotes ("2.10 years"); YAML reads 2.10 as 2.1.`);
+      if (name && resumes.some((y) => y.name.toLowerCase() === name.toLowerCase())) errors.push(`${at}: duplicate name "${name}".`);
+      resumes.push({
+        name,
+        link,
+        match: Array.isArray(x.match) ? x.match.map((m) => String(m).trim().toLowerCase()).filter(Boolean) : [],
+        relevant_experience: str(x.relevant_experience) || null,
+      });
+    });
+  }
+
+  const subject = str(o.subject);
+  const body = typeof o.body === "string" ? o.body.replace(/\r\n/g, "\n").trim() : "";
+  if (!subject) errors.push("`subject` is required, e.g. \"Application for {{role}} | {{my_name}}\".");
+  if (!body) errors.push("`body` is required (the email template).");
+  const unknown = [...new Set([...placeholdersIn(subject), ...placeholdersIn(body)])].filter((p) => !(PLACEHOLDERS as readonly string[]).includes(p));
+  if (unknown.length) errors.push(`Unknown placeholder(s): ${unknown.map((p) => `{{${p}}}`).join(", ")}. Valid: ${PLACEHOLDERS.join(", ")}.`);
+  if (body && !placeholdersIn(body).includes("resume_link")) warnings.push("The body has no {{resume_link}}, so drafts won't include your resume.");
+  if (body && !placeholdersIn(body).includes("signature")) warnings.push("The body has no {{signature}}.");
+  if (/[{}]{2}/.test(`${subject}\n${body}`.replace(/\{\{\s*[a-z_]+\s*\}\}/g, ""))) warnings.push("Stray `{{` or `}}` in the template.");
+
+  return errors.length ? { errors, warnings } : { settings: { title, resumes, subject, body }, errors, warnings };
+}
+
+export function checkEmailSettings(): FileStatus & { settings?: EmailSettings } {
+  const base = { path: REL };
+  const p = file();
+  if (!existsSync(p)) return { ...base, state: "missing", reason: "File not found.", fix: FIX_COPY };
+  let raw: unknown;
+  try {
+    raw = parseYaml(readFileSync(p, "utf8"));
+  } catch (err) {
+    const where = err instanceof YAMLParseError && err.linePos ? ` (line ${err.linePos[0].line})` : "";
+    const msg = err instanceof Error ? err.message.split("\n")[0] : String(err);
+    return { ...base, state: "invalid", reason: `YAML syntax error${where}: ${msg}`, fix: `Fix the syntax in ${REL}.` };
+  }
+  const { settings, errors, warnings } = validateEmailSettings(raw);
+  const w = warnings.length ? { warnings } : {};
+  if (!settings) {
+    const template = errors.some((e) => e.includes("still the example"));
+    return { ...base, ...w, state: template ? "template" : "invalid", reason: errors.join(" "), fix: `Edit ${REL} (see email.example.yaml).` };
+  }
+  return { ...base, ...w, state: "ok", settings };
+}
+
+/** Throws a readable error if email.yaml isn't usable. */
+export function loadEmailSettings(): EmailSettings {
+  const s = checkEmailSettings();
+  if (!s.settings) throw new Error(`${REL} is ${s.state}${s.reason ? `: ${s.reason}` : ""}`);
+  return s.settings;
+}
