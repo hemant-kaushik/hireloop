@@ -100,4 +100,67 @@ export const MIGRATIONS: string[] = [
     created_at  INTEGER NOT NULL
   );
   `,
+
+  // v5 — Phase 3: email drafts + contacts (012)
+  `
+  CREATE TABLE drafts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id      INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    role_index   INTEGER NOT NULL DEFAULT 0,       -- which role of jobs.roles this email is for
+    role_title   TEXT,
+    to_email     TEXT NOT NULL,
+    subject      TEXT NOT NULL DEFAULT '',
+    body         TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL,                    -- drafted | approved | rejected | skipped (013 adds sending states)
+    skip_reason  TEXT,
+    resume       TEXT,                             -- resume name from profile/email.yaml
+    hr_name      TEXT,                             -- greeting name
+    parts        TEXT NOT NULL DEFAULT '{}',       -- JSON: LLM-written slots { intro, highlights }
+    warnings     TEXT NOT NULL DEFAULT '[]',       -- JSON: local claim-check warnings
+    edited       INTEGER NOT NULL DEFAULT 0,       -- 1 once the owner edited subject/body by hand
+    hint         TEXT,                             -- last Regenerate hint
+    provider     TEXT,
+    model        TEXT,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    approved_at  INTEGER,
+    sent_at      INTEGER,
+    message_id   TEXT,
+    error        TEXT,
+    UNIQUE (post_id, role_index)
+  );
+  CREATE INDEX idx_drafts_status ON drafts(status, updated_at DESC);
+  CREATE INDEX idx_drafts_to     ON drafts(to_email);
+
+  CREATE TABLE contacts (
+    email              TEXT PRIMARY KEY,           -- lowercased
+    last_contacted_at  INTEGER NOT NULL,
+    times_contacted    INTEGER NOT NULL DEFAULT 0
+  );
+  `,
+
+  // v6 — Phase 3: Gmail sender + notes for Apply-manually posts (013)
+  `
+  ALTER TABLE drafts ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;  -- failed SMTP tries (retry up to 3)
+  ALTER TABLE drafts ADD COLUMN retry_at INTEGER;                     -- don't try again before this (epoch ms)
+
+  CREATE TABLE notes (
+    post_id     INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+    body        TEXT NOT NULL,
+    resume      TEXT,
+    parts       TEXT NOT NULL DEFAULT '{}',      -- JSON: LLM text
+    warnings    TEXT NOT NULL DEFAULT '[]',
+    hint        TEXT,
+    provider    TEXT,
+    model       TEXT,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    applied_at  INTEGER                          -- owner clicked "Mark applied"
+  );
+
+  CREATE TABLE app_state (
+    key    TEXT PRIMARY KEY,                     -- e.g. send_paused
+    value  TEXT
+  );
+  `,
 ];

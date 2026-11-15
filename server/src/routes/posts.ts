@@ -2,7 +2,10 @@ import { Router } from "express";
 import { db } from "../db/index.js";
 import { eventsForPost, logEvent } from "../lib/events.js";
 import { LlmBudgetError } from "../llm/gateway.js";
+import { DraftError } from "../pipeline/drafts.js";
+import { editNote, markApplied, notesFor, writeNote, type NoteRow } from "../pipeline/notes.js";
 import { reprocessOne } from "../pipeline/process.js";
+import { LlmUnavailableError } from "../llm/gateway.js";
 
 type PostRow = Record<string, unknown> & { emails: string };
 
@@ -41,11 +44,28 @@ function flagsFor(ids: number[]): Map<number, Omit<FlagRow, "post_id">> {
   return new Map(rows.map(({ post_id, ...f }) => [post_id, f]));
 }
 
+const noteApi = (n: NoteRow | undefined) =>
+  n ? { body: n.body, resume: n.resume, warnings: JSON.parse(n.warnings) as string[], hint: n.hint, provider: n.provider, updated_at: n.updated_at, applied_at: n.applied_at } : null;
+
+type DraftRef = { id: number; status: string; role_index: number };
+function draftsFor(ids: number[]): Map<number, DraftRef[]> {
+  const out = new Map<number, DraftRef[]>();
+  if (!ids.length) return out;
+  const rows = db.prepare(`SELECT post_id, id, status, role_index FROM drafts WHERE post_id IN (${inList(ids)}) ORDER BY id`).all(...ids) as (DraftRef & { post_id: number })[];
+  for (const { post_id, ...d } of rows) out.set(post_id, [...(out.get(post_id) ?? []), d]);
+  return out;
+}
+
 const withDetails = (rows: PostRow[]) => {
   const ids = rows.map((r) => r.id as number);
   const jobs = jobsFor(ids);
   const flags = flagsFor(ids);
-  return rows.map((r) => ({ ...toApi(r), job: jobs.get(r.id as number) ?? null, flag: flags.get(r.id as number) ?? null }));
+  const drafts = draftsFor(ids);
+  const notes = notesFor(ids);
+  return rows.map((r) => ({
+    ...toApi(r), job: jobs.get(r.id as number) ?? null, flag: flags.get(r.id as number) ?? null, drafts: drafts.get(r.id as number) ?? [],
+    note: noteApi(notes.get(r.id as number)),
+  }));
 };
 
 export const postsRouter = Router();
@@ -149,4 +169,44 @@ postsRouter.delete("/:id/flag", (req, res) => {
   const { changes } = db.prepare("DELETE FROM flags WHERE post_id = ?").run(id);
   if (changes) logEvent(id, "user_unflag", {});
   res.json({ ok: true, removed: Number(changes) });
+});
+
+// ---------- notes for Apply-manually posts (013) ----------
+
+const noteFail = (res: import("express").Response, err: unknown) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  const status = err instanceof DraftError ? err.status : err instanceof LlmBudgetError ? 429 : err instanceof LlmUnavailableError ? 502 : 400;
+  res.status(status).json({ ok: false, error: msg });
+};
+const noteOf = (id: number) => noteApi(notesFor([id]).get(id));
+
+/** POST /api/posts/:id/note { hint? } — write (or rewrite) the paste-in note for a no_email post. 1 LLM call. */
+postsRouter.post("/:id/note", async (req, res) => {
+  const hint = (req.body as { hint?: unknown } | undefined)?.hint;
+  try {
+    const id = Number(req.params.id);
+    await writeNote(id, typeof hint === "string" ? hint : null);
+    res.json({ ok: true, note: noteOf(id) });
+  } catch (err) {
+    noteFail(res, err);
+  }
+});
+
+postsRouter.put("/:id/note", (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    editNote(id, (req.body as { body?: unknown } | undefined)?.body);
+    res.json({ ok: true, note: noteOf(id) });
+  } catch (err) {
+    noteFail(res, err);
+  }
+});
+
+/** POST /api/posts/:id/applied { applied: boolean } — you applied through the link (or undo). */
+postsRouter.post("/:id/applied", (req, res) => {
+  try {
+    res.json({ ok: true, ...markApplied(Number(req.params.id), (req.body as { applied?: unknown } | undefined)?.applied !== false) });
+  } catch (err) {
+    noteFail(res, err);
+  }
 });

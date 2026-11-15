@@ -22,6 +22,9 @@ const SHOWS_JOB = new Set(["matched", "no_email", "filtered_out"]);
 /** Statuses that can be re-run through the LLM from the card. */
 const CAN_REEXTRACT = new Set(["matched", "no_email", "filtered_out", "not_job", "error"]);
 const DROPPED = new Set(["blocked", "rejected_prefilter", "not_job", "filtered_out", "error"]);
+const DRAFT_LABEL: Record<string, string> = {
+  drafted: "to review", approved: "queued", sending: "sending", sent: "sent", test_sent: "test sent", failed: "failed", rejected: "rejected", skipped: "skipped",
+};
 const STATUS_LABEL: Record<string, string> = {
   filtered_out: "Filtered out",
   not_job: "Not a job",
@@ -201,6 +204,92 @@ function FlagControl({ post, onChange }: { post: Post; onChange: () => void }) {
   );
 }
 
+/** Apply-manually posts (013): a short note to paste into the application form or a LinkedIn message, written on click. */
+function NoteControl({ post, onChange }: { post: Post; onChange: () => void }) {
+  const note = post.note && post.note.body ? post.note : null;
+  const [text, setText] = useState(note?.body ?? "");
+  const [hint, setHint] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const dirty = !!note && text !== note.body;
+  useEffect(() => {
+    if (!dirty) setText(note?.body ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note?.body]);
+
+  const act = async (name: string, fn: () => Promise<unknown>, done?: string) => {
+    setBusy(name);
+    setMsg(null);
+    try {
+      const r = (await fn()) as { note?: { body: string } } | undefined;
+      if (r?.note) setText(r.note.body);
+      if (done) setMsg(done);
+      onChange();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMsg("Copied.");
+    } catch {
+      setMsg("Couldn't copy: select the text and press Ctrl+C.");
+    }
+  };
+  const applied = post.note?.applied_at;
+
+  return (
+    <div className="note small">
+      {note ? (
+        <>
+          <textarea value={text} rows={Math.max(4, text.split("\n").length + 1)} onChange={(e) => setText(e.target.value)} />
+          {note.warnings.length > 0 && !dirty && note.warnings.map((w) => <div key={w} className="state-warn">⚠ {w}</div>)}
+          <div className="post-foot">
+            <button className="btn primary" onClick={copy} disabled={!!busy}>
+              Copy note
+            </button>
+            {dirty && (
+              <button className="btn" onClick={() => act("save", () => postsApi.saveNote(post.id, text), "Saved.")} disabled={!!busy}>
+                Save
+              </button>
+            )}
+            <input className="hint" value={hint} maxLength={300} placeholder="Regenerate hint (optional)" onChange={(e) => setHint(e.target.value)} />
+            <button
+              className="linkish"
+              disabled={!!busy}
+              onClick={() => (!dirty || confirm("Regenerating replaces your edits. Continue?")) && act("write", () => postsApi.writeNote(post.id, hint))}
+            >
+              {busy === "write" ? "Writing…" : "Regenerate (1 LLM call)"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <button className="linkish" onClick={() => act("write", () => postsApi.writeNote(post.id))} disabled={!!busy} title="A 3–4 line note to paste into the application form or a LinkedIn message, with your resume link">
+          {busy === "write" ? "Writing note…" : "Write note (1 LLM call)"}
+        </button>
+      )}
+      <div className="post-foot">
+        {applied ? (
+          <>
+            <span className="state-ok">✓ Applied {new Date(applied).toLocaleDateString()}</span>
+            <button className="linkish" onClick={() => act("applied", () => postsApi.applied(post.id, false))}>
+              Undo
+            </button>
+          </>
+        ) : (
+          <button className="linkish" onClick={() => act("applied", () => postsApi.applied(post.id, true))} disabled={!!busy}>
+            Mark applied
+          </button>
+        )}
+      </div>
+      {msg && <div className={/Copied|Saved/.test(msg) ? "muted" : "state-bad"}>{msg}</div>}
+    </div>
+  );
+}
+
 function timeAgo(ms: number): string {
   const s = Math.round((Date.now() - ms) / 1000);
   if (s < 60) return "just now";
@@ -264,6 +353,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
 
       <DropReason post={post} />
       {post.job && SHOWS_JOB.has(post.status) && <JobSummary job={post.job} status={post.status} />}
+      {post.status === "no_email" && <NoteControl post={post} onChange={onChange} />}
 
       <div className={`post-text ${expanded || !long ? "" : "collapsed"}`}>{post.text || <em className="muted">No text captured.</em>}</div>
       {long && (
@@ -284,6 +374,11 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
           <span key={e} className="badge email mono">
             {e}
           </span>
+        ))}
+        {post.drafts.map((d) => (
+          <a key={d.id} className={`badge draft-${d.status}`} href="#/drafts" title="Open Drafts">
+            email {DRAFT_LABEL[d.status] ?? d.status}
+          </a>
         ))}
         <span className="spacer" />
         {post.job_url && (

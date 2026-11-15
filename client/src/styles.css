@@ -145,3 +145,33 @@ table.roles .role-links > * + * { margin-left: 6px; }
   table.roles td { display: inline-block; border: 0; padding: 2px 6px; }
   table.roles .role-links { text-align: left; }
 }
+
+/* ---- Drafts (012) ---- */
+.draft-form { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+.draft-form label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.draft-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
+.draft-form input, .draft-form select, .draft-form textarea {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 0; width: 100%;
+}
+.draft-form textarea { resize: vertical; line-height: 1.45; font-size: 0.92rem; }
+.draft-form input:focus, .draft-form select:focus, .draft-form textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.email-body { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--bg); font-size: 0.92rem; }
+.warnings { list-style: none; margin: 0; padding: 0; }
+.other-roles { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+a.badge { text-decoration: none; }
+.badge.draft-drafted { color: var(--accent); border-color: var(--accent); }
+.badge.draft-approved { color: var(--ok); border-color: var(--ok); }
+.badge.draft-skipped, .badge.draft-rejected { color: var(--idle); }
+@media (max-width: 560px) { .draft-fields { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- Sending + notes (013) ---- */
+.process-row .dot { flex: none; }
+.note { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.note textarea, .note .hint {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 0;
+}
+.note textarea { width: 100%; resize: vertical; line-height: 1.45; }
+.note .hint { flex: 1 1 160px; }
+.badge.draft-sent { color: var(--ok); border-color: var(--ok); }
+.badge.draft-failed { color: var(--bad); border-color: var(--bad); }
+.badge.draft-test_sent { color: var(--warn); border-color: var(--warn); }

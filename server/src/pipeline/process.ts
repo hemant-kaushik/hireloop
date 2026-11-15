@@ -1,4 +1,5 @@
-// Runs posts through: pre-filter → LLM extract → rules + score. Started only by the user
+// Runs posts through: pre-filter → LLM extract → rules + score, then drafts an email for every matched
+// post that has none (012). Started only by the user
 // (Process button / POST /api/process). One run at a time; posts are processed one by one and
 // the LLM rate limiter paces them. Every decision is logged to `events`.
 
@@ -9,6 +10,8 @@ import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import { extractJob, type Extraction } from "./extract.js";
 import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "./job-row.js";
 import { prefilter } from "./prefilter.js";
+import { createDraft, DraftError, pendingDraftIds } from "./drafts.js";
+import { checkEmailSettings } from "../lib/email-settings.js";
 import { applyRules } from "./rules.js";
 
 type PostRow = { id: number; author: string | null; text: string; raw_text: string; emails: string; status: string };
@@ -128,15 +131,46 @@ export async function processPost(id: number, ctx: Ctx): Promise<string> {
 /** Posts extracted before per-role support (010); "Re-extract older posts" re-runs them. */
 export const legacyCount = (): number => q.legacy.all().length;
 
+/** Drafts for matched posts without one (1 LLM call each, none for skipped addresses). Stops when the budget runs out. */
+async function draftPending(): Promise<void> {
+  const settings = checkEmailSettings();
+  if (!settings.settings) {
+    const n = pendingDraftIds().length;
+    const note = `Drafts skipped for ${n} matched post(s): profile/email.yaml is ${settings.state}${settings.reason ? ` (${settings.reason})` : ""}`;
+    if (n) state.lastError = state.lastError ? `${state.lastError} · ${note}` : note;
+    return;
+  }
+  const ids = pendingDraftIds();
+  state.total += ids.length;
+  for (const id of ids) {
+    try {
+      const d = await createDraft(id);
+      const key = d.status === "skipped" ? "draft_skipped" : "drafted";
+      state.counts[key] = (state.counts[key] ?? 0) + 1;
+    } catch (err) {
+      if (err instanceof LlmBudgetError) {
+        state.stoppedReason = err.message;
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      state.counts.draft_error = (state.counts.draft_error ?? 0) + 1;
+      state.lastError = `Draft for post #${id}: ${msg.slice(0, 400)}`;
+      if (!(err instanceof DraftError)) logEvent(id, "draft_error", { error: msg.slice(0, 1000) });
+    }
+    state.done++;
+  }
+}
+
 /**
- * Starts a background run over `new` + `error` posts (and, with reextractLegacy, posts extracted before 010).
+ * Starts a background run over `new` + `error` posts (and, with reextractLegacy, posts extracted before 010),
+ * then drafts emails for matched posts that have none. draftsOnly: just the drafting step.
  * Throws if the profile isn't ready.
  */
-export function startProcessing(limit = 500, opts: { reextractLegacy?: boolean } = {}): RunState {
+export function startProcessing(limit = 500, opts: { reextractLegacy?: boolean; draftsOnly?: boolean } = {}): RunState {
   if (state.running) return runState();
   const ctx = loadCtx();
-  const pending = (q.pending.all(limit) as { id: number }[]).map((r) => r.id);
-  const legacy = opts.reextractLegacy ? (q.legacy.all() as { id: number }[]).map((r) => r.id) : [];
+  const pending = opts.draftsOnly ? [] : (q.pending.all(limit) as { id: number }[]).map((r) => r.id);
+  const legacy = opts.reextractLegacy && !opts.draftsOnly ? (q.legacy.all() as { id: number }[]).map((r) => r.id) : [];
   const ids = [...new Set([...pending, ...legacy])].slice(0, limit);
   Object.assign(state, { running: true, startedAt: Date.now(), finishedAt: null, total: ids.length, done: 0, counts: {}, lastError: null, stoppedReason: null });
 
@@ -156,6 +190,7 @@ export function startProcessing(limit = 500, opts: { reextractLegacy?: boolean }
         }
         state.done++;
       }
+      if (!state.stoppedReason) await draftPending();
     } finally {
       state.running = false;
       state.finishedAt = Date.now();

@@ -6,6 +6,7 @@ import path from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { config } from "../config.js";
 import { RULE_IDS } from "../pipeline/prefilter.js";
+import { checkEmailSettings } from "./email-settings.js";
 
 export type FileState = "ok" | "missing" | "template" | "invalid";
 
@@ -19,7 +20,7 @@ export type FileStatus = {
 
 export type ProfileStatus = {
   ready: boolean;
-  files: { profile: FileStatus; preferences: FileStatus; resume: FileStatus };
+  files: { profile: FileStatus; preferences: FileStatus; resume: FileStatus; email: FileStatus };
 };
 
 export type Preferences = {
@@ -36,6 +37,9 @@ export type Preferences = {
     gap_seconds: [number, number];
     recontact_after_days: number;
     dry_run: boolean;
+    days: string[]; // send window (013): weekdays, e.g. [mon, tue, wed, thu, fri]
+    hours: [string, string]; // "HH:MM" start/end, in `timezone`
+    timezone: string; // IANA, e.g. Asia/Kolkata
   };
 };
 
@@ -149,7 +153,44 @@ function range(v: unknown, key: string, issues: Issues, opts: { def?: [number, n
 }
 
 const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "send"];
-const SEND_KEYS = ["daily_cap", "gap_seconds", "recontact_after_days", "dry_run"];
+const SEND_KEYS = ["daily_cap", "gap_seconds", "recontact_after_days", "dry_run", "days", "hours", "timezone"];
+export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function sendWindow(send: Record<string, unknown>, issues: Issues): { days: string[]; hours: [string, string]; timezone: string } {
+  let days = ["mon", "tue", "wed", "thu", "fri"];
+  if (send.days !== undefined && send.days !== null) {
+    if (!Array.isArray(send.days) || !send.days.length) issues.errors.push("`send.days` must be a list like [mon, tue, wed, thu, fri].");
+    else {
+      // "mon" or "monday" both work
+      const raw = send.days.map((d) => String(d).trim().toLowerCase());
+      const FULL = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+      const bad = raw.filter((d) => !(d.length >= 3 && FULL.some((f) => f.startsWith(d))));
+      days = raw.map((d) => d.slice(0, 3));
+      if (bad.length) issues.errors.push(`\`send.days\`: unknown day(s) ${bad.join(", ")}. Use mon, tue, wed, thu, fri, sat, sun.`);
+    }
+  }
+  let hours: [string, string] = ["09:30", "18:30"];
+  if (send.hours !== undefined && send.hours !== null) {
+    const h = send.hours;
+    if (!Array.isArray(h) || h.length !== 2 || !h.every((x) => typeof x === "string" && HHMM.test(x.trim()))) {
+      issues.errors.push('`send.hours` must be two quoted times like ["09:30", "18:30"].');
+    } else {
+      hours = [h[0].trim(), h[1].trim()];
+      if (hours[0] >= hours[1]) issues.errors.push("`send.hours`: the start must be before the end.");
+    }
+  }
+  let timezone = "Asia/Kolkata";
+  if (typeof send.timezone === "string" && send.timezone.trim()) {
+    timezone = send.timezone.trim();
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    } catch {
+      issues.errors.push(`\`send.timezone\`: unknown time zone "${timezone}" (e.g. Asia/Kolkata).`);
+    }
+  }
+  return { days, hours, timezone };
+}
 
 export function validatePreferences(raw: unknown): { prefs?: Preferences } & Issues {
   const issues: Issues = { errors: [], warnings: [] };
@@ -185,6 +226,7 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
       gap_seconds: range(send.gap_seconds, "send.gap_seconds", issues, { def: [60, 120], min: 10 }),
       recontact_after_days: num(send.recontact_after_days, "send.recontact_after_days", issues, { def: 30, min: 0, int: true }),
       dry_run: dryRun,
+      ...sendWindow(send, issues),
     },
   };
   const badRules = prefs.disable_rules.filter((r) => !(RULE_IDS as readonly string[]).includes(r));
@@ -253,8 +295,11 @@ export function checkProfile(): ProfileStatus {
     profile: safe(checkProfileMd, paths.profile),
     preferences: safe(checkPreferences, paths.preferences),
     resume: safe(checkResume, paths.resume),
+    email: safe(checkEmailSettings, path.join(config.profileDir, "email.yaml")),
   };
-  return { ready: Object.values(files).every((f) => f.state === "ok"), files };
+  // email.yaml is only needed for drafts (012), so it doesn't block "ready" (capture + filtering).
+  const { email: _email, ...core } = files;
+  return { ready: Object.values(core).every((f) => f.state === "ok"), files };
 }
 
 /** For pipeline stages (Phases 2–3). Throws with a readable message if anything isn't ok. */
@@ -280,4 +325,18 @@ export function skillsFromProfile(md: string): string[] {
     }
   }
   return [...out];
+}
+
+export type Contact = { name: string | null; email: string | null; phone: string | null; linkedin: string | null; github: string | null };
+
+/** Name (the "# " heading) and the "## Contact" lines of profile.md. Used locally for the signature; never sent to an LLM. */
+export function contactFromProfile(md: string): Contact {
+  const name = md.match(/^#\s+(.+?)\s*$/m)?.[1]?.trim() ?? null;
+  const section = md.match(/^##\s*contact\b[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/im)?.[1] ?? "";
+  const field = (label: string) => {
+    const m = section.match(new RegExp(`^\\s*[-*]\\s*(?:${label})\\s*:\\s*(.+?)\\s*$`, "im"));
+    const v = m?.[1].replace(/^<|>$/g, "").trim();
+    return v ? v : null;
+  };
+  return { name, email: field("e-?mail"), phone: field("phone|mobile"), linkedin: field("linkedin"), github: field("github") };
 }

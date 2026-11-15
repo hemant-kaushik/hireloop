@@ -40,6 +40,19 @@ export function HealthCard({ state }: { state: HealthState }) {
             {!h ? "unknown (API offline)" : h.db.ok ? `OK · schema v${h.db.schemaVersion}` : `error: ${h.db.error}`}
           </span>
         </li>
+        {h?.send && (
+          <li>
+            <span className={`dot ${h.send.configured && h.send.fromOk ? "ok" : "warn"}`} aria-hidden />
+            <span className="label">Gmail</span>
+            <span className="value">
+              {!h.send.configured
+                ? "not set up: add GMAIL_USER and GMAIL_APP_PASSWORD to server/.env, then restart"
+                : !h.send.fromOk
+                  ? `GMAIL_USER (${h.send.gmailUser}) must be the Email in profile.md (${h.send.profileEmail ?? "none"})`
+                  : `${h.send.gmailUser} · ${h.send.dryRun ? "dry run (emails go to you)" : "live"}${h.send.paused ? " · paused" : ""}`}
+            </span>
+          </li>
+        )}
         {h && (
           <li>
             <span className="dot idle" aria-hidden />
