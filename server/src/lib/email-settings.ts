@@ -93,12 +93,17 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
 }
 
 export function checkEmailSettings(): FileStatus & { settings?: EmailSettings } {
-  const base = { path: REL };
   const p = file();
-  if (!existsSync(p)) return { ...base, state: "missing", reason: "File not found.", fix: FIX_COPY };
+  if (!existsSync(p)) return { path: REL, state: "missing", reason: "File not found.", fix: FIX_COPY };
+  return emailContentStatus(readFileSync(p, "utf8"));
+}
+
+/** Validates email.yaml text (from disk, or from the Settings editor before saving: 018). */
+export function emailContentStatus(text: string): FileStatus & { settings?: EmailSettings } {
+  const base = { path: REL };
   let raw: unknown;
   try {
-    raw = parseYaml(readFileSync(p, "utf8"));
+    raw = parseYaml(text);
   } catch (err) {
     const where = err instanceof YAMLParseError && err.linePos ? ` (line ${err.linePos[0].line})` : "";
     const msg = err instanceof Error ? err.message.split("\n")[0] : String(err);

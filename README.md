@@ -4,7 +4,7 @@ Scroll LinkedIn as usual. HireLoop captures the posts on your screen, finds hiri
 
 See [PLAN.md](PLAN.md) for the architecture and phases, and [docs/](docs/) for the log of every change.
 
-**Status:** Phase 1 (setup, profile, capture) and Phase 2 (pre-filter, LLM gateway, per-role extract + filter + score, review UI, replay; docs 007–010) are built. Phase 3: email drafts, review page (012), Gmail sending and Apply-manually notes (013) are built. Post-age filter (015). Phase 4: reply tracking (014) and follow-ups (016) are built; stats (017) and settings + wizard (018) are next.
+**Status:** Phase 1 (setup, profile, capture) and Phase 2 (pre-filter, LLM gateway, per-role extract + filter + score, review UI, replay; docs 007–010) are built. Phase 3: email drafts, review page (012), Gmail sending and Apply-manually notes (013) are built. Post-age filter (015). Phase 4: reply tracking (014), follow-ups (016), stats (017), and settings in the browser + first-run wizard (018) are built.
 
 ## Requirements
 - Node.js **22.13 or newer** (uses the built-in `node:sqlite`)
@@ -19,11 +19,16 @@ npm run dev
 - UI: http://localhost:5173 (Posts and Setup views)
 - API: http://localhost:3001/api/health
 
-## Set up your profile
+## Set up in the browser (018)
+On first run, the UI opens a **setup wizard**: LLM keys → profile → preferences → email & resumes → Gmail. You can also open it any time from **Setup → Run setup wizard**.
+- The **Setup** page lets you edit `profile.md` and `email.yaml` as text, and `preferences.yaml` as a form. Changes are checked as you type, and the last 10 versions are kept in `profile/.backups/`.
+- API keys and the Gmail app password are **never typed in the browser**. They stay in `server/.env`; the wizard shows the lines to add and has free **Test** buttons.
+
+## Set up your profile (by hand)
 ```bash
 cp profile/profile.example.md profile/profile.md            # then replace every <…> placeholder
 cp profile/preferences.example.yaml profile/preferences.yaml  # then edit filters and limits
-cp ~/path/to/your-resume.pdf profile/resume.pdf
+cp ~/path/to/your-resume.pdf profile/resume.pdf               # optional: emails link your Drive resumes (email.yaml)
 cp profile/email.example.yaml profile/email.yaml              # resume Drive links + your email template (Phase 3)
 ```
 The UI's **Setup** view shows what's missing and how to fix it. See [profile/README.md](profile/README.md). These files are gitignored.
@@ -86,6 +91,14 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
 
 **Follow-ups (Phase 4):** 5 working days after a real email with no reply (and no outcome tag), a follow-up from your `followup:` template in `email.yaml` appears in **To review** (no LLM). Approve it and it goes out as `Re: …` in the same Gmail thread, through the same queue. Right before sending, HireLoop reads only that thread and that HR address for a reply. If there is one, the follow-up is cancelled; if Gmail can't be read, it waits. One follow-up per email.
 
+**Stats (Phase 4):** the **Stats** tab shows, for 7 / 30 / 90 days or all time:
+- emails sent, reply rate, interviews, follow-ups
+- a funnel from captured post to interview
+- per-day charts of emails, posts and LLM calls
+- replies per resume, why posts were dropped, and LLM usage
+
+It's computed from your local database; nothing is sent anywhere.
+
 **Apply manually** posts (no email): **Write note** (1 LLM call) gives a 3–4 line note with your best-fit resume link to paste into the form or a LinkedIn message. Then **Mark applied**.
 
 ## Load the Chrome extension
@@ -131,6 +144,10 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `POST /api/send/pause` · `/resume` · `/test` | Pause / resume the queue; send one test email to yourself |
 | `POST /api/posts/:id/note` · `PUT` | `{ hint? }` write the Apply-manually note (1 LLM call) / `{ body }` save edits |
 | `POST /api/replies/check` · `GET /api/replies/status` | Check Gmail for replies to sent emails (read-only) / the last check's result |
+| `GET /api/stats` | `?days=7\|30\|90\|0`: funnel, tiles, per-day series, per-resume rows, drop reasons, LLM usage |
+| `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email`: read (or the example), save (checked, backed up), check without saving |
+| `GET/PUT /api/settings/preferences` | Preferences as form values; only changed lines are rewritten |
+| `GET /api/settings/secrets` · `POST /api/settings/test/llm` · `/test/gmail` | Which keys are set (never their values); free key test (lists models); Gmail login test |
 | `PUT /api/drafts/:id/outcome` | `{ outcome: interview\|rejected\|other\|bounced\|null }` |
 | `POST /api/posts/:id/applied` | `{ applied: true\|false }` mark that you applied |
 

@@ -24,6 +24,7 @@ export type Health = {
   db: { ok: boolean; schemaVersion: number; path: string; error?: string };
   profile: ProfileStatus;
   send?: SendStatus;
+  llm?: { providers: { name: string; configured: boolean; model: string | null; coolingDownSec: number }[]; usedToday: number; budget: number };
 };
 
 /** Gmail sender (013). `blocker` = why the next approved email isn't going out right now. */
@@ -260,4 +261,66 @@ export const processApi = {
   status: () => getJSON<{ ok: boolean; state: RunState; legacy: number }>("/api/process/status"),
   start: (opts: { reextract_legacy?: boolean } = {}) => postJSON<{ ok: boolean; state: RunState }>("/api/process", opts),
   reapply: () => postJSON<{ ok: boolean; total: number; counts: Record<string, number> }>("/api/process/reapply"),
+};
+
+// ---------- stats (017) ----------
+
+export type Stats = {
+  ok: boolean;
+  range: { days: number; since: number | null; timezone: string };
+  funnel: { id: string; label: string; count: number }[];
+  tiles: {
+    sent: number; replied: number; replyRate: number | null; interviews: number; rejected: number; bounced: number; testSent: number;
+    followupsSent: number; repliedAfterFollowup: number; queued: number; toReview: number; notesWritten: number; applied: number; waiting: number;
+  };
+  daily: { days: string[]; captured: number[]; sent: { email: number[]; followup: number[] }; llm: Record<string, number[]>; llmFailed: number[] };
+  resumes: { resume: string; sent: number; replied: number; interviews: number }[];
+  reasons: { stage: string; reason: string; count: number }[];
+  llm: { byTask: { task: string; ok: number; failed: number }[]; usedToday: number; budget: number };
+};
+
+export const statsApi = { get: (days: number) => getJSON<Stats>(`/api/stats?days=${days}`) };
+
+// ---------- settings + wizard (018) ----------
+
+export type SettingsName = "profile" | "preferences" | "email";
+export type PrefsValues = {
+  roles: string[];
+  my_experience_years: number;
+  accept_exp_range: [number, number];
+  locations: string[];
+  must_have_any: string[];
+  avoid: string[];
+  block_authors: string[];
+  disable_rules: string[];
+  max_post_age_days: number | null;
+  send: {
+    daily_cap: number;
+    gap_seconds: [number, number];
+    recontact_after_days: number;
+    dry_run: boolean;
+    days: string[];
+    hours: [string, string];
+    timezone: string;
+  };
+};
+export type Secrets = {
+  envFile: boolean;
+  llm: { name: string; configured: boolean; model: string | null }[];
+  gmail: { user: string | null; passwordSet: boolean; profileEmail: string | null; fromOk: boolean };
+};
+
+export const settingsApi = {
+  getFile: (name: SettingsName) =>
+    getJSON<{ ok: boolean; content: string; exists: boolean; fromExample: boolean; check: FileStatus }>(`/api/settings/files/${name}`),
+  check: (name: SettingsName, content: string) => postJSON<{ ok: boolean; check: FileStatus }>(`/api/settings/files/${name}/check`, { content }),
+  save: (name: SettingsName, content: string) => sendJSON<{ ok: boolean; check: FileStatus }>("PUT", `/api/settings/files/${name}`, { content }),
+  prefs: () => getJSON<{ ok: boolean; values: PrefsValues | null; check: FileStatus; fromExample: boolean; error?: string }>("/api/settings/preferences"),
+  savePrefs: (values: PrefsValues) => sendJSON<{ ok: boolean; check: FileStatus }>("PUT", "/api/settings/preferences", { values }),
+  secrets: () => getJSON<{ ok: boolean } & Secrets>("/api/settings/secrets"),
+  testLlm: () =>
+    postJSON<{ ok: boolean; none: boolean; results: { name: string; ok: boolean; model: string; modelAvailable?: boolean; models?: number; error?: string }[] }>(
+      "/api/settings/test/llm",
+    ),
+  testGmail: () => postJSON<{ ok: boolean; user: string }>("/api/settings/test/gmail"),
 };
