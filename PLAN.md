@@ -339,6 +339,12 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 - **Wizard (`#/welcome`):** keys → profile → preferences → email & resumes → Gmail → done. It opens on first run when setup is incomplete, unless it was finished or skipped in this browser.
 - **`resume.pdf` is optional now** (emails link Drive resumes since 012). "Ready" = profile + preferences.
 
+**019 — Slate UI** ✅ built
+- **Look:** Slate theme (light only, owner's pick from the redesign mock-up), with Inter / Space Grotesk bundled locally (no Google Fonts request). Soft pills, 16 px cards, 44 px primary buttons.
+- **Layout:** a side menu with live counts and the dry-run notice.
+- **Today home page** (`GET /api/today`): action cards, this week's funnel, up next, recent activity in plain words.
+- **Drafts** as a two-pane review with J/K/A/R keys. **Posts** as compact rows that expand into the full card.
+
 **Not planned now**
 - Component library / tooltip polish.
 - Server auto-start: emails send only while `npm run dev` runs during send hours.

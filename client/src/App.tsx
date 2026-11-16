@@ -1,27 +1,44 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DraftsPage } from "./components/DraftsPage";
 import { HealthCard } from "./components/HealthCard";
 import { PostsPage } from "./components/PostsPage";
-import { ProfileCard } from "./components/ProfileCard";
 import { PreferencesForm } from "./components/PreferencesForm";
+import { ProfileCard } from "./components/ProfileCard";
 import { TextFileEditor } from "./components/SettingsEditors";
+import { Sidebar, type View } from "./components/Sidebar";
 import { StatsPage } from "./components/StatsPage";
+import { TodayPage } from "./components/TodayPage";
 import { Wizard, wizardSeen } from "./components/Wizard";
+import { todayApi, type Today } from "./lib/api";
 import { useHealth } from "./lib/useHealth";
 
-type View = "posts" | "drafts" | "stats" | "setup" | "welcome";
-const VIEWS: View[] = ["posts", "drafts", "stats", "setup", "welcome"];
-const viewFromHash = (): View => VIEWS.find((v) => location.hash === `#/${v}`) ?? "posts";
+const VIEWS: View[] = ["today", "posts", "drafts", "stats", "setup", "welcome"];
+const viewFromHash = (): View => VIEWS.find((v) => location.hash === `#/${v}`) ?? "today";
+const TODAY_POLL_MS = 10_000;
 
 export function App() {
   const health = useHealth();
   const [view, setView] = useState<View>(viewFromHash);
+  const [today, setToday] = useState<Today | null>(null);
 
   useEffect(() => {
-    const onHash = () => setView(viewFromHash());
+    const onHash = () => {
+      setView(viewFromHash());
+      window.scrollTo(0, 0);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  // One summary call feeds the side-menu counts and the Today page (019).
+  const loadToday = useCallback(() => {
+    todayApi.get().then(setToday, () => null);
+  }, []);
+  useEffect(() => {
+    loadToday();
+    const id = setInterval(loadToday, TODAY_POLL_MS);
+    return () => clearInterval(id);
+  }, [loadToday, view]);
 
   const online = health.kind === "online";
   const offline = health.kind === "offline";
@@ -37,62 +54,52 @@ export function App() {
   }, [incomplete]);
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <h1>HireLoop</h1>
-        <nav className="nav">
-          <a href="#/posts" className={view === "posts" ? "active" : ""}>
-            Posts
-          </a>
-          <a href="#/drafts" className={view === "drafts" ? "active" : ""}>
-            Drafts
-          </a>
-          <a href="#/stats" className={view === "stats" ? "active" : ""}>
-            Stats
-          </a>
-          <a href="#/setup" className={view === "setup" ? "active" : ""}>
-            Setup {setupNeeded && <span className="dot bad inline" aria-label="needs attention" />}
-          </a>
-        </nav>
-      </header>
-
-      {view === "welcome" ? (
-        <Wizard />
-      ) : view === "setup" ? (
-        <main className="main">
-          <HealthCard state={health} />
-          {health.kind !== "loading" && <ProfileCard profile={profile} />}
-          <section className="card">
-            <div className="card-head">
-              <h2>Edit your settings</h2>
+    <div className="shell">
+      <Sidebar view={view} today={today} setupNeeded={setupNeeded} />
+      <div className="content">
+        {setupNeeded && view !== "setup" && view !== "welcome" && (
+          <div className="banner small">
+            {health.kind === "offline" ? "The API is offline: run npm run dev. " : "Your profile isn't set up yet. "}
+            <a href="#/setup">Open Setup</a>
+          </div>
+        )}
+        {view === "welcome" ? (
+          <Wizard />
+        ) : view === "setup" ? (
+          <main className="main">
+            <header className="page-head">
+              <div>
+                <h1>Setup</h1>
+                <p>Status of your files and keys, and editors for your settings.</p>
+              </div>
               <a className="btn" href="#/welcome">
                 Run setup wizard
               </a>
-            </div>
+            </header>
+            <HealthCard state={health} />
+            {health.kind !== "loading" && <ProfileCard profile={profile} />}
             <p className="small muted">
               Changes are checked as you type and used right away (no restart). API keys and the Gmail app password stay in server/.env: the wizard shows how to
               set them.
             </p>
-          </section>
-          {online && (
-            <>
-              <TextFileEditor name="profile" title="Profile" help="Plain Markdown. Drafts may only claim what's written here." />
-              <PreferencesForm />
-              <TextFileEditor name="email" title="Email template & resumes" />
-            </>
-          )}
-        </main>
-      ) : (
-        <>
-          {setupNeeded && (
-            <div className="banner small">
-              {health.kind === "offline" ? "The API is offline. " : "Your profile isn't set up yet. "}
-              <a href="#/setup">Open Setup</a>
-            </div>
-          )}
-          {view === "drafts" ? <DraftsPage /> : view === "stats" ? <StatsPage /> : <PostsPage />}
-        </>
-      )}
+            {online && (
+              <>
+                <TextFileEditor name="profile" title="Profile" help="Plain Markdown. Drafts may only claim what's written here." />
+                <PreferencesForm />
+                <TextFileEditor name="email" title="Email template & resumes" />
+              </>
+            )}
+          </main>
+        ) : view === "drafts" ? (
+          <DraftsPage />
+        ) : view === "stats" ? (
+          <StatsPage />
+        ) : view === "posts" ? (
+          <PostsPage />
+        ) : (
+          <TodayPage today={today} onChange={loadToday} />
+        )}
+      </div>
     </div>
   );
 }
