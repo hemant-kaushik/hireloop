@@ -10,6 +10,10 @@
   --bad: #b3261e;
   --warn: #a15c00;
   --idle: #9aa6b2;
+  /* chart series (017): dataviz reference slots 1–3, validated vs the light card surface #ffffff */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
   --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
   color-scheme: light;
 }
@@ -25,6 +29,10 @@
     --bad: #f2867e;
     --warn: #f0b45c;
     --idle: #5d6b78;
+    /* dark steps of the same slots, validated vs the dark card surface #16202a */
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-3: #199e70;
     color-scheme: dark;
   }
 }
@@ -189,3 +197,47 @@ a.badge { text-decoration: none; }
 /* ---- Follow-ups (016) ---- */
 .followup-note { color: var(--muted); }
 .badge.followup { color: var(--accent); border-color: var(--accent); }
+
+/* ---- Stats (017) ---- */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.tile-value { font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile-label { color: var(--muted); }
+h3 { margin: 0; font-size: 1rem; }
+.funnel { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.funnel li { display: grid; grid-template-columns: minmax(110px, 190px) minmax(0, 1fr) 92px; gap: 10px; align-items: center; }
+.funnel-track { height: 14px; }
+.funnel-bar { display: block; height: 100%; background: var(--series-1); border-radius: 0 4px 4px 0; }
+.funnel-value { font-variant-numeric: tabular-nums; }
+.chart .plot { position: relative; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 10px; }
+.chart .col.hover path { opacity: 0.85; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+.tooltip { position: absolute; top: 4px; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; pointer-events: none; white-space: nowrap; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); }
+.table-wrap { overflow-x: auto; }
+table.data { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+table.data th, table.data td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+table.data th { color: var(--muted); font-weight: 500; }
+@media (max-width: 560px) { .funnel li { grid-template-columns: minmax(0, 1fr) 80px; } .funnel-track { grid-column: 1 / -1; grid-row: 2; } }
+
+/* ---- Settings + wizard (018) ---- */
+.editor textarea { width: 100%; font: inherit; font-family: var(--mono); font-size: 0.85rem; line-height: 1.5; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; resize: vertical; }
+.editor textarea:focus, .field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px 14px; margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+legend { font-weight: 600; padding: 0 6px; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
+.field { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 0.85rem; }
+.field > span:first-child { color: var(--muted); }
+.field input { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+.pair { display: flex; align-items: center; gap: 8px; }
+.pair input { width: 100%; }
+.checks-row { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.dry { display: block; }
+a.btn { text-decoration: none; color: inherit; }
+.stepper { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.stepper li.current button { font-weight: 600; color: var(--ink); }
+.env { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 6px 0; overflow-x: auto; user-select: all; }
+.status-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

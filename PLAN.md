@@ -10,7 +10,7 @@ Scroll feed → Extension captures → Server filters → Summary + draft → Yo
 
 ### The user flow
 
-1. **One time:** fill in `profile/profile.md` (who you are), `profile/preferences.yaml` (filters + sending limits), and `profile/email.yaml` (your resume Drive links + email template).
+1. **One time:** fill in `profile/profile.md` (who you are), `profile/preferences.yaml` (filters + sending limits), and `profile/email.yaml` (your resume Drive links + email template). The first-run wizard in the UI walks through this (018).
 2. Run `npm run dev` (starts the Express API and the React UI).
 3. Open LinkedIn. The extension captures every post that appears on screen and sends it to the server.
 4. The server keeps only hiring posts, then only the ones that match your filters.
@@ -302,7 +302,7 @@ Owner decisions are in `docs/012-drafts-and-review.md`.
 - Posts with an age ≥ 7 days are dropped (so "1w" is dropped); posts with no label are kept.
 - Unsent drafts of posts that stop matching move to Rejected with the reason.
 
-### Phase 4 — Replies, follow-ups, stats, settings (week 3+)
+### Phase 4 — Replies, follow-ups, stats, settings (week 3+) ✅ built (docs 014, 016–018)
 Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner polish.
 
 **014 — Reply tracking** ✅ built (live check pending the owner's Gmail setup)
@@ -322,14 +322,22 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 - **Rules:** the 30-day re-contact rule doesn't apply to it. Re-apply / post filters never retire it. One per email (unique index).
 - **Schema:** v8 rebuilds `drafts` (kind, parent_id; UNIQUE(post_id, role_index, kind)).
 
-**017 — Stats page**
-- Funnel: captured → matched → drafted → sent → replied → interview.
-- Reply rate, sends per day, replies per resume, LLM usage.
-- Local data only.
+**017 — Stats page** ✅ built
+- **Stats tab** (7 / 30 / 90 days / All), computed on request from the local DB:
+  - tiles: sent, reply rate, interviews, follow-ups and replies after one, bounces, applied manually
+  - a funnel for one cohort (posts captured in the range): captured → pre-filter → job → fit → email → drafted → sent → replied → interview
+  - per-day bars: emails (first / follow-up), posts captured, LLM calls by provider
+  - tables: replies per resume, top drop reasons (shared with `npm run replay`), LLM calls by task + today's budget
+- **Counting rules:** only real sends count; dry-run tests are shown apart.
+- **Charts:** hand-written SVG following the dataviz method. Validated series colors for light/dark, hover tooltips, a table view.
 
-**018 — Settings in the UI + first-run wizard**
-- Edit `profile.md` (plain text, with a live check), `preferences.yaml` and `email.yaml` in the browser, with the same validation as now.
-- First-run wizard (owner: build it): LLM keys → profile → preferences → email template + resumes → Gmail, each step checked before the next.
+**018 — Settings in the UI + first-run wizard** ✅ built
+- **Setup page editors:** `profile.md` and `email.yaml` as text with a live check; `preferences.yaml` as a form.
+  - The form rewrites only the changed lines, so comments and alignment stay. Unusual layouts fall back to the YAML Document API.
+  - Saving is refused when the YAML is broken. Writes are atomic with mode 600; the last 10 versions are kept in `profile/.backups/`.
+- **Keys and the Gmail app password are never typed in the browser:** the UI shows set / not set, the `.env` lines to add, and free Test buttons (list models; IMAP login).
+- **Wizard (`#/welcome`):** keys → profile → preferences → email & resumes → Gmail → done. It opens on first run when setup is incomplete, unless it was finished or skipped in this browser.
+- **`resume.pdf` is optional now** (emails link Drive resumes since 012). "Ready" = profile + preferences.
 
 **Not planned now**
 - Component library / tooltip polish.
