@@ -4,7 +4,7 @@ Scroll LinkedIn as usual. HireLoop captures the posts on your screen, finds hiri
 
 See [PLAN.md](PLAN.md) for the architecture and phases, and [docs/](docs/) for the log of every change.
 
-**Status:** Phase 1 (setup, profile, capture) and Phase 2 (pre-filter, LLM gateway, per-role extract + filter + score, review UI, replay; docs 007–010) are built. Phase 3: email drafts, review page (012), Gmail sending and Apply-manually notes (013) are built. Post-age filter (015). Phase 4: reply tracking (014), follow-ups (016), stats (017), and settings in the browser + first-run wizard (018) are built.
+**Status:** Phase 1 (setup, profile, capture) and Phase 2 (pre-filter, LLM gateway, per-role extract + filter + score, review UI, replay; docs 007–010) are built. Phase 3: email drafts, review page (012), Gmail sending and Apply-manually notes (013) are built. Post-age filter (015). Phase 4: reply tracking (014), follow-ups (016), stats (017), and settings in the browser + first-run wizard (018) are built. The UI uses the Slate theme with a Today home page (019).
 
 ## Requirements
 - Node.js **22.13 or newer** (uses the built-in `node:sqlite`)
@@ -148,6 +148,7 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email`: read (or the example), save (checked, backed up), check without saving |
 | `GET/PUT /api/settings/preferences` | Preferences as form values; only changed lines are rewritten |
 | `GET /api/settings/secrets` · `POST /api/settings/test/llm` · `/test/gmail` | Which keys are set (never their values); free key test (lists models); Gmail login test |
+| `GET /api/today` | Today page + side-menu counts: what needs you, 7-day funnel, up next, recent activity, send status |
 | `PUT /api/drafts/:id/outcome` | `{ outcome: interview\|rejected\|other\|bounced\|null }` |
 | `POST /api/posts/:id/applied` | `{ applied: true\|false }` mark that you applied |
 
