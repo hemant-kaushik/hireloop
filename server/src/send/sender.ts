@@ -8,7 +8,9 @@ import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
 import { contactFromProfile, loadProfile, type Preferences } from "../lib/profile.js";
-import { recontactReason, type DraftRow } from "../pipeline/drafts.js";
+import { followupStop, getDraft, recontactReason, type DraftRow } from "../pipeline/drafts.js";
+import { createDueFollowups } from "../pipeline/followups.js";
+import { scanOne } from "../replies/check.js";
 import { classify, gmailConfigured, transport } from "./mailer.js";
 import { isOpen, label, nextOpen, startOfDay, type SendWindow } from "./window.js";
 
@@ -144,13 +146,30 @@ export async function tick(now = Date.now()): Promise<string> {
     if (why || !ctx) return `blocked: ${why}`;
 
     const dry = ctx.prefs.send.dry_run;
-    if (!dry) {
-      const again = recontactReason(d.to_email, ctx.prefs.send.recontact_after_days, d.id);
-      if (again) {
-        q.skip.run(again, now, d.id);
-        logEvent(d.post_id, "email_skipped", { draft: d.id, to: d.to_email, reason: again });
-        return "skipped";
+    const skip = (why: string) => {
+      q.skip.run(why, now, d.id);
+      logEvent(d.post_id, "email_skipped", { draft: d.id, to: d.to_email, reason: why, kind: d.kind });
+      return "skipped";
+    };
+    let parent: DraftRow | undefined;
+    if (d.kind === "followup") {
+      // Reply guard (016): read this email's thread right before the follow-up; never send it blind.
+      if (followupStop(d)) return skip(followupStop(d)!);
+      try {
+        await scanOne(d.parent_id!);
+      } catch (e) {
+        const msg = `Couldn't check Gmail for a reply before this follow-up; will try again in 5 min (${e instanceof Error ? e.message : String(e)})`.slice(0, 500);
+        q.back.run(d.attempts, now + RETRY_MS, msg, now, d.id);
+        mem.lastError = msg;
+        logEvent(d.post_id, "followup_held", { draft: d.id, error: msg });
+        return "held";
       }
+      const stop = followupStop(d);
+      if (stop) return skip(stop);
+      parent = getDraft(d.parent_id!);
+    } else if (!dry) {
+      const again = recontactReason(d.to_email, ctx.prefs.send.recontact_after_days, d.id);
+      if (again) return skip(again);
     }
     if (Number(q.claim.run(now, d.id).changes) !== 1) return "raced";
 
@@ -159,6 +178,7 @@ export async function tick(now = Date.now()): Promise<string> {
       to: dry ? config.gmail.user : d.to_email,
       subject: dry ? `[DRY RUN → ${d.to_email}] ${d.subject}` : d.subject,
       text: d.body,
+      ...(parent?.message_id ? { inReplyTo: parent.message_id, references: parent.message_id } : {}),
     };
     try {
       const { messageId } = await transport().send(mail);
@@ -171,11 +191,11 @@ export async function tick(now = Date.now()): Promise<string> {
       return dry ? "test_sent" : "sent";
     } catch (e) {
       const se = classify(e);
-      const attempts = (d as DraftRow & { attempts: number }).attempts + 1;
+      const attempts = d.attempts + 1;
       const at = now;
       mem.lastError = se.message;
       if (se.kind === "auth" || se.kind === "quota") {
-        q.back.run(attempts - 1, null, se.message, at, d.id); // not the draft's fault: don't count the attempt
+        q.back.run(d.attempts, null, se.message, at, d.id); // not the draft's fault: don't count the attempt
         pauseSending(se.message, "sender");
       } else if (se.kind === "temporary" && attempts < MAX_ATTEMPTS) {
         q.back.run(attempts, at + RETRY_MS, se.message, at, d.id);
@@ -232,7 +252,17 @@ export function startSender(): void {
     }
   }
   if (mem.timer) return;
+  let lastFollowups = 0;
   mem.timer = setInterval(() => {
+    if (Date.now() - lastFollowups > 10 * 60_000) {
+      lastFollowups = Date.now();
+      try {
+        const n = createDueFollowups(); // 016: free, no LLM
+        if (n) console.log(`[send] ${n} follow-up draft(s) ready to review`);
+      } catch (e) {
+        console.error("[send] follow-ups", e);
+      }
+    }
     tick().then(
       (r) => {
         if (r === "sent" || r === "test_sent" || r.startsWith("failed") || r === "skipped") console.log(`[send] ${r}`);

@@ -36,6 +36,7 @@ export const DUMMY_PREFS = {
   avoid: ["unpaid", "sales"],
   block_authors: ["Ocean IT"],
   disable_rules: [] as string[],
+  max_post_age_days: null as number | null,
 };
 
 export function writeProfile(prefs: Record<string, unknown> = DUMMY_PREFS): void {

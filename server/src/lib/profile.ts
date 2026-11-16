@@ -32,6 +32,7 @@ export type Preferences = {
   avoid: string[];
   block_authors: string[]; // optional; whole-word phrase match on the author name
   disable_rules: string[]; // optional; pre-filter rule ids to switch off
+  max_post_age_days: number | null; // optional (015); drop posts LinkedIn labels this many days old or more; null = off
   send: {
     daily_cap: number;
     gap_seconds: [number, number];
@@ -152,7 +153,7 @@ function range(v: unknown, key: string, issues: Issues, opts: { def?: [number, n
   return [lo, hi];
 }
 
-const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "send"];
+const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send"];
 const SEND_KEYS = ["daily_cap", "gap_seconds", "recontact_after_days", "dry_run", "days", "hours", "timezone"];
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -221,6 +222,10 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
     avoid: stringList(obj, "avoid", issues),
     block_authors: stringList(obj, "block_authors", issues),
     disable_rules: stringList(obj, "disable_rules", issues),
+    max_post_age_days:
+      obj.max_post_age_days === undefined || obj.max_post_age_days === null
+        ? null
+        : num(obj.max_post_age_days, "max_post_age_days", issues, { min: 1, max: 365, int: true }),
     send: {
       daily_cap: num(send.daily_cap, "send.daily_cap", issues, { def: 25, min: 1, max: 100, int: true }),
       gap_seconds: range(send.gap_seconds, "send.gap_seconds", issues, { def: [60, 120], min: 10 }),

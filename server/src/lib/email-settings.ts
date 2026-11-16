@@ -9,7 +9,8 @@ import { config } from "../config.js";
 import type { FileStatus } from "./profile.js";
 
 export type Resume = { name: string; link: string; match: string[]; relevant_experience: string | null };
-export type EmailSettings = { title: string | null; resumes: Resume[]; subject: string; body: string };
+export type FollowupSettings = { after_working_days: number; body: string };
+export type EmailSettings = { title: string | null; resumes: Resume[]; subject: string; body: string; followup: FollowupSettings | null };
 
 /** Filled locally. `intro` and `highlights` are the only slots the LLM writes. */
 export const PLACEHOLDERS = [
@@ -30,7 +31,7 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
   const warnings: string[] = [];
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { errors: ["The file must be a YAML mapping."], warnings };
   const o = raw as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (!["title", "resumes", "subject", "body"].includes(k)) warnings.push(`Unknown key \`${k}\` is ignored.`);
+  for (const k of Object.keys(o)) if (!["title", "resumes", "subject", "body", "followup"].includes(k)) warnings.push(`Unknown key \`${k}\` is ignored.`);
 
   const str = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
   const title = str(o.title) || null;
@@ -70,7 +71,25 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
   if (body && !placeholdersIn(body).includes("signature")) warnings.push("The body has no {{signature}}.");
   if (/[{}]{2}/.test(`${subject}\n${body}`.replace(/\{\{\s*[a-z_]+\s*\}\}/g, ""))) warnings.push("Stray `{{` or `}}` in the template.");
 
-  return errors.length ? { errors, warnings } : { settings: { title, resumes, subject, body }, errors, warnings };
+  // followup (016): optional; without it, follow-ups are off.
+  let followup: FollowupSettings | null = null;
+  if (o.followup === undefined || o.followup === null) warnings.push("No `followup:` block, so follow-ups are off (see email.example.yaml).");
+  else if (typeof o.followup !== "object" || Array.isArray(o.followup)) errors.push("`followup` must be a mapping with `after_working_days` and `body`.");
+  else {
+    const f = o.followup as Record<string, unknown>;
+    const days = f.after_working_days === undefined ? 5 : f.after_working_days;
+    if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 30) errors.push("`followup.after_working_days` must be a whole number 1–30.");
+    const fb = typeof f.body === "string" ? f.body.replace(/\r\n/g, "\n").trim() : "";
+    if (!fb) errors.push("`followup.body` is required (the follow-up text).");
+    const used = placeholdersIn(fb);
+    const llm = used.filter((p) => (LLM_SLOTS as readonly string[]).includes(p));
+    if (llm.length) errors.push(`\`followup.body\` can't use ${llm.map((p) => `{{${p}}}`).join(", ")}: follow-ups use your text only, no LLM.`);
+    const unk = used.filter((p) => !(PLACEHOLDERS as readonly string[]).includes(p));
+    if (unk.length) errors.push(`\`followup.body\`: unknown placeholder(s) ${unk.map((p) => `{{${p}}}`).join(", ")}.`);
+    if (typeof days === "number" && fb) followup = { after_working_days: days, body: fb };
+  }
+
+  return errors.length ? { errors, warnings } : { settings: { title, resumes, subject, body, followup }, errors, warnings };
 }
 
 export function checkEmailSettings(): FileStatus & { settings?: EmailSettings } {

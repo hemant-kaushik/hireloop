@@ -54,3 +54,20 @@ body: |
   Thank you for your time!
 
   {{signature}}
+
+# Follow-up (Phase 4): one short nudge in the same Gmail thread when there's no reply after this many
+# working days (your send.days). Your text only, no LLM; same {{placeholders}} except intro/highlights.
+# You review every follow-up before it's sent; it's cancelled automatically if they replied.
+followup:
+  after_working_days: 5
+  body: |
+    Hi {{hr_name}},
+
+    I hope you're doing well. I'm following up on my application for the {{role}} role that I sent last week. I'm still very interested and would be glad to share anything else you need.
+
+    Resume:
+    {{resume_link}}
+
+    Thank you for your time!
+
+    {{signature}}

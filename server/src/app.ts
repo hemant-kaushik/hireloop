@@ -6,6 +6,7 @@ import { ingestRouter } from "./routes/ingest.js";
 import { postsRouter } from "./routes/posts.js";
 import { processRouter } from "./routes/process.js";
 import { profileRouter } from "./routes/profile.js";
+import { repliesRouter } from "./routes/replies.js";
 import { sendRouter } from "./routes/send.js";
 
 /**
@@ -40,6 +41,7 @@ export function createApp() {
   app.use("/api/process", processRouter);
   app.use("/api/drafts", draftsRouter);
   app.use("/api/send", sendRouter);
+  app.use("/api/replies", repliesRouter);
 
   // Unknown API route → JSON 404 (not Express's HTML page)
   app.use("/api", (req, res) => {

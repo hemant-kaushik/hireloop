@@ -8,6 +8,7 @@
 // and a hiring-signal gate + block_authors run first. The internship rule skips job lists (010).
 
 import { hasPhrase } from "../lib/match.js";
+import { tooOld } from "./post-age.js";
 
 export const RULE_IDS = ["f2f", "non_india", "local_only", "internship", "job_seeker", "low_salary", "staffing"] as const;
 export type RuleId = (typeof RULE_IDS)[number];
@@ -148,13 +149,16 @@ export function checkRules(rawText: string, disabled: ReadonlySet<string> = new 
   return null;
 }
 
-/** Full stage 1: block_authors → hiring signal → ported rules. */
+/** Full stage 1: block_authors → post age (015) → hiring signal → ported rules. */
 export function prefilter(
-  post: { author: string | null; text: string },
-  prefs: { block_authors: string[]; disable_rules: string[] },
+  post: { author: string | null; text: string; posted_label?: string | null },
+  prefs: { block_authors: string[]; disable_rules: string[]; max_post_age_days?: number | null },
 ): PrefilterResult {
   const blockedBy = prefs.block_authors.find((name) => hasPhrase(post.author ?? "", name));
   if (blockedBy) return { pass: false, status: "blocked", rule: "block_authors", reason: `Author matches block list ("${blockedBy}")` };
+
+  const old = tooOld(post.posted_label, prefs.max_post_age_days ?? null);
+  if (old) return { pass: false, status: "rejected_prefilter", rule: "old_post", reason: old };
 
   if (!HIRING_SIGNAL.test(straightQuotes(post.text)) && !EMAIL_RE.test(post.text)) {
     return { pass: false, status: "rejected_prefilter", rule: "no_hiring_signal", reason: "No hiring signal (hiring, opening, apply, send CV…)" };

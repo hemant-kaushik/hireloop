@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { draftsApi, processApi, sendApi, type Draft, type DraftList, type RunState, type SendStatus } from "../lib/api";
+import { draftsApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
 
 const POLL_MS = 5000;
 const TABS = [
   { id: "drafted", label: "To review" },
   { id: "approved", label: "Queued" },
   { id: "sent", label: "Sent" },
+  { id: "replied", label: "Replied" },
   { id: "test_sent", label: "Test sent" },
   { id: "failed", label: "Failed" },
   { id: "skipped", label: "Skipped" },
@@ -167,9 +168,11 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
         <button className="btn" onClick={() => act("reject", () => draftsApi.reject(d.id))} disabled={!!busy}>
           Reject
         </button>
-        <button className="linkish" onClick={() => setHintOpen(!hintOpen)} disabled={!!busy}>
+        {d.kind !== "followup" && (
+          <button className="linkish" onClick={() => setHintOpen(!hintOpen)} disabled={!!busy}>
           Regenerate…
         </button>
+        )}
         <span className="spacer" />
         <span className="tiny muted">
           {d.provider ? `written by ${d.provider}` : ""}
@@ -241,6 +244,95 @@ function OtherRoles({ d, onChange }: { d: Draft; onChange: () => void }) {
 
 const fmt = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : "");
 
+const KIND_LABEL = { reply: "reply", auto: "auto-reply", bounce: "bounced" } as const;
+const OUTCOMES: { id: Outcome; label: string }[] = [
+  { id: "interview", label: "Interview" },
+  { id: "rejected", label: "Rejected" },
+  { id: "other", label: "Other" },
+  { id: "bounced", label: "Bounced" },
+];
+
+/** Replies found by "Check now" (014), and your outcome tag. Sent emails only. */
+function RepliesBlock({ d, onChange }: { d: Draft; onChange: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const set = (v: string) =>
+    draftsApi
+      .setOutcome(d.id, (v || null) as Outcome | null)
+      .then(onChange)
+      .catch((err) => setError(errText(err)));
+  return (
+    <div className="replies small">
+      {d.replies.length === 0 ? (
+        <div className="muted">No reply found yet. Use “Check now” above.</div>
+      ) : (
+        d.replies.map((r) => (
+          <div key={r.id} className={`reply kind-${r.kind}`}>
+            <div>
+              <span className={`badge reply-${r.kind}`}>{KIND_LABEL[r.kind]}</span> <strong>{r.from_name ?? r.from_email}</strong>{" "}
+              <span className="muted mono">{r.from_name ? r.from_email : ""}</span> <span className="muted">· {fmt(r.received_at)}</span>
+            </div>
+            {r.snippet && <div className="post-text">{r.snippet}</div>}
+          </div>
+        ))
+      )}
+      <label className="outcome">
+        <span className="muted">Outcome</span>
+        <select value={d.outcome ?? ""} onChange={(e) => set(e.target.value)}>
+          <option value="">—</option>
+          {OUTCOMES.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error && <div className="state-bad">{error}</div>}
+    </div>
+  );
+}
+
+/** "Check now": reads Gmail (read-only) for replies to sent emails. Only when you click. */
+function RepliesBar({ onChange }: { onChange: () => void }) {
+  const [last, setLast] = useState<ReplyCheck | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    repliesApi.status().then((r) => setLast(r.last), () => null);
+  }, []);
+  const check = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await repliesApi.check();
+      setLast(r.result);
+      onChange();
+    } catch (err) {
+      setError(errText(err));
+      repliesApi.status().then((r) => setLast(r.last), () => null);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const f = last?.found;
+  return (
+    <div className="process-row small">
+      <strong>Replies</strong>
+      <span className="muted">
+        {!last
+          ? "Not checked yet."
+          : `Last checked ${fmt(last.at)} · ${last.checked} sent email${last.checked === 1 ? "" : "s"} · ${
+              last.error ? "failed" : f && f.reply + f.auto + f.bounce ? `new: ${f.reply} repl${f.reply === 1 ? "y" : "ies"}, ${f.auto} auto-repl${f.auto === 1 ? "y" : "ies"}, ${f.bounce} bounce${f.bounce === 1 ? "" : "s"}` : "nothing new"
+            }`}
+      </span>
+      <span className="spacer" />
+      <button className="btn" onClick={check} disabled={busy} title="Reads your Gmail read-only, only messages connected to emails HireLoop sent">
+        {busy ? "Checking…" : "Check now"}
+      </button>
+      {error && <div className="state-bad" style={{ flexBasis: "100%" }}>{error}</div>}
+    </div>
+  );
+}
+
 /** Everything except "To review": read-only, with the actions that status allows. */
 function DraftReadOnly({ d, onChange }: { d: Draft; onChange: () => void }) {
   const [error, setError] = useState<string | null>(null);
@@ -263,6 +355,11 @@ function DraftReadOnly({ d, onChange }: { d: Draft; onChange: () => void }) {
         {d.status === "approved" && d.approved_at && <span className="muted"> · approved {fmt(d.approved_at)}</span>}
         {(d.status === "sent" || d.status === "test_sent") && <span className="muted"> · {d.status === "sent" ? "sent" : "test sent to you"} {fmt(d.sent_at)}</span>}
       </div>
+      {d.status === "rejected" && d.skip_reason && (
+        <div className="reason small">
+          <strong>Rejected automatically:</strong> {d.skip_reason}
+        </div>
+      )}
       {d.status === "skipped" ? (
         <div className="reason small">
           <strong>Skipped:</strong> {d.skip_reason}
@@ -280,10 +377,12 @@ function DraftReadOnly({ d, onChange }: { d: Draft; onChange: () => void }) {
           <div className="post-text email-body">{d.body}</div>
         </>
       )}
+      {d.status === "sent" && <RepliesBlock d={d} onChange={onChange} />}
       <div className="post-foot small">
         {d.status === "approved" && <span className="muted">In the send queue.</span>}
         {d.status === "sending" && <span className="muted">Sending now…</span>}
-        {d.status === "sent" && <span className="state-ok">✓ Sent from your Gmail (see your Sent folder).</span>}
+        {d.status === "sent" && !d.replied_at && <span className="state-ok">✓ Sent from your Gmail (see your Sent folder).</span>}
+        {d.status === "sent" && d.replied_at && <span className="state-ok">✓ Replied {fmt(d.replied_at)}</span>}
         <span className="spacer" />
         {d.status === "test_sent" && (
           <button
@@ -442,6 +541,9 @@ export function DraftsPage() {
     <div className="main">
       <SendPanel />
       <section className="card process">
+        <RepliesBar onChange={load} />
+      </section>
+      <section className="card process">
         <div className="process-row">
           {data && data.pending > 0 && (
             <button className="btn primary" onClick={draftAll} disabled={running || !settingsOk}>
@@ -490,9 +592,15 @@ export function DraftsPage() {
 
       {data?.drafts.map((d) => (
         <article key={d.id} className="card post">
+          {d.kind === "followup" && (
+            <div className="followup-note small">
+              <span className="badge followup">Follow-up</span> to your email of {d.parent?.sent_at ? new Date(d.parent.sent_at).toLocaleDateString() : "?"}
+              {d.parent && !d.parent.replied_at ? " (no reply yet)" : ""} · sent in the same Gmail thread, from your template
+            </div>
+          )}
           <JobLine d={d} />
           {d.status === "drafted" ? <DraftEditor d={d} resumes={data.resumes} onChange={load} /> : <DraftReadOnly d={d} onChange={load} />}
-          {d.status === "drafted" && <OtherRoles d={d} onChange={load} />}
+          {d.status === "drafted" && d.kind !== "followup" && <OtherRoles d={d} onChange={load} />}
         </article>
       ))}
     </div>

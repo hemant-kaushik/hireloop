@@ -5,7 +5,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { DUMMY_PROFILE, cleanup, profileDir, writeProfile } from "./helpers.ts";
+import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } from "./helpers.ts";
 
 const CONTACT = `## Contact
 - Email: test.candidate@example.com
@@ -115,7 +115,10 @@ test("contact + email.yaml validation", () => {
   assert.match(bad.errors.join(" "), /still the example/);
   assert.match(bad.errors.join(" "), /\{\{nope\}\}/);
   const good = validateEmailSettings({ resumes: [{ name: "A", link: "https://drive.google.com/file/d/X/view" }], subject: "For {{role}} | {{my_name}}", body: "{{resume_link}}\n{{signature}}" });
-  assert.deepEqual(good.warnings, []);
+  assert.deepEqual(good.warnings, ["No `followup:` block, so follow-ups are off (see email.example.yaml)."]);
+  const fu = (body: string) => validateEmailSettings({ resumes: [{ name: "A", link: "https://drive.google.com/file/d/X/view" }], subject: "x", body: "{{resume_link}} {{signature}}", followup: { body } });
+  assert.deepEqual(fu("Hi {{hr_name}}, following up on {{role}}. {{resume_link}}").settings?.followup, { after_working_days: 5, body: "Hi {{hr_name}}, following up on {{role}}. {{resume_link}}" });
+  assert.match(fu("{{intro}}").errors.join(), /follow-ups use your text only/);
   assert.match(validateEmailSettings({ resumes: [{ name: "A", link: "https://drive.google.com/file/d/X/view" }], subject: "x", body: "{{resume_link}} {{signature}} }}" }).warnings.join(), /Stray/);
 });
 
@@ -313,4 +316,29 @@ test("reject / reopen, LLM failure keeps the post matched with no draft, counts"
   const { body } = await call("GET", "/api/drafts?status=all");
   assert.equal(body.pending, 1);
   assert.equal(body.counts.drafted, 3);
+});
+
+test("015: Re-apply with max_post_age_days drops an old post and retires its unsent drafts", async () => {
+  db.prepare("UPDATE posts SET posted_label = '3w' WHERE id = ?").run(ids.list);
+  db.prepare("UPDATE posts SET posted_label = '2d' WHERE id = ?").run(ids.same);
+  writeProfile({ ...DUMMY_PREFS, max_post_age_days: 7 });
+  writeFileSync(path.join(profileDir, "profile.md"), PROFILE);
+  assert.equal((await call("POST", "/api/process/reapply")).status, 200);
+
+  const post = (await call("GET", `/api/posts/${ids.list}`)).body;
+  assert.equal(post.post.status, "rejected_prefilter");
+  assert.equal(post.post.reject_reason, "Posted 3w ago (older than 7 days)");
+  assert.ok(post.events.some((e: any) => e.type === "draft_retired"));
+  const rejected = (await call("GET", "/api/drafts?status=rejected")).body.drafts.filter((d: any) => d.post_id === ids.list);
+  assert.ok(rejected.length >= 1);
+  assert.match(rejected[0].skip_reason, /^Post is now rejected prefilter: Posted 3w ago/);
+  assert.equal((await call("GET", `/api/posts/${ids.same}`)).body.post.status, "matched"); // 2d: kept
+
+  // Back to review is allowed, but approving waits until the post matches again.
+  assert.equal((await call("POST", `/api/drafts/${rejected[0].id}/reopen`)).body.draft.status, "drafted");
+  const r = await call("POST", `/api/drafts/${rejected[0].id}/approve`);
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /now rejected prefilter/);
+  writeProfile();
+  writeFileSync(path.join(profileDir, "profile.md"), PROFILE);
 });
