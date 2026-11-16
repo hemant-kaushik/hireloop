@@ -78,6 +78,12 @@ export function StatsPage() {
 
   return (
     <div className="main">
+      <header className="page-head">
+        <div>
+          <h1>Stats</h1>
+          <p>How the search is going, from your local database.</p>
+        </div>
+      </header>
       <div className="toolbar">
         <div className="tabs" role="tablist" aria-label="Range">
           {RANGES.map((r) => (

@@ -30,10 +30,11 @@ function JobLine({ d }: { d: Draft }) {
     <div className="job">
       <div className="job-title">
         {j?.score != null && <span className={scoreClass(j.score)}>{j.score}</span>}
-        <strong>{d.role_title ?? "Untitled role"}</strong>
-        {facts.length > 0 && <span className="muted small"> · {facts.join(" · ")}</span>}
-        {j && j.roles > 1 && <span className="muted small"> · 1 of {j.roles} roles in a list</span>}
+        <strong style={{ fontSize: 17 }}>{d.role_title ?? "Untitled role"}</strong>
       </div>
+      {(facts.length > 0 || (j && j.roles > 1)) && (
+        <div className="muted small">{[...facts, ...(j && j.roles > 1 ? [`1 of ${j.roles} roles in a list`] : [])].join(" · ")}</div>
+      )}
       {j?.summary && <div className="small">{j.summary}</div>}
       {j && j.tech_stack.length > 0 && (
         <div className="chips">
@@ -157,7 +158,7 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
       )}
 
       <div className="post-foot small">
-        <button className="btn primary" onClick={approve} disabled={!!busy}>
+        <button className="btn primary" onClick={approve} disabled={!!busy} data-hotkey="approve">
           {busy === "approve" ? "Approving…" : dirty ? "Save + approve" : "Approve"}
         </button>
         {dirty && (
@@ -165,7 +166,7 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
             {busy === "save" ? "Saving…" : "Save"}
           </button>
         )}
-        <button className="btn" onClick={() => act("reject", () => draftsApi.reject(d.id))} disabled={!!busy}>
+        <button className="btn" onClick={() => act("reject", () => draftsApi.reject(d.id))} disabled={!!busy} data-hotkey="reject">
           Reject
         </button>
         {d.kind !== "followup" && (
@@ -537,8 +538,49 @@ export function DraftsPage() {
   const settingsOk = data?.settings.state === "ok";
   const running = !!run?.running;
 
+  // Two-pane review (019): the selected draft stays selected across reloads; falls back to the first one.
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const list = data?.drafts ?? [];
+  const selected = list.find((d) => d.id === selectedId) ?? list[0] ?? null;
+  const move = useCallback(
+    (step: number) => {
+      if (!list.length) return;
+      const i = Math.max(0, list.findIndex((d) => d.id === selected?.id));
+      const next = list[Math.min(list.length - 1, Math.max(0, i + step))];
+      setSelectedId(next.id);
+      document.getElementById(`draft-item-${next.id}`)?.scrollIntoView({ block: "nearest" });
+    },
+    [list, selected?.id],
+  );
+  // Keyboard: J/K next/previous, A approve, R reject. Ignored while typing in a field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)))) return;
+      const k = e.key.toLowerCase();
+      if (k === "j") move(1);
+      else if (k === "k") move(-1);
+      else if (k === "a" || k === "r") {
+        const btn = document.querySelector<HTMLButtonElement>(`.pane-detail [data-hotkey="${k === "a" ? "approve" : "reject"}"]`);
+        if (btn && !btn.disabled) btn.click();
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [move]);
+
   return (
     <div className="main">
+      <header className="page-head">
+        <div>
+          <h1>Drafts</h1>
+          <p>Review, edit and approve. Approved emails go out in your send hours.</p>
+        </div>
+        <span className="kbd-hint">
+          <kbd>J</kbd>/<kbd>K</kbd> next · <kbd>A</kbd> approve · <kbd>R</kbd> reject
+        </span>
+      </header>
       <SendPanel />
       <section className="card process">
         <RepliesBar onChange={load} />
@@ -590,19 +632,43 @@ export function DraftsPage() {
         </section>
       )}
 
-      {data?.drafts.map((d) => (
-        <article key={d.id} className="card post">
-          {d.kind === "followup" && (
-            <div className="followup-note small">
-              <span className="badge followup">Follow-up</span> to your email of {d.parent?.sent_at ? new Date(d.parent.sent_at).toLocaleDateString() : "?"}
-              {d.parent && !d.parent.replied_at ? " (no reply yet)" : ""} · sent in the same Gmail thread, from your template
-            </div>
-          )}
-          <JobLine d={d} />
-          {d.status === "drafted" ? <DraftEditor d={d} resumes={data.resumes} onChange={load} /> : <DraftReadOnly d={d} onChange={load} />}
-          {d.status === "drafted" && d.kind !== "followup" && <OtherRoles d={d} onChange={load} />}
-        </article>
-      ))}
+      {data && list.length > 0 && selected && (
+        <div className="panes">
+          <nav className="card pane-list" aria-label="Drafts in this tab">
+            {list.map((d) => (
+              <button
+                key={d.id}
+                id={`draft-item-${d.id}`}
+                type="button"
+                className={`pane-item ${d.id === selected.id ? "selected" : ""}`}
+                aria-pressed={d.id === selected.id}
+                onClick={() => setSelectedId(d.id)}
+              >
+                <span className={`score-box ${(d.job?.score ?? 0) >= 80 ? "hi" : ""}`} style={{ width: 38, height: 38, fontSize: 14 }}>
+                  {d.kind === "followup" ? "↩" : (d.job?.score ?? "–")}
+                </span>
+                <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                  <span className="t">{d.role_title ?? "Untitled role"}</span>
+                  <span className="s">{[d.job?.company, d.job?.location].filter(Boolean).join(" · ") || d.to_email}</span>
+                  {d.kind === "followup" && <span className="tiny" style={{ color: "var(--accent-text)", fontWeight: 600 }}>FOLLOW-UP</span>}
+                  {d.replied_at && <span className="tiny" style={{ color: "var(--ok)", fontWeight: 600 }}>REPLIED</span>}
+                </span>
+              </button>
+            ))}
+          </nav>
+          <article key={selected.id} className="card post pane-detail">
+            {selected.kind === "followup" && (
+              <div className="followup-note small">
+                <span className="badge followup">Follow-up</span> to your email of {selected.parent?.sent_at ? new Date(selected.parent.sent_at).toLocaleDateString() : "?"}
+                {selected.parent && !selected.parent.replied_at ? " (no reply yet)" : ""} · sent in the same Gmail thread, from your template
+              </div>
+            )}
+            <JobLine d={selected} />
+            {selected.status === "drafted" ? <DraftEditor d={selected} resumes={data.resumes} onChange={load} /> : <DraftReadOnly d={selected} onChange={load} />}
+            {selected.status === "drafted" && selected.kind !== "followup" && <OtherRoles d={selected} onChange={load} />}
+          </article>
+        </div>
+      )}
     </div>
   );
 }

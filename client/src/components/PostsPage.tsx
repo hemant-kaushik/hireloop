@@ -415,7 +415,59 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
   );
 }
 
+/** Short decision text for a compact row: the reason when dropped, the role fit when kept. */
+function decisionNote(p: Post): string {
+  if (p.reject_reason) return p.reject_reason.split("; ")[0];
+  if (p.status === "matched") return p.drafts.length ? `Email ${p.drafts[0].replied_at ? "replied" : (p.drafts[0].status === "drafted" ? "to review" : p.drafts[0].status.replace(/_/g, " "))}` : "Email being drafted";
+  if (p.status === "no_email") return p.note?.applied_at ? "You applied" : "No email: apply via link";
+  if (p.status === "new") return "Waiting for Process";
+  return "";
+}
+
+const ROW_LABEL: Record<string, string> = { ...STATUS_LABEL, matched: "Matched", no_email: "Apply manually", new: "New", rejected_prefilter: "Pre-filtered" };
+
+/** Compact row (019): click to expand into the full card with every action. */
+function PostRow({ post, open, onToggle, onChange }: { post: Post; open: boolean; onToggle: () => void; onChange: () => void }) {
+  const title = post.job?.title ?? post.text.split("\n").find((l) => l.trim())?.slice(0, 90) ?? "(no text)";
+  const initials = (post.author ?? "?").split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  const score = post.job?.score ?? null;
+  const old = post.reject_reason?.startsWith("Posted ") ?? false;
+  return (
+    <>
+      <button type="button" className={`post-row ${open ? "open" : ""}`} aria-expanded={open} onClick={onToggle}>
+        <span className="who">
+          <span className="avatar" aria-hidden="true">
+            {initials}
+          </span>
+          <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+            <strong className="small clamp1" style={{ fontSize: 14 }}>
+              {post.author ?? "Unknown author"}
+            </strong>
+            <span className="tiny muted clamp1">{post.author_headline ?? ""}</span>
+          </span>
+        </span>
+        <span className="what">
+          <b>{title}</b>
+          <span>{post.job?.summary ?? post.text.slice(0, 220)}</span>
+        </span>
+        <span className={`badge age ${old ? "warn" : ""}`}>{post.posted_label ?? "–"}</span>
+        <span className="decision">
+          <span className={`badge status-${post.status}`}>{ROW_LABEL[post.status] ?? post.status.replace(/_/g, " ")}</span>
+          <span title={decisionNote(post)}>{decisionNote(post)}</span>
+        </span>
+        <span className={`num ${score !== null && score >= 80 ? "hi" : ""}`}>{score ?? "–"}</span>
+      </button>
+      {open && (
+        <div className="row-detail">
+          <PostCard post={post} onChange={onChange} />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function PostsPage() {
+  const [openId, setOpenId] = useState<number | null>(null);
   const [status, setStatus] = useState("all");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState(""); // debounced search
@@ -459,6 +511,12 @@ export function PostsPage() {
 
   return (
     <div className="main">
+      <header className="page-head">
+        <div>
+          <h1>Posts</h1>
+          <p>Everything the extension captured. Click a row to see the full post and its actions.</p>
+        </div>
+      </header>
       <ProcessBar pending={(counts.new ?? 0) + (counts.error ?? 0)} onChange={load} />
       <div className="toolbar">
         <div className="tabs" role="tablist">
@@ -511,7 +569,20 @@ export function PostsPage() {
         </section>
       )}
 
-      {data?.posts.map((p) => <PostCard key={p.id} post={p} onChange={load} />)}
+      {data && data.posts.length > 0 && (
+        <section className="card rows" aria-label="Posts">
+          <div className="rows-head" aria-hidden="true">
+            <span>Author</span>
+            <span>Post</span>
+            <span>Posted</span>
+            <span>Decision</span>
+            <span>Score</span>
+          </div>
+          {data.posts.map((p) => (
+            <PostRow key={p.id} post={p} open={openId === p.id} onToggle={() => setOpenId(openId === p.id ? null : p.id)} onChange={load} />
+          ))}
+        </section>
+      )}
 
       {data && data.total > data.posts.length && (
         <button className="more" onClick={() => setLimit(limit + PAGE)}>

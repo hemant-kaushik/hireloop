@@ -324,3 +324,16 @@ export const settingsApi = {
     ),
   testGmail: () => postJSON<{ ok: boolean; user: string }>("/api/settings/test/gmail"),
 };
+
+// ---------- today (019) ----------
+
+export type Today = {
+  ok: boolean;
+  counts: { newPosts: number; toReview: number; queued: number; replies: number; interviews: number; needsDraft: number };
+  funnel: { id: string; label: string; count: number }[];
+  upNext: { id: number; kind: string; role_title: string | null; to_email: string; company: string | null; location: string | null; exp_min: number | null; exp_max: number | null; score: number | null }[];
+  activity: { at: number; text: string; tone: "ok" | "accent" | "warn" | "bad" | "muted" }[];
+  send: { configured: boolean; dryRun: boolean; paused: boolean; open: boolean; until: string | null; nextOpen: string | null; queued: number; blocker: string | null };
+};
+
+export const todayApi = { get: () => getJSON<Today>("/api/today") };
