@@ -3,7 +3,7 @@ import type { FileState, FileStatus, ProfileStatus } from "../lib/api";
 const LABELS: Record<keyof ProfileStatus["files"], { name: string; purpose: string }> = {
   profile: { name: "Profile", purpose: "who you are, used to write drafts" },
   preferences: { name: "Preferences", purpose: "which posts to keep and sending limits" },
-  resume: { name: "Resume PDF", purpose: "kept as a backup; emails link your Drive resumes from email.yaml" },
+  resume: { name: "Resume PDF (optional)", purpose: "a backup copy; emails link your Drive resumes from email.yaml" },
   email: { name: "Email drafts", purpose: "resume links, signature title and email template; needed for drafts" },
 };
 
