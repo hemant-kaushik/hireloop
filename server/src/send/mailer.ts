@@ -3,7 +3,7 @@
 import nodemailer from "nodemailer";
 import { config } from "../config.js";
 
-export type OutMail = { from: string; to: string; subject: string; text: string };
+export type OutMail = { from: string; to: string; subject: string; text: string; inReplyTo?: string; references?: string };
 export type Transport = { send(m: OutMail): Promise<{ messageId: string }> };
 
 export type SendErrorKind = "auth" | "quota" | "temporary" | "permanent";
@@ -39,7 +39,10 @@ export function transport(): Transport {
       key,
       t: {
         async send(m) {
-          const info = await smtp.sendMail({ from: m.from, to: m.to, subject: m.subject, text: m.text });
+          const info = await smtp.sendMail({
+            from: m.from, to: m.to, subject: m.subject, text: m.text,
+            ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.references ?? m.inReplyTo } : {}), // 016: same Gmail thread
+          });
           return { messageId: String(info.messageId ?? "") };
         },
       },

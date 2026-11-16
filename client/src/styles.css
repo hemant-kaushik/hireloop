@@ -175,3 +175,17 @@ a.badge { text-decoration: none; }
 .badge.draft-sent { color: var(--ok); border-color: var(--ok); }
 .badge.draft-failed { color: var(--bad); border-color: var(--bad); }
 .badge.draft-test_sent { color: var(--warn); border-color: var(--warn); }
+
+/* ---- Replies (014) ---- */
+.replies { display: flex; flex-direction: column; gap: 8px; }
+.reply { border-left: 3px solid var(--line); padding-left: 10px; display: flex; flex-direction: column; gap: 4px; }
+.reply.kind-reply { border-left-color: var(--ok); }
+.reply.kind-bounce { border-left-color: var(--bad); }
+.badge.reply-reply { color: var(--ok); border-color: var(--ok); }
+.badge.reply-bounce { color: var(--bad); border-color: var(--bad); }
+.outcome { display: flex; align-items: center; gap: 8px; }
+.outcome select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+
+/* ---- Follow-ups (016) ---- */
+.followup-note { color: var(--muted); }
+.badge.followup { color: var(--accent); border-color: var(--accent); }

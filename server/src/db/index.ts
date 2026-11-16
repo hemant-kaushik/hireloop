@@ -24,15 +24,25 @@ function migrate(): void {
     );
   }
   for (let v = current; v < MIGRATIONS.length; v++) {
+    // A table rebuild (SQLite's 12-step ALTER procedure) needs foreign keys off, or DROP TABLE would cascade.
+    // The pragma can't change inside a transaction, so it's switched around it, and keys are checked before COMMIT.
+    const fkOff = MIGRATIONS[v].includes("-- @fk-off");
+    if (fkOff) db.exec("PRAGMA foreign_keys = OFF;");
     db.exec("BEGIN");
     try {
       db.exec(MIGRATIONS[v]);
+      if (fkOff) {
+        const bad = db.prepare("PRAGMA foreign_key_check").all();
+        if (bad.length) throw new Error(`Migration v${v + 1} broke ${bad.length} foreign key(s)`);
+      }
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec("COMMIT");
       console.log(`[db] migrated to v${v + 1}`);
     } catch (err) {
       db.exec("ROLLBACK");
       throw err;
+    } finally {
+      if (fkOff) db.exec("PRAGMA foreign_keys = ON;");
     }
   }
 }

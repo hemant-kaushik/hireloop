@@ -35,6 +35,7 @@ const DAY = 86_400_000;
 
 type PostRow = {
   id: number; status: string; reject_reason: string | null; author: string | null; text: string; raw_text: string; emails: string;
+  posted_label: string | null;
 };
 type Change = { id: number; author: string | null; snippet: string; from: string; to: string; reason: string | null; legacy: boolean };
 
@@ -68,6 +69,7 @@ export function reasonCategory(reason: string): string {
     [/^None of your must-have skills/, "No must-have skill"],
     [/^Internship role$/, "Internship role"],
     [/^Author matches block list/, "Blocked author"],
+    [/^Posted .* ago \(older than \d+ days\)$/, "Posted too long ago"],
   ];
   for (const [re, label] of rules) if (re.test(r)) return label;
   return r.replace(/\s*\(.*\)\s*$/, ""); // pre-filter reasons: "Internship/stipend (Interns)" → "Internship/stipend"
@@ -82,7 +84,7 @@ function group(reasons: string[]): { reason: string; count: number }[] {
 export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<Preferences, "send">; skills?: string[] } = {}): Report {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    const posts = db.prepare("SELECT id, status, reject_reason, author, text, raw_text, emails FROM posts ORDER BY id").all() as PostRow[];
+    const posts = db.prepare("SELECT id, status, reject_reason, author, text, raw_text, emails, posted_label FROM posts ORDER BY id").all() as PostRow[];
     const counts = new Map<string, number>();
     for (const p of posts) counts.set(p.status, (counts.get(p.status) ?? 0) + 1);
     const funnel = [...FUNNEL, ...[...counts.keys()].filter((s) => !FUNNEL.includes(s as never))].map((s) => ({
@@ -128,7 +130,7 @@ export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<
       for (const p of posts) {
         if (p.status === "duplicate" || p.status === "new" || p.status === "error") continue;
         const body = p.text || p.raw_text;
-        const pre = prefilter({ author: p.author, text: body }, prefs);
+        const pre = prefilter({ author: p.author, text: body, posted_label: p.posted_label }, prefs);
         let to: string;
         let reason: string | null = null;
         if (!pre.pass) {
