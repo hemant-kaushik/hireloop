@@ -167,6 +167,11 @@ jobs      post_id UNIQUE, is_job_post, title, company, exp_min, exp_max,
 
 flags     post_id UNIQUE, note, status, reason, created_at       ← v4: "Wrong?" flags
 
+replies   draft_id, post_id, msg_key UNIQUE, from_email, from_name, subject,
+          snippet, kind (reply|auto|bounce), received_at, matched_by  ← v7 (014)
+          + drafts.thread_id, replied_at, outcome, outcome_at
+          drafts.kind (email|followup), parent_id                ← v8 (016; table rebuilt)
+
 drafts    id, post_id + role_index UNIQUE, role_title, to_email, subject, body,
           status (drafted|approved|rejected|skipped; 013 adds sending states),
           skip_reason, resume, hr_name, parts(json: LLM intro/highlights),
@@ -189,7 +194,7 @@ events    id, at, post_id, type, data(json)
 ```
 new ─┬─► duplicate                 (same text, other author)
      ├─► blocked                   (author in block_authors)
-     ├─► rejected_prefilter        (keyword gate: no hiring signal, or job-seeker post)
+     ├─► rejected_prefilter        (keyword gate: post too old (015), no hiring signal, job-seeker post…)
      ├─► not_job                   (LLM: not a job post)
      ├─► filtered_out              (your rules; reason stored)
      ├─► error                     (all LLM providers failed; retried later)
@@ -292,11 +297,46 @@ Owner decisions are in `docs/012-drafts-and-review.md`.
 - **Apply manually:** **Write note** (on click, 1 LLM call) → 2–3 sentences + the best-fit resume link, editable, Copy, Regenerate, **Mark applied**.
 - **Done when:** the first real approved email arrives and appears in your Gmail Sent folder.
 
-### Phase 4 — Friendlier UI for beginners (optional, week 3+)
-- Modular component library; guided setup wizard (keys, Gmail, profile) instead of editing files.
-- Edit profile and preferences in forms instead of Markdown/YAML.
-- Clear empty states, tooltips, stats page (sent, replies, reply rate).
-- Extras if time allows: follow-up drafts after 5 days, reply tracking over IMAP, LinkedIn search result pages.
+**015 — Only posts from the last 7 days** ✅ built
+- `max_post_age_days: 7` in preferences.yaml. A free server pre-filter reads the extension's LinkedIn label ("3d", "1w", "8mo"), relative to capture time.
+- Posts with an age ≥ 7 days are dropped (so "1w" is dropped); posts with no label are kept.
+- Unsent drafts of posts that stop matching move to Rejected with the reason.
+
+### Phase 4 — Replies, follow-ups, stats, settings (week 3+)
+Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner polish.
+
+**014 — Reply tracking** ✅ built (live check pending the owner's Gmail setup)
+- Reads Gmail over IMAP: read-only, same app password, **only when the owner clicks "Check now"**.
+- Only looks at messages **from** addresses we emailed (matched by `In-Reply-To`/`References` to our `message_id`, or by sender address).
+- The draft is marked **Replied**, with a snippet. The owner tags the outcome: interview / rejected / other.
+- No LLM: nothing from the inbox leaves the laptop.
+- How it works: the Gmail thread of each sent email (found by its Message-ID, cached as `drafts.thread_id`), plus messages from the HR address in a new thread. Only matching messages are fetched; a ≤ 600-char snippet with quoted history removed is stored in `replies`.
+- Auto-replies are shown but don't count as Replied. Bounces set the outcome to `bounced`.
+
+**016 — Follow-ups** ✅ built
+- **When:** 5 working days (the send window's days) after a real email with no reply and no outcome tag, one follow-up is drafted from the owner's template in `email.yaml` (`followup:`, no LLM). Drafting runs on Drafts page load and every 10 min.
+- **How it's sent:** reviewed in To review, then the same queue, hours, cap and dry run. Subject `Re: <subject>` with `In-Reply-To`/`References` = the first email's Message-ID, so it's the same Gmail thread.
+- **Reply guard:** just before sending, the sender reads only that thread + that HR address (read-only).
+  - A reply or bounce → `skipped`.
+  - Gmail unreadable → held for 5 min, never sent blind.
+- **Rules:** the 30-day re-contact rule doesn't apply to it. Re-apply / post filters never retire it. One per email (unique index).
+- **Schema:** v8 rebuilds `drafts` (kind, parent_id; UNIQUE(post_id, role_index, kind)).
+
+**017 — Stats page**
+- Funnel: captured → matched → drafted → sent → replied → interview.
+- Reply rate, sends per day, replies per resume, LLM usage.
+- Local data only.
+
+**018 — Settings in the UI + first-run wizard**
+- Edit `profile.md` (plain text, with a live check), `preferences.yaml` and `email.yaml` in the browser, with the same validation as now.
+- First-run wizard (owner: build it): LLM keys → profile → preferences → email template + resumes → Gmail, each step checked before the next.
+
+**Not planned now**
+- Component library / tooltip polish.
+- Server auto-start: emails send only while `npm run dev` runs during send hours.
+- Already done earlier: capture from LinkedIn search result pages.
+
+**Done when:** a reply shows up as Replied with your outcome tag, and an unanswered email gets one follow-up in the same thread.
 
 ---
 

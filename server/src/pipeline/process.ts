@@ -10,11 +10,11 @@ import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import { extractJob, type Extraction } from "./extract.js";
 import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "./job-row.js";
 import { prefilter } from "./prefilter.js";
-import { createDraft, DraftError, pendingDraftIds } from "./drafts.js";
+import { createDraft, DraftError, pendingDraftIds, retireDrafts } from "./drafts.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { applyRules } from "./rules.js";
 
-type PostRow = { id: number; author: string | null; text: string; raw_text: string; emails: string; status: string };
+type PostRow = { id: number; author: string | null; text: string; raw_text: string; emails: string; status: string; posted_label: string | null };
 
 export type RunState = {
   running: boolean;
@@ -31,7 +31,7 @@ const state: RunState = { running: false, startedAt: null, finishedAt: null, tot
 export const runState = (): RunState => ({ ...state, counts: { ...state.counts } });
 
 const q = {
-  post: db.prepare("SELECT id, author, text, raw_text, emails, status FROM posts WHERE id = ?"),
+  post: db.prepare("SELECT id, author, text, raw_text, emails, status, posted_label FROM posts WHERE id = ?"),
   pending: db.prepare("SELECT id FROM posts WHERE status IN ('new', 'error') ORDER BY seen_at ASC, id ASC LIMIT ?"),
   processed: db.prepare(
     "SELECT id FROM posts WHERE status IN ('blocked','rejected_prefilter','not_job','filtered_out','matched','no_email') ORDER BY id",
@@ -70,11 +70,12 @@ const bodyOf = (p: PostRow) => p.text || p.raw_text;
 function setStatus(id: number, status: string, reason: string | null, type: string, data: Record<string, unknown>) {
   q.setStatus.run(status, reason, id);
   logEvent(id, type, data);
+  if (status !== "matched" && status !== "error") retireDrafts(id, status, reason); // unsent drafts leave To review (015)
 }
 
 /** Stage 1. Returns true if the post continues to the LLM. */
 function runPrefilter(post: PostRow, ctx: Ctx): boolean {
-  const pre = prefilter({ author: post.author, text: bodyOf(post) }, ctx.prefs);
+  const pre = prefilter({ author: post.author, text: bodyOf(post), posted_label: post.posted_label }, ctx.prefs);
   if (pre.pass) return true;
   setStatus(post.id, pre.status, pre.reason, pre.status === "blocked" ? "blocked" : "prefilter_reject", { rule: pre.rule, reason: pre.reason });
   return false;

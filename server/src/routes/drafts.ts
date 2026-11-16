@@ -9,6 +9,8 @@ import {
 } from "../pipeline/drafts.js";
 import { rowToExtraction, type JobRow } from "../pipeline/job-row.js";
 import { runState, startProcessing } from "../pipeline/process.js";
+import { setOutcome } from "../replies/check.js";
+import { createDueFollowups } from "../pipeline/followups.js";
 import type { RoleResult } from "../pipeline/rules.js";
 
 export const draftsRouter = Router();
@@ -26,6 +28,10 @@ function withContext(rows: DraftRow[]) {
     (db.prepare(`SELECT id, author, author_headline, author_url, url, job_url, text, posted_label, status FROM posts WHERE id IN (${list})`).all(...ids) as PostRow[]).map((p) => [p.id, p]),
   );
   const jobs = new Map((db.prepare(`SELECT * FROM jobs WHERE post_id IN (${list})`).all(...ids) as JobRow[]).map((j) => [j.post_id as number, j]));
+  const replies = db.prepare(
+    `SELECT id, draft_id, from_email, from_name, subject, snippet, kind, received_at, matched_by FROM replies
+     WHERE draft_id IN (${rows.map(() => "?").join(",")}) ORDER BY received_at ASC`,
+  ).all(...rows.map((d) => d.id)) as (Record<string, unknown> & { draft_id: number })[];
   const siblings = db.prepare(`SELECT post_id, role_index, id, status FROM drafts WHERE post_id IN (${list})`).all(...ids) as {
     post_id: number; role_index: number; id: number; status: string;
   }[];
@@ -36,7 +42,8 @@ function withContext(rows: DraftRow[]) {
     const ex = j ? rowToExtraction(j) : null;
     const results = j ? (JSON.parse(j.role_results as string) as RoleResult[]) : [];
     const role = ex?.roles[d.role_index];
-    const otherRoles = (ex?.roles ?? [])
+    const parent = d.parent_id ? (db.prepare("SELECT id, subject, sent_at, replied_at, outcome FROM drafts WHERE id = ?").get(d.parent_id) ?? null) : null;
+    const otherRoles = (d.kind === "followup" ? [] : (ex?.roles ?? []))
       .map((r, i) => ({ r, i, res: results[i] }))
       .filter(({ i, res }) => i !== d.role_index && res?.fit)
       .map(({ r, i, res }) => {
@@ -51,6 +58,8 @@ function withContext(rows: DraftRow[]) {
     return {
       ...rest,
       warnings: JSON.parse(d.warnings) as string[],
+      replies: replies.filter((r) => r.draft_id === d.id).map(({ draft_id: _d, ...r }) => r),
+      parent,
       edited: d.edited === 1,
       post: p ? { ...p, text: p.text.length > 1500 ? `${p.text.slice(0, 1500)}…` : p.text } : null,
       job: j
@@ -68,13 +77,22 @@ function withContext(rows: DraftRow[]) {
 
 /** GET /api/drafts?status=drafted|approved|skipped|rejected|all */
 draftsRouter.get("/", (req, res) => {
+  createDueFollowups(); // 016: follow-ups that came due since the last look (free, no LLM)
   const status = typeof req.query.status === "string" ? req.query.status : "drafted";
-  const where = STATUSES.includes(status) ? "WHERE status = ?" : "";
-  const order = status === "drafted" ? "ORDER BY created_at ASC, id ASC" : status === "approved" ? "ORDER BY approved_at ASC, id ASC" : "ORDER BY updated_at DESC, id DESC";
-  const rows = db.prepare(`SELECT * FROM drafts ${where} ${order} LIMIT 200`).all(...(where ? [status] : [])) as DraftRow[];
-  const counts = Object.fromEntries(
+  // "replied" is not a status: sent emails with a real reply (014).
+  const where = status === "replied" ? "WHERE status = 'sent' AND replied_at IS NOT NULL" : STATUSES.includes(status) ? "WHERE status = ?" : "";
+  const order =
+    status === "drafted" ? "ORDER BY created_at ASC, id ASC"
+    : status === "approved" ? "ORDER BY approved_at ASC, id ASC"
+    : status === "replied" ? "ORDER BY replied_at DESC, id DESC"
+    : status === "sent" ? "ORDER BY sent_at DESC, id DESC"
+    : "ORDER BY updated_at DESC, id DESC";
+  const params = where.includes("?") ? [status] : [];
+  const rows = db.prepare(`SELECT * FROM drafts ${where} ${order} LIMIT 200`).all(...params) as DraftRow[];
+  const counts: Record<string, number> = Object.fromEntries(
     (db.prepare("SELECT status, COUNT(*) AS n FROM drafts GROUP BY status").all() as { status: string; n: number }[]).map((c) => [c.status, c.n]),
   );
+  counts.replied = (db.prepare("SELECT COUNT(*) AS n FROM drafts WHERE status = 'sent' AND replied_at IS NOT NULL").get() as { n: number }).n;
   const email = checkEmailSettings();
   let from: string | null = null;
   try {
@@ -146,6 +164,17 @@ draftsRouter.get("/:id", (req, res) => {
     return;
   }
   res.json({ ok: true, draft: one(d) });
+});
+
+/** PUT /api/drafts/:id/outcome { outcome: interview|rejected|other|bounced|null } — your tag for a sent email (014). */
+draftsRouter.put("/:id/outcome", (req, res) => {
+  try {
+    const raw = (req.body as { outcome?: unknown } | undefined)?.outcome;
+    res.json({ ok: true, ...setOutcome(Number(req.params.id), raw === undefined || raw === "" ? null : raw) });
+  } catch (err) {
+    const status = (err as { status?: number }).status ?? 400;
+    res.status(status).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 /** PUT /api/drafts/:id { to_email?, subject?, body?, resume?, hr_name? } */

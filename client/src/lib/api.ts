@@ -76,7 +76,7 @@ export type Post = {
   source: string | null;
   job: Job | null;
   flag: Flag | null;
-  drafts: { id: number; status: string; role_index: number }[];
+  drafts: { id: number; status: string; role_index: number; replied_at: number | null; outcome: string | null; kind: string }[];
   note: Note | null;
 };
 
@@ -198,6 +198,12 @@ export type Draft = {
   message_id: string | null;
   error: string | null;
   attempts: number;
+  replied_at: number | null;
+  outcome: Outcome | null;
+  replies: Reply[];
+  kind: "email" | "followup"; // 016
+  parent_id: number | null;
+  parent: { id: number; subject: string; sent_at: number | null; replied_at: number | null; outcome: string | null } | null;
   post: { id: number; author: string | null; author_headline: string | null; author_url: string | null; url: string | null; job_url: string | null; text: string; posted_label: string | null; status: string } | null;
   job: {
     title: string | null; company: string | null; exp_min: number | null; exp_max: number | null; location: string | null; work_mode: string | null;
@@ -216,6 +222,18 @@ export type DraftList = {
   settings: { state: FileState; reason: string | null; warnings: string[] };
 };
 
+export type Outcome = "interview" | "rejected" | "other" | "bounced";
+export type Reply = {
+  id: number; from_email: string; from_name: string | null; subject: string | null; snippet: string | null;
+  kind: "reply" | "auto" | "bounce"; received_at: number; matched_by: "thread" | "address";
+};
+export type ReplyCheck = { at: number; checked: number; found: { reply: number; auto: number; bounce: number }; ms: number; error: string | null };
+
+export const repliesApi = {
+  status: () => getJSON<{ ok: boolean; running: boolean; last: ReplyCheck | null }>("/api/replies/status"),
+  check: () => postJSON<{ ok: boolean; result: ReplyCheck }>("/api/replies/check"),
+};
+
 type One = { ok: boolean; draft: Draft };
 export const draftsApi = {
   list: (status: string) => getJSON<DraftList>(`/api/drafts?status=${encodeURIComponent(status)}`),
@@ -228,6 +246,7 @@ export const draftsApi = {
   reopen: (id: number) => postJSON<One>(`/api/drafts/${id}/reopen`),
   retry: (id: number) => postJSON<One>(`/api/drafts/${id}/retry`),
   sendReal: (id: number) => postJSON<One>(`/api/drafts/${id}/send-real`),
+  setOutcome: (id: number, outcome: Outcome | null) => sendJSON<{ ok: boolean; outcome: Outcome | null }>("PUT", `/api/drafts/${id}/outcome`, { outcome }),
 };
 
 export const sendApi = {

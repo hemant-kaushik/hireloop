@@ -27,6 +27,10 @@ block_authors: []
 # f2f, non_india, local_only, internship, job_seeker, low_salary, staffing
 disable_rules: []
 
+# Only consider posts LinkedIn shows as posted less than this many days ago ("6d" passes, "1w" doesn't).
+# Posts without a date label are kept. Remove this line to switch the filter off.
+max_post_age_days: 7
+
 # Email sending limits (used in Phase 3).
 send:
   daily_cap: 25              # max emails per day (1–100)

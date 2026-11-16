@@ -96,6 +96,13 @@ test("Gmail errors: auth / quota pause, 5xx fails, network retries", () => {
 
 // ---------- queue ----------
 
+// The queue tests run on the NEXT Monday 10:00 IST (always in the future), so the real-clock parts
+// (30-day re-contact rule, "next send at") keep working whatever today's date is.
+const WEEK = 7 * 86_400_000;
+let Q_MON_1000 = MON_1000;
+while (Q_MON_1000 <= Date.now()) Q_MON_1000 += WEEK;
+const Q_SAT_1100 = Q_MON_1000 + 5 * 86_400_000 + 3_600_000;
+
 const sent: OutMail[] = [];
 let nextError: unknown = null;
 setTransportForTest({
@@ -168,14 +175,14 @@ after(() => {
 
 test("queue: blocked outside hours and while paused; dry run goes to you and is final (test_sent)", async () => {
   assert.equal(draftOf(ids.a).status, "drafted");
-  assert.equal(await tick(MON_1000), "idle"); // nothing approved
+  assert.equal(await tick(Q_MON_1000), "idle"); // nothing approved
   approve(ids.a);
-  assert.equal(await tick(SAT_1100), "blocked: Outside send hours; opens Mon 09:30.");
+  assert.equal(await tick(Q_SAT_1100), "blocked: Outside send hours; opens Mon 09:30.");
   pauseSending();
-  assert.match(await tick(MON_1000), /^blocked: Paused/);
+  assert.match(await tick(Q_MON_1000), /^blocked: Paused/);
   resumeSending();
 
-  assert.equal(await tick(MON_1000), "test_sent");
+  assert.equal(await tick(Q_MON_1000), "test_sent");
   assert.deepEqual(sent.at(-1), {
     from: '"Test Candidate" <test.candidate@example.com>',
     to: "test.candidate@example.com",
@@ -186,7 +193,7 @@ test("queue: blocked outside hours and while paused; dry run goes to you and is 
   assert.equal(d.status, "test_sent");
   assert.equal(d.message_id, "<fake-1@example>");
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM contacts").get() as { n: number }).n, 0); // not contacted by a test
-  assert.equal(await tick(MON_1000), "idle"); // final: not sent again
+  assert.equal(await tick(Q_MON_1000), "idle"); // final: not sent again
   const types = (await call("GET", `/api/posts/${ids.a}`)).body.events.map((e: any) => e.type);
   assert.ok(types.includes("email_test_sent"));
 });
@@ -196,20 +203,20 @@ test("Send for real → real email to HR, contacts updated, gap set, then the da
   resetSenderForTest();
   const r = await call("POST", `/api/drafts/${draftOf(ids.a).id}/send-real`);
   assert.equal(r.body.draft.status, "approved");
-  assert.equal(await tick(MON_1000), "sent");
+  assert.equal(await tick(Q_MON_1000), "sent");
   assert.equal(sent.at(-1)!.to, "hr@a.example");
   assert.equal(sent.at(-1)!.subject, "Application for Full Stack Developer | Test Candidate");
   assert.equal(draftOf(ids.a).status, "sent");
   assert.deepEqual(db.prepare("SELECT email, times_contacted FROM contacts").all().map((x) => ({ ...x })), [{ email: "hr@a.example", times_contacted: 1 }]);
 
-  const st = sendStatus();
-  assert.ok(st.nextSendAt! - MON_1000 >= 10_000 && st.nextSendAt! - MON_1000 <= 20_000, "random gap from gap_seconds");
-  assert.match(await tick(MON_1000 + 5_000), /^(blocked: Next email at|idle)/);
+  const st = sendStatus(Q_MON_1000); // the fixed clock, not today (the test must not depend on the real date)
+  assert.ok(st.nextSendAt! - Q_MON_1000 >= 10_000 && st.nextSendAt! - Q_MON_1000 <= 20_000, "random gap from gap_seconds");
+  assert.match(await tick(Q_MON_1000 + 5_000), /^(blocked: Next email at|idle)/);
 
   // 1 email today = daily_cap 1 → the next approved one waits. (The re-queued test send no longer counts.)
   approve(ids.b);
   resetSenderForTest();
-  assert.match(await tick(MON_1000), /^blocked: Daily cap reached \(1\/1\)/);
+  assert.match(await tick(Q_MON_1000), /^blocked: Daily cap reached \(1\/1\)/);
   assert.equal(draftOf(ids.b).status, "approved");
 
   // Drafting another post to hr@a.example now is skipped (already emailed).
@@ -225,21 +232,21 @@ test("failures: 5xx → failed (Retry re-queues); network → retried later; wro
   approve(ids.b);
   resetSenderForTest();
   nextError = { responseCode: 550, response: "550 5.1.1 The email account that you tried to reach does not exist" };
-  assert.equal(await tick(MON_1000), "failed: permanent");
+  assert.equal(await tick(Q_MON_1000), "failed: permanent");
   assert.equal(draftOf(ids.b).status, "failed");
   assert.match(draftOf(ids.b).error, /does not exist/);
   assert.equal((await call("POST", `/api/drafts/${draftOf(ids.b).id}/retry`)).body.draft.status, "approved");
 
   nextError = { code: "ETIMEDOUT", message: "Connection timeout" };
-  assert.equal(await tick(MON_1000), "failed: temporary");
+  assert.equal(await tick(Q_MON_1000), "failed: temporary");
   assert.equal(draftOf(ids.b).status, "approved");
   assert.equal(draftOf(ids.b).attempts, 1);
-  assert.ok(draftOf(ids.b).retry_at > MON_1000);
-  assert.equal(await tick(MON_1000), "idle"); // waits for retry_at
+  assert.ok(draftOf(ids.b).retry_at > Q_MON_1000);
+  assert.equal(await tick(Q_MON_1000), "idle"); // waits for retry_at
   db.prepare("UPDATE drafts SET retry_at = NULL WHERE post_id = ?").run(ids.b);
 
   nextError = { code: "EAUTH", responseCode: 535, message: "Invalid login: 535-5.7.8 Username and Password not accepted" };
-  assert.equal(await tick(MON_1000), "failed: auth");
+  assert.equal(await tick(Q_MON_1000), "failed: auth");
   assert.equal(draftOf(ids.b).status, "approved");
   const st = (await call("GET", "/api/send/status")).body;
   assert.equal(st.paused, true);
@@ -247,7 +254,7 @@ test("failures: 5xx → failed (Retry re-queues); network → retried later; wro
 
   const resumed = await call("POST", "/api/send/resume"); // resume + immediate tick (real clock: may be outside hours)
   assert.equal(resumed.body.paused, false);
-  if (draftOf(ids.b).status === "approved") assert.equal(await tick(MON_1000), "sent");
+  if (draftOf(ids.b).status === "approved") assert.equal(await tick(Q_MON_1000), "sent");
   assert.equal(draftOf(ids.b).status, "sent");
 });
 
@@ -255,13 +262,13 @@ test("re-contact re-check at send time; From must match profile.md; a crash mid-
   approve(ids.c);
   db.prepare("INSERT INTO contacts (email, last_contacted_at, times_contacted) VALUES ('hr@c.example', ?, 1)").run(Date.now());
   resetSenderForTest();
-  assert.equal(await tick(MON_1000), "skipped");
+  assert.equal(await tick(Q_MON_1000), "skipped");
   assert.match(draftOf(ids.c).skip_reason, /Already emailed hr@c\.example/);
 
   approve(ids.d);
   const { config } = await import("../src/config.ts");
   (config.gmail as { user: string }).user = "someone.else@example.com";
-  assert.match(await tick(MON_1000), /GMAIL_USER \(someone\.else@example\.com\) is not the Email in profile\.md/);
+  assert.match(await tick(Q_MON_1000), /GMAIL_USER \(someone\.else@example\.com\) is not the Email in profile\.md/);
   assert.equal((await call("GET", "/api/send/status")).body.fromOk, false);
   (config.gmail as { user: string }).user = "test.candidate@example.com";
 

@@ -97,3 +97,26 @@ test("needs a hiring signal (an email address counts)", () => {
   assert.ok(prefilter({ author: "A", text: "Node + React folks, ping careers@example.com" }, prefs).pass);
   assert.ok(prefilter({ author: "A", text: "We're hiring a backend engineer, 2-4 yrs, Noida" }, prefs).pass);
 });
+
+// ---------- 015: post age ----------
+test("post age: label → days, and the 7-day pre-filter (1w dropped, no label kept)", async () => {
+  const { ageDays, tooOld } = await import("../src/pipeline/post-age.ts");
+  const { prefilter } = await import("../src/pipeline/prefilter.ts");
+  assert.deepEqual(
+    ["now", "just now", "45s", "5m", "19h", "6d", "1w", "2w", "1mo", "11mo", "1yr", "2y", "Promoted", null].map((l) => ageDays(l)),
+    [0, 0, 0, 0, 0, 6, 7, 14, 30, 330, 365, 730, null, null],
+  );
+  assert.equal(tooOld("6d", 7), null);
+  assert.equal(tooOld("1w", 7), "Posted 1w ago (older than 7 days)");
+  assert.equal(tooOld(null, 7), null);
+  assert.equal(tooOld("8mo", null), null); // filter off
+  const prefs = { block_authors: [], disable_rules: [], max_post_age_days: 7 };
+  const text = "We're hiring a Node.js developer. Send CV to hr@x.example";
+  assert.deepEqual(prefilter({ author: "A", text, posted_label: "2w" }, prefs), {
+    pass: false, status: "rejected_prefilter", rule: "old_post", reason: "Posted 2w ago (older than 7 days)",
+  });
+  assert.deepEqual(prefilter({ author: "A", text, posted_label: "3d" }, prefs), { pass: true });
+  assert.deepEqual(prefilter({ author: "A", text, posted_label: null }, prefs), { pass: true });
+  const blocked = prefilter({ author: "Ocean IT", text, posted_label: "2w" }, { ...prefs, block_authors: ["Ocean IT"] });
+  assert.equal(blocked.pass ? "pass" : blocked.status, "blocked"); // block list is checked first
+});

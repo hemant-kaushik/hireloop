@@ -163,4 +163,75 @@ export const MIGRATIONS: string[] = [
     value  TEXT
   );
   `,
+
+  // v7 — Phase 4: reply tracking (014)
+  `
+  ALTER TABLE drafts ADD COLUMN thread_id  TEXT;     -- Gmail thread (X-GM-THRID) of the sent email
+  ALTER TABLE drafts ADD COLUMN replied_at INTEGER;  -- first real reply (not auto-replies / bounces)
+  ALTER TABLE drafts ADD COLUMN outcome    TEXT;     -- interview | rejected | other | bounced (owner's tag)
+  ALTER TABLE drafts ADD COLUMN outcome_at INTEGER;
+
+  CREATE TABLE replies (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id     INTEGER NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+    post_id      INTEGER REFERENCES posts(id) ON DELETE CASCADE,
+    msg_key      TEXT NOT NULL UNIQUE,           -- Message-ID of the reply (dedupe across checks)
+    from_email   TEXT NOT NULL,
+    from_name    TEXT,
+    subject      TEXT,
+    snippet      TEXT,                           -- plain text, quoted history removed, ≤ 600 chars; stored locally only
+    kind         TEXT NOT NULL,                  -- reply | auto | bounce
+    received_at  INTEGER NOT NULL,
+    matched_by   TEXT NOT NULL,                  -- thread | address
+    created_at   INTEGER NOT NULL
+  );
+  CREATE INDEX idx_replies_draft ON replies(draft_id);
+  `,
+
+  // v8 — Phase 4: follow-ups (016). drafts gets kind + parent_id, and UNIQUE(post_id, role_index) becomes
+  // UNIQUE(post_id, role_index, kind). SQLite can't drop a constraint, so the table is rebuilt (12-step procedure;
+  // ids are kept, so replies.draft_id stays valid).
+  `
+  -- @fk-off
+  CREATE TABLE drafts_v8 (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id      INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    role_index   INTEGER NOT NULL DEFAULT 0,
+    role_title   TEXT,
+    to_email     TEXT NOT NULL,
+    subject      TEXT NOT NULL DEFAULT '',
+    body         TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL,      -- drafted | approved | sending | sent | test_sent | failed | rejected | skipped
+    skip_reason  TEXT,
+    resume       TEXT,
+    hr_name      TEXT,
+    parts        TEXT NOT NULL DEFAULT '{}',
+    warnings     TEXT NOT NULL DEFAULT '[]',
+    edited       INTEGER NOT NULL DEFAULT 0,
+    hint         TEXT,
+    provider     TEXT,
+    model        TEXT,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    approved_at  INTEGER,
+    sent_at      INTEGER,
+    message_id   TEXT,
+    error        TEXT,
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    retry_at     INTEGER,
+    thread_id    TEXT,
+    replied_at   INTEGER,
+    outcome      TEXT,
+    outcome_at   INTEGER,
+    kind         TEXT NOT NULL DEFAULT 'email',  -- email | followup (016)
+    parent_id    INTEGER REFERENCES drafts(id) ON DELETE CASCADE,  -- followup → the email it follows up
+    UNIQUE (post_id, role_index, kind)
+  );
+  INSERT INTO drafts_v8 (id, post_id, role_index, role_title, to_email, subject, body, status, skip_reason, resume, hr_name, parts, warnings, edited, hint, provider, model, created_at, updated_at, approved_at, sent_at, message_id, error, attempts, retry_at, thread_id, replied_at, outcome, outcome_at) SELECT id, post_id, role_index, role_title, to_email, subject, body, status, skip_reason, resume, hr_name, parts, warnings, edited, hint, provider, model, created_at, updated_at, approved_at, sent_at, message_id, error, attempts, retry_at, thread_id, replied_at, outcome, outcome_at FROM drafts;
+  DROP TABLE drafts;
+  ALTER TABLE drafts_v8 RENAME TO drafts;
+  CREATE INDEX idx_drafts_status ON drafts(status, updated_at DESC);
+  CREATE INDEX idx_drafts_to     ON drafts(to_email);
+  CREATE UNIQUE INDEX idx_drafts_parent ON drafts(parent_id) WHERE parent_id IS NOT NULL;  -- one follow-up per email
+  `,
 ];
