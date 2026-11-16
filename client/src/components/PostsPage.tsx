@@ -377,7 +377,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
         ))}
         {post.drafts.map((d) => (
           <a key={d.id} className={`badge draft-${d.status}`} href="#/drafts" title="Open Drafts">
-            email {DRAFT_LABEL[d.status] ?? d.status}
+            {d.kind === "followup" ? "follow-up" : "email"} {d.outcome ?? (d.replied_at ? "replied" : (DRAFT_LABEL[d.status] ?? d.status))}
           </a>
         ))}
         <span className="spacer" />

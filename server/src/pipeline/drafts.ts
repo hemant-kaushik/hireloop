@@ -48,6 +48,13 @@ export type DraftRow = {
   sent_at: number | null;
   message_id: string | null;
   error: string | null;
+  attempts: number; // 013
+  retry_at: number | null;
+  thread_id: string | null;
+  kind: "email" | "followup"; // 016
+  parent_id: number | null; // followup → the email it follows up
+  replied_at: number | null; // 014
+  outcome: string | null;
 };
 
 type PostRow = { id: number; author: string | null; author_headline: string | null; emails: string; status: string };
@@ -56,7 +63,7 @@ const q = {
   post: db.prepare("SELECT id, author, author_headline, emails, status FROM posts WHERE id = ?"),
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
   draft: db.prepare("SELECT * FROM drafts WHERE id = ?"),
-  byRole: db.prepare("SELECT * FROM drafts WHERE post_id = ? AND role_index = ?"),
+  byRole: db.prepare("SELECT * FROM drafts WHERE post_id = ? AND role_index = ? AND kind = 'email'"),
   pending: db.prepare(
     `SELECT p.id FROM posts p JOIN jobs j ON j.post_id = p.id
      WHERE p.status = 'matched' AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id)
@@ -266,6 +273,7 @@ function mustBe(id: number, statuses: string[]): DraftRow {
 /** New intro/highlights from the LLM (1 call), optionally steered by a hint. Replaces manual edits. */
 export async function regenerateDraft(id: number, hint: string | null): Promise<DraftRow> {
   const d = mustBe(id, ["drafted"]);
+  if (d.kind === "followup") throw new DraftError(400, "Follow-ups use your template from email.yaml: edit the text instead.");
   const ctx = loadCtx();
   const t = targetFor(d.post_id, d.role_index);
   const resume = ctx.settings.resumes.find((r) => r.name === d.resume) ?? pickResume(ctx.settings.resumes, t.role);
@@ -336,12 +344,45 @@ export function editDraft(id: number, input: DraftEdit): DraftRow {
   return getDraft(id)!;
 }
 
+/**
+ * A post that stops being `matched` (Re-apply rules, Re-extract, a new filter like 015's post age): its unsent drafts
+ * in To review move to Rejected with the reason. Queued and sent emails are left alone. Returns how many moved.
+ */
+export function retireDrafts(postId: number, newStatus: string, reason: string | null): number {
+  const why = `Post is now ${newStatus.replace(/_/g, " ")}${reason ? `: ${reason}` : ""}`.slice(0, 500);
+  const rows = db.prepare("SELECT id FROM drafts WHERE post_id = ? AND status = 'drafted' AND kind = 'email'").all(postId) as { id: number }[];
+  for (const r of rows) {
+    db.prepare("UPDATE drafts SET status = 'rejected', skip_reason = ?, updated_at = ? WHERE id = ?").run(why, Date.now(), r.id);
+    logEvent(postId, "draft_retired", { draft: r.id, reason: why });
+  }
+  return rows.length;
+}
+
+/** A follow-up (016) must not go out if the first email got a reply, was tagged, or isn't a real send. Else null. */
+export function followupStop(d: Pick<DraftRow, "kind" | "parent_id">): string | null {
+  if (d.kind !== "followup") return null;
+  const p = d.parent_id ? getDraft(d.parent_id) : undefined;
+  if (!p) return "The first email no longer exists";
+  if (p.replied_at) return `They replied on ${new Date(p.replied_at).toISOString().slice(0, 10)}`;
+  if (p.outcome) return `You tagged the first email as ${p.outcome}`;
+  if (p.status !== "sent") return `The first email is ${p.status.replace(/_/g, " ")}`;
+  return null;
+}
+
+/** Why this draft can't be queued (post no longer matches, re-contact rule, follow-up stopped), or null. */
+function queueBlock(d: DraftRow): string | null {
+  if (d.kind === "followup") return followupStop(d); // same conversation: the re-contact rule doesn't apply
+  const post = q.post.get(d.post_id) as PostRow | undefined;
+  if (post && post.status !== "matched") return `This post is now ${post.status.replace(/_/g, " ")}; reject this draft or re-check the post.`;
+  const { preferences } = loadProfile();
+  return recontactReason(d.to_email, preferences.send.recontact_after_days, d.id);
+}
+
 /** Approve = ready for the sender (013). Re-checks the re-contact rule against other approved/sent drafts. */
 export function approveDraft(id: number): DraftRow {
   const d = mustBe(id, ["drafted"]);
   if (!d.subject.trim() || !d.body.trim()) throw new DraftError(400, "Subject and body can't be empty");
-  const { preferences } = loadProfile();
-  const why = recontactReason(d.to_email, preferences.send.recontact_after_days, id);
+  const why = queueBlock(d);
   if (why) throw new DraftError(409, why);
   const now = Date.now();
   db.prepare("UPDATE drafts SET status = 'approved', approved_at = ?, updated_at = ? WHERE id = ?").run(now, now, id);
@@ -360,7 +401,7 @@ export function rejectDraft(id: number): DraftRow {
 export function reopenDraft(id: number): DraftRow {
   const d = mustBe(id, ["approved", "rejected", "failed", "test_sent"]);
   db.prepare(
-    "UPDATE drafts SET status = 'drafted', approved_at = NULL, sent_at = NULL, message_id = NULL, error = NULL, attempts = 0, retry_at = NULL, updated_at = ? WHERE id = ?",
+    "UPDATE drafts SET status = 'drafted', skip_reason = NULL, approved_at = NULL, sent_at = NULL, message_id = NULL, error = NULL, attempts = 0, retry_at = NULL, updated_at = ? WHERE id = ?",
   ).run(Date.now(), id);
   logEvent(d.post_id, "draft_reopened", { draft: id, was: d.status });
   return getDraft(id)!;
@@ -370,7 +411,7 @@ export function reopenDraft(id: number): DraftRow {
 function requeue(id: number, from: "failed" | "test_sent", event: string): DraftRow {
   const d = mustBe(id, [from]);
   const { preferences } = loadProfile();
-  const why = recontactReason(d.to_email, preferences.send.recontact_after_days, id);
+  const why = d.kind === "followup" ? followupStop(d) : recontactReason(d.to_email, preferences.send.recontact_after_days, id);
   if (why) throw new DraftError(409, why);
   const now = Date.now();
   db.prepare(

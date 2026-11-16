@@ -47,11 +47,11 @@ function flagsFor(ids: number[]): Map<number, Omit<FlagRow, "post_id">> {
 const noteApi = (n: NoteRow | undefined) =>
   n ? { body: n.body, resume: n.resume, warnings: JSON.parse(n.warnings) as string[], hint: n.hint, provider: n.provider, updated_at: n.updated_at, applied_at: n.applied_at } : null;
 
-type DraftRef = { id: number; status: string; role_index: number };
+type DraftRef = { id: number; status: string; role_index: number; replied_at: number | null; outcome: string | null; kind: string };
 function draftsFor(ids: number[]): Map<number, DraftRef[]> {
   const out = new Map<number, DraftRef[]>();
   if (!ids.length) return out;
-  const rows = db.prepare(`SELECT post_id, id, status, role_index FROM drafts WHERE post_id IN (${inList(ids)}) ORDER BY id`).all(...ids) as (DraftRef & { post_id: number })[];
+  const rows = db.prepare(`SELECT post_id, id, status, role_index, replied_at, outcome, kind FROM drafts WHERE post_id IN (${inList(ids)}) ORDER BY id`).all(...ids) as (DraftRef & { post_id: number })[];
   for (const { post_id, ...d } of rows) out.set(post_id, [...(out.get(post_id) ?? []), d]);
   return out;
 }

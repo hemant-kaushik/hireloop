@@ -4,7 +4,7 @@ Scroll LinkedIn as usual. HireLoop captures the posts on your screen, finds hiri
 
 See [PLAN.md](PLAN.md) for the architecture and phases, and [docs/](docs/) for the log of every change.
 
-**Status:** Phase 1 (setup, profile, capture) and Phase 2 (pre-filter, LLM gateway, per-role extract + filter + score, review UI, replay; docs 007–010) are built. Phase 3: email drafts, review page (012), Gmail sending and Apply-manually notes (013) are built. Next: Phase 4 (optional).
+**Status:** Phase 1 (setup, profile, capture) and Phase 2 (pre-filter, LLM gateway, per-role extract + filter + score, review UI, replay; docs 007–010) are built. Phase 3: email drafts, review page (012), Gmail sending and Apply-manually notes (013) are built. Post-age filter (015). Phase 4: reply tracking (014) and follow-ups (016) are built; stats (017) and settings + wizard (018) are next.
 
 ## Requirements
 - Node.js **22.13 or newer** (uses the built-in `node:sqlite`)
@@ -41,6 +41,9 @@ npm run llm:check -w server -- --call   # + one real test call per provider on a
 Order and models: `LLM_ORDER` (default `gemini,groq,ollama`), `GEMINI_MODEL`, `GROQ_MODEL`, `OLLAMA_MODEL` in `server/.env` (see `.env.example`).
 Processing is manual: click **Process** on the Posts page. Only post text is sent to the LLM, with emails (`[EMAIL1]`, `[EMAIL2]`…) and phone numbers masked.
 
+## Post age (015)
+`max_post_age_days: 7` in `preferences.yaml` keeps only posts LinkedIn labels as less than 7 days old ("6d" passes, "1w" doesn't; posts without a label pass). It's a free pre-filter on the server; **Re-apply rules** applies it to posts you already saved.
+
 ## Reviewing decisions
 - Job-list posts are split into roles; a post is kept if any role fits, and its card shows a table of every role with its score or the reason it was dropped.
 - **Re-extract** on a card re-runs that one post through the LLM (1 call). **Wrong?** flags a decision with a note.
@@ -74,6 +77,14 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
    - never to an address emailed within `recontact_after_days`
 4. **Pause** stops the queue; it stays paused after a restart. A wrong password or Gmail's daily limit pauses it automatically.
 5. If the server stops mid-send, that draft becomes **Failed**: check your Gmail Sent folder before you click Retry.
+
+**Replies (Phase 4):** Drafts → **Check now** reads your Gmail over IMAP: read-only, with the same app password, and only when you click.
+- It looks at the Gmail thread of each email HireLoop sent, plus messages from those HR addresses.
+- Replies move the email to the **Replied** tab, with a short snippet. Auto-replies and bounces are labelled.
+- You tag the outcome: interview / rejected / other / bounced.
+- Nothing from your inbox is sent to an LLM.
+
+**Follow-ups (Phase 4):** 5 working days after a real email with no reply (and no outcome tag), a follow-up from your `followup:` template in `email.yaml` appears in **To review** (no LLM). Approve it and it goes out as `Re: …` in the same Gmail thread, through the same queue. Right before sending, HireLoop reads only that thread and that HR address for a reply. If there is one, the follow-up is cancelled; if Gmail can't be read, it waits. One follow-up per email.
 
 **Apply manually** posts (no email): **Write note** (1 LLM call) gives a 3–4 line note with your best-fit resume link to paste into the form or a LinkedIn message. Then **Mark applied**.
 
@@ -119,6 +130,8 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/send/status` | Gmail set up?, From check, paused, dry run, send window, sent today / cap, queued, why it's waiting |
 | `POST /api/send/pause` · `/resume` · `/test` | Pause / resume the queue; send one test email to yourself |
 | `POST /api/posts/:id/note` · `PUT` | `{ hint? }` write the Apply-manually note (1 LLM call) / `{ body }` save edits |
+| `POST /api/replies/check` · `GET /api/replies/status` | Check Gmail for replies to sent emails (read-only) / the last check's result |
+| `PUT /api/drafts/:id/outcome` | `{ outcome: interview\|rejected\|other\|bounced\|null }` |
 | `POST /api/posts/:id/applied` | `{ applied: true\|false }` mark that you applied |
 
 The API listens on 127.0.0.1 only and rejects browser requests from origins other than the extension and localhost.
