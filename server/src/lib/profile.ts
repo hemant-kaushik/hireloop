@@ -77,11 +77,15 @@ export function findPlaceholders(md: string): string[] {
 }
 
 function checkProfileMd(): FileStatus & { content?: string } {
-  const base = { path: rel(paths.profile) };
   if (!existsSync(paths.profile)) {
-    return { ...base, state: "missing", reason: "File not found.", fix: "cp profile/profile.example.md profile/profile.md" };
+    return { path: rel(paths.profile), state: "missing", reason: "File not found.", fix: "cp profile/profile.example.md profile/profile.md" };
   }
-  const content = readFileSync(paths.profile, "utf8");
+  return profileContentStatus(readFileSync(paths.profile, "utf8"));
+}
+
+/** Validates profile.md text (from disk, or from the Settings editor before saving: 018). */
+export function profileContentStatus(content: string): FileStatus & { content?: string } {
+  const base = { path: rel(paths.profile) };
   const example = existsSync(paths.profileExample) ? readFileSync(paths.profileExample, "utf8") : null;
   const editFix = "Open profile/profile.md and replace every <…> placeholder with your details.";
 
@@ -241,13 +245,18 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
 }
 
 function checkPreferences(): FileStatus & { prefs?: Preferences } {
-  const base = { path: rel(paths.preferences) };
   if (!existsSync(paths.preferences)) {
-    return { ...base, state: "missing", reason: "File not found.", fix: "cp profile/preferences.example.yaml profile/preferences.yaml" };
+    return { path: rel(paths.preferences), state: "missing", reason: "File not found.", fix: "cp profile/preferences.example.yaml profile/preferences.yaml" };
   }
+  return preferencesContentStatus(readFileSync(paths.preferences, "utf8"));
+}
+
+/** Validates preferences.yaml text (from disk, or from the Settings form/editor before saving: 018). */
+export function preferencesContentStatus(text: string): FileStatus & { prefs?: Preferences } {
+  const base = { path: rel(paths.preferences) };
   let raw: unknown;
   try {
-    raw = parseYaml(readFileSync(paths.preferences, "utf8"));
+    raw = parseYaml(text);
   } catch (err) {
     const where = err instanceof YAMLParseError && err.linePos ? ` (line ${err.linePos[0].line})` : "";
     const msg = err instanceof Error ? err.message.split("\n")[0] : String(err);
@@ -267,7 +276,7 @@ function checkPreferences(): FileStatus & { prefs?: Preferences } {
 function checkResume(): FileStatus {
   const base = { path: rel(paths.resume) };
   const fix = "Copy your resume to profile/resume.pdf";
-  if (!existsSync(paths.resume)) return { ...base, state: "missing", reason: "File not found.", fix };
+  if (!existsSync(paths.resume)) return { ...base, state: "ok", reason: "Not added (optional: emails link your Drive resumes from email.yaml)." };
   const size = statSync(paths.resume).size;
   if (size === 0) return { ...base, state: "invalid", reason: "File is empty.", fix };
   if (size > MAX_RESUME_BYTES) {
@@ -303,16 +312,15 @@ export function checkProfile(): ProfileStatus {
     email: safe(checkEmailSettings, path.join(config.profileDir, "email.yaml")),
   };
   // email.yaml is only needed for drafts (012), so it doesn't block "ready" (capture + filtering).
-  const { email: _email, ...core } = files;
-  return { ready: Object.values(core).every((f) => f.state === "ok"), files };
+  // email.yaml is only needed for drafts (012). resume.pdf is optional since 012: emails link Drive resumes (018).
+  return { ready: files.profile.state === "ok" && files.preferences.state === "ok", files };
 }
 
 /** For pipeline stages (Phases 2–3). Throws with a readable message if anything isn't ok. */
 export function loadProfile(): Profile {
   const p = checkProfileMd();
   const prefs = checkPreferences();
-  const resume = checkResume();
-  const bad = [p, prefs, resume].filter((f) => f.state !== "ok");
+  const bad = [p, prefs].filter((f) => f.state !== "ok"); // resume.pdf is optional (018)
   if (bad.length) throw new Error(`Profile not ready: ${bad.map((f) => `${f.path} is ${f.state}${f.reason ? ` (${f.reason})` : ""}`).join("; ")}`);
   return { profileMd: p.content!, preferences: prefs.prefs!, resumePath: paths.resume };
 }

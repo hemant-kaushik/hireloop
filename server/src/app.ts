@@ -8,6 +8,8 @@ import { processRouter } from "./routes/process.js";
 import { profileRouter } from "./routes/profile.js";
 import { repliesRouter } from "./routes/replies.js";
 import { sendRouter } from "./routes/send.js";
+import { settingsRouter } from "./routes/settings.js";
+import { statsRouter } from "./routes/stats.js";
 
 /**
  * Browsers attach an Origin header. Only the extension and pages on this machine may call the API,
@@ -42,6 +44,8 @@ export function createApp() {
   app.use("/api/drafts", draftsRouter);
   app.use("/api/send", sendRouter);
   app.use("/api/replies", repliesRouter);
+  app.use("/api/stats", statsRouter);
+  app.use("/api/settings", settingsRouter);
 
   // Unknown API route → JSON 404 (not Express's HTML page)
   app.use("/api", (req, res) => {

@@ -18,6 +18,7 @@ import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile
 import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
 import { prefilter } from "../pipeline/prefilter.js";
 import { applyRules } from "../pipeline/rules.js";
+import { reasonCategory } from "../lib/reasons.js";
 
 const FUNNEL = ["duplicate", "blocked", "rejected_prefilter", "new", "error", "not_job", "filtered_out", "no_email", "matched"] as const;
 const LABEL: Record<string, string> = {
@@ -57,23 +58,7 @@ const snippet = (t: string, n = 70) => {
   return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 };
 
-/** "Needs 6+ yrs; you accept 2–4 yrs" → "Experience out of range" (so reasons group into a short list). */
-export function reasonCategory(reason: string): string {
-  const r = reason.trim();
-  const rules: [RegExp, string][] = [
-    [/^None of \d+ roles fit/, "Job list: no role fits"],
-    [/^Needs .* you accept/, "Experience out of range"],
-    [/^Location .* not in your locations/, "Location not in your list"],
-    [/\(avoid list\)$/, "Avoid list"],
-    [/doesn't match your roles$/, "Role doesn't match"],
-    [/^None of your must-have skills/, "No must-have skill"],
-    [/^Internship role$/, "Internship role"],
-    [/^Author matches block list/, "Blocked author"],
-    [/^Posted .* ago \(older than \d+ days\)$/, "Posted too long ago"],
-  ];
-  for (const [re, label] of rules) if (re.test(r)) return label;
-  return r.replace(/\s*\(.*\)\s*$/, ""); // pre-filter reasons: "Internship/stipend (Interns)" → "Internship/stipend"
-}
+export { reasonCategory } from "../lib/reasons.js";
 
 function group(reasons: string[]): { reason: string; count: number }[] {
   const m = new Map<string, number>();
