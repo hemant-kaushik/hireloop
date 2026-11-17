@@ -5,6 +5,7 @@
 
 import { db } from "../db/index.js";
 import { loadEmailSettings, placeholdersIn, type EmailSettings, type Placeholder, type Resume } from "../lib/email-settings.js";
+import { balanceBold } from "../lib/email-format.js";
 import { logEvent } from "../lib/events.js";
 import { findTerms } from "../lib/match.js";
 import { contactFromProfile, loadProfile, type Contact } from "../lib/profile.js";
@@ -15,6 +16,13 @@ import { rowToExtraction, type JobRow } from "./job-row.js";
 import type { RoleResult } from "./rules.js";
 
 const DAY = 86_400_000;
+
+/** Post statuses an email can be written for: matched, and phone (022: call + email when the post has both). */
+export const EMAILABLE = ["matched", "phone"];
+/** SQL: this post (alias `a`) needs an email draft: matched, or phone with an email for its best role (022). */
+export const DRAFTABLE_SQL = (a: string) =>
+  `(${a}.status = 'matched' OR (${a}.status = 'phone' AND EXISTS (SELECT 1 FROM jobs jd WHERE jd.post_id = ${a}.id
+     AND json_array_length(json_extract(jd.role_results, '$[' || COALESCE(jd.best_role, 0) || '].emails')) > 0)))`;
 /** Statuses that count as "this address was (or is about to be) emailed" for the re-contact rule. */
 const CONTACTED = ["approved", "sending", "sent"];
 
@@ -57,16 +65,16 @@ export type DraftRow = {
   outcome: string | null;
 };
 
-type PostRow = { id: number; author: string | null; author_headline: string | null; emails: string; status: string };
+type PostRow = { id: number; author: string | null; author_headline: string | null; emails: string; status: string; text: string };
 
 const q = {
-  post: db.prepare("SELECT id, author, author_headline, emails, status FROM posts WHERE id = ?"),
+  post: db.prepare("SELECT id, author, author_headline, emails, status, text FROM posts WHERE id = ?"),
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
   draft: db.prepare("SELECT * FROM drafts WHERE id = ?"),
   byRole: db.prepare("SELECT * FROM drafts WHERE post_id = ? AND role_index = ? AND kind = 'email'"),
   pending: db.prepare(
     `SELECT p.id FROM posts p JOIN jobs j ON j.post_id = p.id
-     WHERE p.status = 'matched' AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id)
+     WHERE ${DRAFTABLE_SQL("p")} AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id)
      ORDER BY j.score DESC, p.id ASC`,
   ),
   contact: db.prepare("SELECT last_contacted_at FROM contacts WHERE email = ? AND last_contacted_at >= ?"),
@@ -84,19 +92,81 @@ const q = {
 
 // ---------- pure helpers (exported for tests) ----------
 
-const ORG_WORDS =
-  /\b(pvt|private|ltd|limited|llp|inc|corp|corporation|technolog\w*|solutions?|services|consult\w*|careers?|jobs|hiring|recruit\w*|staffing|labs?|group|global|systems|software|infotech|softech|academy|official|ventures|digital|india|team)\b/i;
+// ---------- greeting from the HR email (021) ----------
 
-/** "Hi Divya," for a person; "Hi there," for company pages and names we can't read. Editable on the card. */
-export function greetingName(author: string | null, headline: string | null): string {
-  if (!author || ORG_WORDS.test(author) || (headline && /\bfollowers\b/i.test(headline))) return "there";
-  const words = author
-    .replace(/[^\p{L}\s'-]/gu, " ")
-    .split(/\s+/)
-    .filter((w) => w && !/^(mr|mrs|ms|miss|dr|er|ca)$/i.test(w));
-  const first = words[0];
-  if (words.length < 2 || !first || first.length < 2 || first.length > 20) return "there";
-  return first[0].toUpperCase() + first.slice(1).toLowerCase();
+/** Words in an address that aren't a person's name. */
+const GENERIC = new Set(
+  (
+    "hr hrd hrs hrm hrbp human resource resources humanresources career careers job jobs hiring hire hires recruit recruits recruiter recruiters " +
+    "recruitment recruiting talent talents acquisition ta people peopleops info contact contacts admin support team teams resume resumes cv cvs apply " +
+    "applications application mail email emails office hello hi connect work opportunity opportunities opening openings staffing placement placements " +
+    "sales marketing enquiry enquiries query queries official noreply no reply business tech it dev developer developers engineering india global " +
+    "corporate management manager lead head ops operations intern interns internship campus onboarding join joinus us our the company group services " +
+    "solutions accounts account finance payroll desk helpdesk care service new web online digital mgr exec executive associate sr senior junior jr " +
+    "consultant consultants partner partners network networks bd " +
+    // tech words used as mailbox names (node@, react.jobs@, devops@…)
+    "node nodejs react reactjs angular vue java python php golang go ruby rails dotnet net js javascript typescript frontend backend fullstack " +
+    "mern mean devops sde sdet qa test testing data cloud aws ai ml design designer ui ux android ios flutter mobile app apps product software"
+  ).split(" "),
+);
+const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|rediffmail|rediff|icloud|me|aol|proton|protonmail|zoho|zohomail|gmx|mail)$/;
+/** Two leading consonants that a first name can start with (pr-iya, sh-weta…). Others look like an initial + surname (psharma). */
+const ONSETS = new Set("bh bl br ch cl dh dr fl fr gh gl gr jh kh kl kr ph pl pr sh sm sn sr st sw th tr vr".split(" "));
+
+/** True if the word is made only of generic words: "hrteam", "talentacquisition", "careersindia". */
+function allGeneric(w: string): boolean {
+  const ok: boolean[] = [true];
+  for (let i = 1; i <= w.length; i++) {
+    ok[i] = false;
+    for (let j = Math.max(0, i - 16); j < i && !ok[i]; j++) ok[i] = ok[j] && GENERIC.has(w.slice(j, i));
+  }
+  return ok[w.length];
+}
+
+const looksLikeFirstName = (w: string) =>
+  /^[a-z]{3,12}$/.test(w) && /[aeiouy]/.test(w) && (/^[aeiouy]|^[^aeiouy][aeiouy]/.test(w) || ONSETS.has(w.slice(0, 2)));
+const cap = (w: string) => w[0].toUpperCase() + w.slice(1).toLowerCase();
+
+/**
+ * The first name in an HR email address, or "" when it has none (the email then starts "Hi,").
+ * priya.sharma@x.com → "Priya"; hr.priya@x.com → "Priya"; hr@ / careers@ / talent.acquisition@ / acme@acme.com → "".
+ * A single word (priyasharma@) uses a name from the post or author it starts with; else a short first-name-like word.
+ * Never the LinkedIn poster's name on its own: the poster and the HR contact are often different people.
+ */
+export function greetingFromEmail(email: string | null, opts: { text?: string | null; author?: string | null; company?: string | null } = {}): string {
+  if (!email || !email.includes("@")) return "";
+  const [localRaw, domain = ""] = email.toLowerCase().split("@");
+  const local = localRaw.replace(/\+.*$/, "");
+  const labels = domain.split(".").slice(0, -1).filter((l) => l.length >= 3 && !["co", "com", "org", "net"].includes(l));
+  const companyWords = (opts.company ?? "").toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 3);
+  const isCompany = (w: string) =>
+    companyWords.some((c) => c === w || (c.length >= 4 && w.startsWith(c))) ||
+    (!labels.some((l) => FREE_MAIL.test(l)) && labels.some((l) => (w.length >= 3 && l.includes(w)) || (l.length >= 4 && w.includes(l))));
+  const skip = (w: string) => GENERIC.has(w) || allGeneric(w) || isCompany(w);
+
+  const tokens = local.split(/[._\-]+|\d+/).filter(Boolean);
+  if (!tokens.length) return "";
+
+  if (tokens.length > 1) {
+    // The first word that isn't generic is the first name, unless an initial comes before it (a.sharma → a surname).
+    for (const t of tokens) {
+      if (skip(t)) continue;
+      if (t.length <= 2) return "";
+      return /^[a-z]{3,15}$/.test(t) ? cap(t) : "";
+    }
+    return "";
+  }
+
+  const w = tokens[0];
+  if (skip(w) || !/^[a-z]+$/.test(w)) return "";
+  // A name written in the post or the author's name that the address starts with: priyasharma + "Priya Sharma" → Priya.
+  const names = `${opts.author ?? ""} ${opts.text ?? ""}`.match(/\b[A-Z][a-z]{2,14}\b/g) ?? [];
+  const known = names
+    .map((n) => n.toLowerCase())
+    .filter((n) => w.startsWith(n) && !GENERIC.has(n) && !isCompany(n))
+    .sort((a, b) => b.length - a.length)[0];
+  if (known) return cap(known);
+  return w.length <= 8 && looksLikeFirstName(w) ? cap(w) : "";
 }
 
 /** The resume whose `match` words appear most in the role's title + stack; ties → the first in the list. */
@@ -111,21 +181,34 @@ export function pickResume(resumes: Resume[], role: Pick<RoleFacts, "title" | "t
   return best;
 }
 
+/** Name, title, phone (021: no LinkedIn/GitHub links). */
 export function signatureFor(c: Contact, title: string | null): string {
-  return [c.name, title, c.phone, c.linkedin, c.github].filter(Boolean).join("\n");
+  return [c.name, title, c.phone].filter(Boolean).join("\n");
 }
 
 type Values = Record<Placeholder, string>;
 
-/** Fills {{placeholders}}. A line with an empty placeholder is dropped; blank-line runs collapse. */
+/** Placeholders whose line is kept when empty: "Hi {{hr_name}}," → "Hi," (021). */
+const KEEP_LINE: string[] = ["hr_name"];
+
+/** Fills {{placeholders}}. A line with an empty placeholder is dropped (except the greeting); blank-line runs collapse. */
 export function renderTemplate(template: string, values: Values): string {
   return template
     .split("\n")
-    .filter((line) => !placeholdersIn(line).some((p) => !(values[p as Placeholder] ?? "").trim()))
+    .filter((line) => !placeholdersIn(line).some((p) => !KEEP_LINE.includes(p) && !(values[p as Placeholder] ?? "").trim()))
     .join("\n")
     .replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (_, k: string) => values[k as Placeholder] ?? "")
+    .replace(/^(Hi|Hello|Dear)[ \t]+([,!.:])/im, "$1$2") // "Hi ," → "Hi,"
+    .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** Puts a new name in the greeting line ("Hi Priya," ⇄ "Hi,"). Returns the body unchanged if there's no Hi/Hello/Dear line. */
+export function setGreeting(body: string, oldName: string, newName: string): string {
+  const esc = oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`^(Hi|Hello|Dear)${oldName ? `\\s+${esc}` : ""}(?=[ \\t]*[,!.:]|[ \\t]*$)`, "im");
+  return body.replace(re, (_m, hi: string) => (newName ? `${hi} ${newName}` : hi));
 }
 
 export function renderSubject(template: string, values: Values): string {
@@ -148,12 +231,12 @@ export function loadCtx(): Ctx {
 
 export type Target = { post: PostRow; role: RoleFacts; roleIndex: number; emails: string[]; company: string | null; fits: RoleResult[] };
 
-/** The role an email (matched) or a note (no_email, 013) is written for. */
-export function targetFor(postId: number, roleIndex?: number, status = "matched"): Target {
+/** The role an email (matched or phone, 022) or a note (no_email, 013) is written for. */
+export function targetFor(postId: number, roleIndex?: number, purpose: "email" | "no_email" = "email"): Target {
   const post = q.post.get(postId) as PostRow | undefined;
   if (!post) throw new DraftError(404, "Post not found");
-  if (post.status !== status) {
-    throw new DraftError(400, status === "matched" ? `Only matched posts get drafts (this one is ${post.status})` : `Notes are for Apply-manually posts (this one is ${post.status})`);
+  if (purpose === "email" ? !EMAILABLE.includes(post.status) : post.status !== "no_email") {
+    throw new DraftError(400, purpose === "email" ? `Only matched or phone posts get drafts (this one is ${post.status})` : `Notes are for Apply-manually posts (this one is ${post.status})`);
   }
   const job = q.job.get(postId) as JobRow | undefined;
   if (!job) throw new DraftError(400, "This post has no extracted job");
@@ -187,9 +270,13 @@ export function recontactReason(email: string, days: number, excludeDraftId = -1
   return null;
 }
 
+/** The greeting name for a draft to this address (021): from the address, helped by names written in the post. */
+const hrNameFor = (to: string, post: Pick<PostRow, "author" | "text"> | undefined, company?: string | null) =>
+  greetingFromEmail(to, { text: post?.text, author: post?.author, company });
+
 function compose(ctx: Ctx, t: Target, parts: DraftParts, resume: Resume, hrName: string) {
   const name = ctx.contact.name ?? "";
-  const fill = (s: string) => s.replaceAll(MY_NAME, name).trim();
+  const fill = (s: string) => balanceBold(s.replaceAll(MY_NAME, name).trim()); // 021: LLM may bold key phrases
   const values: Values = {
     hr_name: hrName,
     my_name: name,
@@ -198,6 +285,7 @@ function compose(ctx: Ctx, t: Target, parts: DraftParts, resume: Resume, hrName:
     intro: fill(parts.intro),
     highlights: fill(parts.highlights),
     relevant_experience: resume.relevant_experience ?? "",
+    resume_stack: resume.stack ?? "",
     resume_link: resume.link,
     signature: signatureFor(ctx.contact, ctx.settings.title),
   };
@@ -238,7 +326,7 @@ export async function createDraft(postId: number, roleIndex?: number): Promise<D
 
   const now = Date.now();
   const resume = pickResume(ctx.settings.resumes, t.role);
-  const hrName = greetingName(t.post.author, t.post.author_headline);
+  const hrName = hrNameFor(to, t.post, t.company);
   const skip = recontactReason(to, ctx.days, existing?.id);
   if (skip) {
     if (existing) {
@@ -279,7 +367,7 @@ export async function regenerateDraft(id: number, hint: string | null): Promise<
   const resume = ctx.settings.resumes.find((r) => r.name === d.resume) ?? pickResume(ctx.settings.resumes, t.role);
   const h = hint?.trim().slice(0, 300) || null;
   const res = await writeParts(ctx, t, h);
-  const c = compose(ctx, t, res.data, resume, d.hr_name ?? "there");
+  const c = compose(ctx, t, res.data, resume, d.hr_name ?? "");
   db.prepare(
     `UPDATE drafts SET subject = ?, body = ?, parts = ?, warnings = ?, edited = 0, hint = ?, resume = ?, provider = ?, model = ?, updated_at = ?
      WHERE id = ?`,
@@ -308,6 +396,7 @@ export function editDraft(id: number, input: DraftEdit): DraftRow {
   let body = input.body !== undefined ? text(input.body, 10_000, "Body") : d.body;
   let edited = d.edited === 1 || subject !== d.subject || body !== d.body;
   let resumeName = d.resume;
+  let hrName = d.hr_name ?? "";
   const changed: string[] = [];
   if (to !== d.to_email) changed.push("to");
   if (subject !== d.subject) changed.push("subject");
@@ -320,25 +409,34 @@ export function editDraft(id: number, input: DraftEdit): DraftRow {
     const prev = ctx.settings.resumes.find((r) => r.name === d.resume);
     if (!edited && d.parts !== "{}") {
       const t = targetFor(d.post_id, d.role_index);
-      const c = compose(ctx, t, JSON.parse(d.parts) as DraftParts, next, d.hr_name ?? "there");
+      const c = compose(ctx, t, JSON.parse(d.parts) as DraftParts, next, hrName);
       [subject, body] = [c.subject, c.body];
     } else if (prev) {
       body = body.replaceAll(prev.link, next.link);
       if (prev.relevant_experience && next.relevant_experience) body = body.replaceAll(prev.relevant_experience, next.relevant_experience);
+      if (prev.stack && next.stack) body = body.replaceAll(prev.stack, next.stack);
     }
     resumeName = next.name;
     changed.push("resume");
   }
-  if (typeof input.hr_name === "string" && input.hr_name.trim() && input.hr_name.trim() !== d.hr_name) {
-    const name = input.hr_name.trim().slice(0, 60);
-    body = body.replace(new RegExp(`^(Hi|Hello|Dear)\\s+${(d.hr_name ?? "there").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "m"), `$1 ${name}`);
-    db.prepare("UPDATE drafts SET hr_name = ? WHERE id = ?").run(name, id);
+  // Greeting (021): typed by hand (may be empty → "Hi,"), or re-read from a new To address if it was never typed.
+  let nextName: string | null = null;
+  if (typeof input.hr_name === "string") nextName = input.hr_name.trim().slice(0, 60);
+  else if (to !== d.to_email) {
+    const post = q.post.get(d.post_id) as PostRow | undefined;
+    const job = q.job.get(d.post_id) as JobRow | undefined;
+    const company = job ? (rowToExtraction(job).roles[d.role_index]?.company ?? rowToExtraction(job).company) : null;
+    if ((d.hr_name ?? "") === hrNameFor(d.to_email, post, company)) nextName = hrNameFor(to, post, company);
+  }
+  if (nextName !== null && nextName !== (d.hr_name ?? "")) {
+    body = setGreeting(body, d.hr_name ?? "", nextName);
+    hrName = nextName;
     changed.push("hr_name");
   }
   if (!changed.length) return d;
   if (changed.includes("body") || changed.includes("subject")) edited = true;
-  db.prepare("UPDATE drafts SET to_email = ?, subject = ?, body = ?, resume = ?, edited = ?, updated_at = ? WHERE id = ?").run(
-    to, subject, body, resumeName, edited ? 1 : 0, Date.now(), id,
+  db.prepare("UPDATE drafts SET to_email = ?, subject = ?, body = ?, resume = ?, hr_name = ?, edited = ?, updated_at = ? WHERE id = ?").run(
+    to, subject, body, resumeName, hrName, edited ? 1 : 0, Date.now(), id,
   );
   logEvent(d.post_id, "draft_edited", { draft: id, fields: changed, ...(changed.includes("to") ? { to } : {}) });
   return getDraft(id)!;
@@ -373,7 +471,7 @@ export function followupStop(d: Pick<DraftRow, "kind" | "parent_id">): string | 
 function queueBlock(d: DraftRow): string | null {
   if (d.kind === "followup") return followupStop(d); // same conversation: the re-contact rule doesn't apply
   const post = q.post.get(d.post_id) as PostRow | undefined;
-  if (post && post.status !== "matched") return `This post is now ${post.status.replace(/_/g, " ")}; reject this draft or re-check the post.`;
+  if (post && !EMAILABLE.includes(post.status)) return `This post is now ${post.status.replace(/_/g, " ")}; reject this draft or re-check the post.`;
   const { preferences } = loadProfile();
   return recontactReason(d.to_email, preferences.send.recontact_after_days, d.id);
 }

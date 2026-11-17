@@ -53,10 +53,10 @@ const emailFile = path.join(profileDir, "email.yaml");
 
 const { createApp } = await import("../src/app.ts");
 const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { startProcessing, runState } = await import("../src/pipeline/process.ts");
+const { startProcessing, runState, movePhoneLeads } = await import("../src/pipeline/process.ts");
 const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
 const { DRAFT_SYSTEM_PROMPT, profileForLlm, checkClaims } = await import("../src/pipeline/draft-prompt.ts");
-const { greetingName, pickResume, renderTemplate } = await import("../src/pipeline/drafts.ts");
+const { greetingFromEmail, pickResume, renderTemplate, setGreeting, signatureFor, pendingDraftIds } = await import("../src/pipeline/drafts.ts");
 const { validateEmailSettings } = await import("../src/lib/email-settings.ts");
 const { contactFromProfile, checkProfile } = await import("../src/lib/profile.ts");
 const { db } = await import("../src/db/index.ts");
@@ -64,20 +64,45 @@ type Provider = import("../src/llm/providers.ts").Provider;
 
 // ---------- pure helpers ----------
 
-test("greeting: a person's first name; 'there' for company pages and unreadable names", () => {
-  assert.equal(greetingName("Divya Sharma", "HR at Example"), "Divya");
-  assert.equal(greetingName("Dr. ANKIT verma", null), "Ankit");
-  assert.equal(greetingName("Example Technologies Pvt Ltd", null), "there");
-  assert.equal(greetingName("Acme Careers", null), "there");
-  assert.equal(greetingName("Acme", "12,345 followers"), "there");
-  assert.equal(greetingName("Rahul", null), "there"); // one word: could be a brand
-  assert.equal(greetingName(null, null), "there");
+test("021 greeting: the first name in the HR email address, else empty (→ 'Hi,')", () => {
+  const g = (e: string, o = {}) => greetingFromEmail(e, o);
+  // a name in the address
+  assert.equal(g("priya.sharma@acme.com"), "Priya");
+  assert.equal(g("PRIYA_sharma92@acme.com"), "Priya");
+  assert.equal(g("hr.priya@acme.com"), "Priya");
+  assert.equal(g("priya@acme.com"), "Priya");
+  assert.equal(g("shweta.k@gmail.com"), "Shweta");
+  assert.equal(g("rahul+jobs@gmail.com"), "Rahul");
+  // one word: a name written in the post (or the author) that the address starts with
+  assert.equal(g("priyasharma@acme.com", { text: "Send your CV to Priya Sharma at priyasharma@acme.com" }), "Priya");
+  assert.equal(g("ankitverma@gmail.com", { author: "Ankit Verma" }), "Ankit");
+  // no name: generic, company, tech words, initial + surname, too long to split
+  for (const e of [
+    "hr@acme.com", "careers@acme.com", "talent.acquisition@acme.com", "hrteam@acme.com", "hr.recruitment@acme.co.in", "jobs2024@acme.com",
+    "acme@acme.com", "node@list.example", "react.jobs@acme.com", "a.sharma@acme.com", "psharma@acme.com",
+    "nkumar@acme.com", "priyasharma@acme.com", "info@acme.in", "", "not-an-email",
+  ]) assert.equal(g(e), "", e);
+  assert.equal(g("careers.acme@gmail.com", { company: "Acme Technologies" }), ""); // the company's name isn't a person
+  // the LinkedIn poster's name is never used on its own
+  assert.equal(g("hr@acme.com", { author: "Divya Sharma", text: "Mail Divya at hr@acme.com" }), "");
+});
+
+test("021 empty greeting renders 'Hi,'; setGreeting swaps it; signature has no links", () => {
+  const v = (hr: string) => ({ hr_name: hr, my_name: "A", role: "Dev", company: "", intro: "", highlights: "", relevant_experience: "", resume_stack: "", resume_link: "x", signature: "" });
+  assert.equal(renderTemplate("Hi {{hr_name}},\n\nBody", v("")), "Hi,\n\nBody");
+  assert.equal(renderTemplate("Hi {{hr_name}},\n\nBody", v("Priya")), "Hi Priya,\n\nBody");
+  assert.equal(renderTemplate("**Core Stack:** {{resume_stack}}\nNext", v("")), "Next"); // other empty placeholders still drop their line
+  assert.equal(setGreeting("Hi,\n\nBody", "", "Priya"), "Hi Priya,\n\nBody");
+  assert.equal(setGreeting("Hi Priya,\n\nBody", "Priya", ""), "Hi,\n\nBody");
+  assert.equal(setGreeting("Hello Priya!\nx", "Priya", "Neha"), "Hello Neha!\nx");
+  const c = { name: "A B", email: "a@b.c", phone: "+91 1", linkedin: "https://linkedin.com/in/x", github: "https://github.com/x" };
+  assert.equal(signatureFor(c, "Software Developer"), "A B\nSoftware Developer\n+91 1");
 });
 
 test("resume: most match words in title + stack; ties → the first", () => {
   const rs = [
-    { name: "Full stack", link: "x", match: ["full stack", "react", "node"], relevant_experience: null },
-    { name: "AI", link: "y", match: ["llm", "rag"], relevant_experience: null },
+    { name: "Full stack", link: "x", match: ["full stack", "react", "node"], relevant_experience: null, stack: null },
+    { name: "AI", link: "y", match: ["llm", "rag"], relevant_experience: null, stack: null },
   ];
   assert.equal(pickResume(rs, { title: "AI Engineer", tech_stack: ["Python", "LLM", "RAG"] }).name, "AI");
   assert.equal(pickResume(rs, { title: "Full Stack Developer", tech_stack: ["Node.js", "LLM"] }).name, "Full stack");
@@ -85,7 +110,7 @@ test("resume: most match words in title + stack; ties → the first", () => {
 });
 
 test("template: placeholders filled, a line with an empty placeholder is dropped", () => {
-  const v = { hr_name: "Divya", my_name: "T C", role: "SDE", company: "", intro: "I'm T C.", highlights: "Built things.", relevant_experience: "", resume_link: "L", signature: "T C" };
+  const v = { hr_name: "Divya", my_name: "T C", role: "SDE", company: "", intro: "I'm T C.", highlights: "Built things.", relevant_experience: "", resume_stack: "", resume_link: "L", signature: "T C" };
   const out = renderTemplate("Hi {{hr_name}},\n\n{{intro}}\nAt {{company}}\nRelevant: {{relevant_experience}}\n\n\nResume: {{resume_link}}", v);
   assert.equal(out, "Hi Divya,\n\nI'm T C.\n\nResume: L");
 });
@@ -130,6 +155,7 @@ const role = (o: Record<string, unknown>) => ({
 const extractReply: Record<string, unknown> = {
   "[T:one]": { is_job_post: true, company: "Example Labs", summary: "Full stack role on a SaaS product.", roles: [role({})] },
   "[T:same]": { is_job_post: true, roles: [role({ title: "Backend Developer" })] },
+  "[T:call]": { is_job_post: true, company: "Call Labs", roles: [role({})] }, // 022: phone only
   "[T:list]": {
     is_job_post: true,
     roles: [role({ title: "Node.js Developer", email_refs: [1] }), role({ title: "MERN Developer", email_refs: [2] }), role({ title: "Sales Executive", tech_stack: [] })],
@@ -196,7 +222,7 @@ async function call(method: string, p: string, body?: unknown) {
 test("without email.yaml: Process still runs, drafting is skipped with a note, Setup shows the file missing", async () => {
   rmSync(emailFile, { force: true });
   const s = await run();
-  assert.equal(s.counts.matched, 3);
+  assert.deepEqual([s.counts.matched, s.counts.phone], [2, 1]); // 022: "one" has an HR phone → Phone tab (still emailed)
   assert.match(s.lastError ?? "", /Drafts skipped for 3 matched post\(s\): profile\/email\.yaml is missing/);
   assert.equal(draftPrompts.length, 0);
   const p = checkProfile();
@@ -217,16 +243,22 @@ test("Draft them: best role, its own email, resume link, greeting, signature, ot
   const one = body.drafts.find((d: any) => d.post_id === ids.one);
   assert.equal(one.to_email, "hr@labs.example");
   assert.equal(one.subject, "Application for Full Stack Developer | Test Candidate");
-  assert.match(one.body, /^Hi Divya,\n\nI hope you're doing well\.\n\nI'm Test Candidate, a full stack developer/);
+  assert.match(one.body, /^Hi,\n\nI hope you're doing well\.\n\nI'm Test Candidate, a full stack developer/); // 021: hr@ has no name; the poster (Divya) isn't used
   assert.match(one.body, /Total Relevant Experience: 2 years\n\nResume:\nhttps:\/\/drive\.google\.com\/file\/d\/FULLSTACK123\/view/);
-  assert.match(one.body, /Test Candidate\nSoftware Developer\n\+91 90000 00000\nhttps:\/\/www\.linkedin\.com\/in\/test-candidate\nhttps:\/\/github\.com\/test-candidate$/);
+  assert.match(one.body, /Test Candidate\nSoftware Developer\n\+91 90000 00000$/); // 021: no LinkedIn/GitHub
+  assert.deepEqual(one.post.phones, ["+91 98765 43210"]); // 021: the HR phone, for calling
+  // 022 Phone tab: a fitting post with an HR phone; it has an email too, so it was drafted above.
+  const phoneTab = (await call("GET", "/api/posts?status=phone")).body;
+  assert.deepEqual([phoneTab.posts.map((p: any) => p.id), phoneTab.counts.phone], [[ids.one], 1]);
+  assert.deepEqual(phoneTab.posts[0].job.match_reasons.slice(-1), ["HR phone + email: call and email"]);
+  assert.deepEqual(phoneTab.posts[0].drafts.map((d: any) => d.status), ["drafted"]);
   assert.deepEqual(one.warnings, []);
   assert.equal(one.job.company, "Example Labs");
 
   const list = body.drafts.find((d: any) => d.post_id === ids.list);
   assert.equal(list.role_title, "Node.js Developer");
   assert.equal(list.to_email, "node@list.example");
-  assert.match(list.body, /^Hi Ravi,/);
+  assert.match(list.body, /^Hi,/); // node@ is a mailbox, not a name
   assert.deepEqual(list.other_roles.map((r: any) => [r.title, r.emails, r.same_email, r.draft]), [["MERN Developer", ["react@list.example"], false, null]]);
 
   // Privacy: the drafting prompt never contains the post text, author, HR email, phone or the owner's name/contact.
@@ -236,7 +268,7 @@ test("Draft them: best role, its own email, resume link, greeting, signature, ot
   }
   const events = (await call("GET", `/api/posts/${ids.one}`)).body.events.map((e: any) => e.type);
   assert.ok(events.includes("draft_created"));
-  const posts = (await call("GET", "/api/posts?status=matched")).body.posts;
+  const posts = (await call("GET", "/api/posts?status=phone")).body.posts;
   assert.deepEqual(posts.find((p: any) => p.id === ids.one).drafts.map((d: any) => d.status), ["drafted"]);
 });
 
@@ -341,4 +373,23 @@ test("015: Re-apply with max_post_age_days drops an old post and retires its uns
   assert.match(r.body.error, /now rejected prefilter/);
   writeProfile();
   writeFileSync(path.join(profileDir, "profile.md"), PROFILE);
+});
+
+test("022: a phone-only post gets no email draft; older matched / Apply-manually posts with a phone move to Phone at startup", async () => {
+  resetGatewayState(); // an earlier test made the fake provider fail, which leaves it cooling down
+  ingestPosts([{ key: "ck:draft-call-0000000004", author: "Neha Gupta", text: "[T:call] Hiring a Full Stack Developer, Noida, 2-4 yrs. Call 91234 56789" }]);
+  const callId = (db.prepare("SELECT id FROM posts WHERE text LIKE '[T:call]%'").get() as { id: number }).id;
+  startProcessing(500);
+  for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal((db.prepare("SELECT status FROM posts WHERE id = ?").get(callId) as { status: string }).status, "phone");
+  assert.ok(!pendingDraftIds().includes(callId)); // no email → nothing to draft
+  const r = await call("POST", "/api/drafts", { post_id: callId });
+  assert.equal(r.status, 400);
+
+  // A post decided before 022: Apply manually with a phone → Phone, logged.
+  db.prepare("UPDATE posts SET status = 'no_email' WHERE id = ?").run(callId);
+  assert.equal(movePhoneLeads(), 1);
+  assert.equal((db.prepare("SELECT status FROM posts WHERE id = ?").get(callId) as { status: string }).status, "phone");
+  assert.ok((await call("GET", `/api/posts/${callId}`)).body.events.some((e: any) => e.type === "phone_lead"));
+  assert.equal(movePhoneLeads(), 0); // once
 });

@@ -4,7 +4,7 @@
 import { Router } from "express";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
-import { cleanText, extractEmails, sha256, textHash } from "../lib/text.js";
+import { cleanText, extractEmails, extractPhones, sha256, textHash } from "../lib/text.js";
 
 export const MAX_BATCH = 100;
 const MAX_TEXT = 20_000;
@@ -103,10 +103,10 @@ const q = {
   ),
   insert: db.prepare(`
     INSERT INTO posts (urn, text_hash, author, author_headline, author_url, text, raw_text, url, emails,
-                       posted_label, page_url, parse_quality, status, reject_reason, seen_at, job_url, source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+                       posted_label, page_url, parse_quality, status, reject_reason, seen_at, job_url, source, phones)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   updateText: db.prepare(`
-    UPDATE posts SET text = ?, raw_text = ?, text_hash = ?, emails = ?, parse_quality = ?, job_url = COALESCE(job_url, ?)
+    UPDATE posts SET text = ?, raw_text = ?, text_hash = ?, emails = ?, parse_quality = ?, job_url = COALESCE(job_url, ?), phones = ?
     WHERE id = ?`),
   setKey: db.prepare("UPDATE posts SET urn = ? WHERE id = ?"),
   // Fill fields an older parser version missed (e.g. headline/time before 005).
@@ -135,13 +135,14 @@ export function ingestPosts(posts: IncomingPost[]): IngestResult {
       const body = p.text || p.rawText;
       const hash = textHash(body);
       const emails = JSON.stringify(extractEmails(body));
+      const phones = JSON.stringify(extractPhones(body)); // 021
 
       // 1. Same key: already stored. Keep the longer text (the user may have expanded "…more").
       const existing = q.byKey.get(p.key) as ExistingRow | undefined;
       if (existing) {
         const oldBody = existing.text || existing.raw_text;
         if (body.length > oldBody.length && (existing.status === "new" || existing.status === "duplicate")) {
-          q.updateText.run(p.text, p.rawText, hash, emails, p.parseQuality, p.jobUrl, existing.id);
+          q.updateText.run(p.text, p.rawText, hash, emails, p.parseQuality, p.jobUrl, phones, existing.id);
           logEvent(existing.id, "ingest_updated", { oldLength: oldBody.length, newLength: body.length });
           r.updated++;
         } else {
@@ -174,7 +175,7 @@ export function ingestPosts(posts: IncomingPost[]): IngestResult {
 
       const res = q.insert.run(
         p.key, hash, p.author, p.authorHeadline, p.authorUrl, p.text, p.rawText, p.url, emails,
-        p.postedLabel, p.pageUrl, p.parseQuality, status, rejectReason, Date.now(), p.jobUrl, p.source,
+        p.postedLabel, p.pageUrl, p.parseQuality, status, rejectReason, Date.now(), p.jobUrl, p.source, phones,
       );
       const id = Number(res.lastInsertRowid);
       if (status === "duplicate") {

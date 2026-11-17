@@ -4,6 +4,7 @@
 // A draft is marked `sending` before the SMTP call; one found `sending` at startup is never resent.
 // Every send, failure and pause is logged to `events`.
 
+import { toHtml, toPlainText } from "../lib/email-format.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
@@ -177,7 +178,8 @@ export async function tick(now = Date.now()): Promise<string> {
       from: fromHeader(ctx.name),
       to: dry ? config.gmail.user : d.to_email,
       subject: dry ? `[DRY RUN → ${d.to_email}] ${d.subject}` : d.subject,
-      text: d.body,
+      text: toPlainText(d.body),
+      html: toHtml(d.body), // 021: **bold** and links
       ...(parent?.message_id ? { inReplyTo: parent.message_id, references: parent.message_id } : {}),
     };
     try {

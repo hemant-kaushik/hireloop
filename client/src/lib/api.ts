@@ -67,6 +67,7 @@ export type Post = {
   text: string;
   url: string | null;
   emails: string[];
+  phones: string[]; // 021: HR phone numbers in the post
   posted_label: string | null;
   page_url: string | null;
   parse_quality: "ok" | "fallback" | "raw" | "truncated";
@@ -205,7 +206,7 @@ export type Draft = {
   kind: "email" | "followup"; // 016
   parent_id: number | null;
   parent: { id: number; subject: string; sent_at: number | null; replied_at: number | null; outcome: string | null } | null;
-  post: { id: number; author: string | null; author_headline: string | null; author_url: string | null; url: string | null; job_url: string | null; text: string; posted_label: string | null; status: string } | null;
+  post: { id: number; author: string | null; author_headline: string | null; author_url: string | null; url: string | null; job_url: string | null; text: string; posted_label: string | null; status: string; phones: string[] } | null;
   job: {
     title: string | null; company: string | null; exp_min: number | null; exp_max: number | null; location: string | null; work_mode: string | null;
     tech_stack: string[]; score: number | null; summary: string | null; apply_url: string | null; roles: number;
@@ -333,6 +334,10 @@ export type Today = {
   funnel: { id: string; label: string; count: number }[];
   upNext: { id: number; kind: string; role_title: string | null; to_email: string; company: string | null; location: string | null; exp_min: number | null; exp_max: number | null; score: number | null }[];
   activity: { at: number; text: string; tone: "ok" | "accent" | "warn" | "bad" | "muted" }[];
+  progress: {
+    posts: number; processed: number; lastCapturedAt: number | null; drafts: number; testSent: number; sent: number; replies: number;
+    replyChecks: number; outcomes: number; followups: number; notes: number; noEmail: number;
+  };
   send: { configured: boolean; dryRun: boolean; paused: boolean; open: boolean; until: string | null; nextOpen: string | null; queued: number; blocker: string | null };
 };
 
