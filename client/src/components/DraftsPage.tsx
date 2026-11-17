@@ -5,6 +5,7 @@ import { draftsApi, processApi, repliesApi, sendApi, type Draft, type DraftList,
 const POLL_MS = 5000;
 const TABS = [
   { id: "drafted", label: "To review" },
+  { id: "needs_details", label: "Needs details" }, // 023: drafts with a [FILL IN] the post asks for
   { id: "approved", label: "Queued" },
   { id: "sent", label: "Sent" },
   { id: "replied", label: "Replied" },
@@ -13,6 +14,8 @@ const TABS = [
   { id: "skipped", label: "Skipped" },
   { id: "rejected", label: "Rejected" },
 ];
+
+const FILL_IN = /\[FILL IN\]/i;
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -37,13 +40,34 @@ function JobLine({ d }: { d: Draft }) {
         <div className="muted small">{[...facts, ...(j && j.roles > 1 ? [`1 of ${j.roles} roles in a list`] : [])].join(" · ")}</div>
       )}
       {j?.summary && <div className="small">{j.summary}</div>}
-      {j && j.tech_stack.length > 0 && (
+      {j && (j.tech_stack.length > 0 || j.nice_to_have.length > 0) && (
         <div className="chips">
           {j.tech_stack.map((t) => (
             <span key={t} className="chip small">
               {t}
             </span>
           ))}
+          {j.nice_to_have.map((t) => (
+            <span key={`n-${t}`} className="chip small nice" title="Good to have">
+              + {t}
+            </span>
+          ))}
+        </div>
+      )}
+      {d.apply && (
+        <div className="apply-info small">
+          <strong>How the post asks you to apply</strong>
+          {d.apply.instructions && <div>{d.apply.instructions}</div>}
+          {d.apply.subject_format && (
+            <div>
+              <span className="muted">Subject format:</span> <span className="mono">{d.apply.subject_format}</span>
+            </div>
+          )}
+          {d.apply.details_requested.length > 0 && (
+            <div>
+              <span className="muted">Details to include:</span> {d.apply.details_requested.join(" · ")}
+            </div>
+          )}
         </div>
       )}
       <div className="small post-foot">
@@ -75,6 +99,7 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dirty = to !== d.to_email || subject !== d.subject || body !== d.body;
+  const needsDetails = FILL_IN.test(`${subject}\n${body}`); // 023: approve stays off until every [FILL IN] is replaced
 
   // Take the server's version when it changes, unless you're in the middle of an edit.
   useEffect(() => {
@@ -163,8 +188,15 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
         </ul>
       )}
 
+      {needsDetails && (
+        <div className="reason small state-warn">
+          <strong>Needs details:</strong> replace each <span className="mono">[FILL IN]</span> with your answer, then Save. To fill them
+          automatically next time, add them under <span className="mono">details:</span> in <a href="#/setup">email.yaml</a>.
+        </div>
+      )}
+
       <div className="post-foot small">
-        <button className="btn primary" onClick={approve} disabled={!!busy} data-hotkey="approve">
+        <button className="btn primary" onClick={approve} disabled={!!busy || needsDetails} data-hotkey="approve" title={needsDetails ? "Replace every [FILL IN] first" : undefined}>
           {busy === "approve" ? "Approving…" : dirty ? "Save + approve" : "Approve"}
         </button>
         {dirty && (
@@ -196,7 +228,7 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
         >
           <input autoFocus value={hint} maxLength={300} placeholder="Optional: e.g. shorter, mention my RAG chatbot" onChange={(e) => setHint(e.target.value)} />
           <button className="btn" disabled={!!busy}>
-            {busy === "regenerate" ? "Writing…" : "Regenerate (1 LLM call)"}
+            {busy === "regenerate" ? (d.job?.stale ? "Re-reading the post + writing…" : "Writing…") : d.job?.stale ? "Re-read the post + regenerate (2 LLM calls)" : "Regenerate (1 LLM call)"}
           </button>
         </form>
       )}
@@ -634,7 +666,7 @@ export function DraftsPage() {
       {error && <div className="card state-bad small">Could not load drafts: {error}. Is the API running?</div>}
       {data && data.drafts.length === 0 && (
         <section className="card muted small">
-          {tab === "drafted" ? "No drafts to review. Matched posts get a draft when you Process them, or with the button above." : "Nothing here."}
+          {tab === "needs_details" ? "No drafts waiting for details." : tab === "drafted" ? "No drafts to review. Matched posts get a draft when you Process them, or with the button above." : "Nothing here."}
         </section>
       )}
 

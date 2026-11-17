@@ -7,7 +7,8 @@ roles: [backend, full stack, sde, node]
 # Your total experience in years (decimals are fine).
 my_experience_years: 1.5
 
-# Keep posts whose required experience overlaps this range, in years.
+# Keep posts whose MINIMUM required experience is inside this range, in years.
+# With [2, 4]: "1+ yrs" and "0-2 yrs" are dropped, "2-5" and "3+" are kept, "5+" is dropped.
 accept_exp_range: [0, 3]
 
 # Keep posts in any of these places. Include "remote" if you'd take remote roles.

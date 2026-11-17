@@ -52,10 +52,27 @@ const roleFields = {
   work_mode: oneOf(WORK_MODES),
   employment_type: oneOf(EMPLOYMENT),
   tech_stack: list(15),
+  nice_to_have: list(12), // 023: "good to have" / preferred / a plus (tech_stack = required only)
   apply_url: str(500),
 };
 const RoleSchema = z.object({ ...roleFields, email_refs: refs });
 export type Role = z.infer<typeof RoleSchema>;
+
+/** 023: how the post wants people to apply by email. */
+const ApplySchema = z
+  .preprocess(
+    (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {}),
+    z.object({
+      instructions: str(600),
+      subject_format: str(200),
+      details_requested: z
+        .preprocess((v) => (v == null ? [] : v), z.array(z.string().trim().min(1).max(60)).transform((a) => [...new Set(a)].slice(0, 15)))
+        .catch([]),
+    }),
+  )
+  .catch({ instructions: null, subject_format: null, details_requested: [] });
+export type ApplyInfo = z.infer<typeof ApplySchema>;
+export const NO_APPLY_INFO: ApplyInfo = { instructions: null, subject_format: null, details_requested: [] };
 
 const RawSchema = z.object({
   // Pre-010 flat shape (one set of fields per post). Still accepted from the LLM and read from old DB rows.
@@ -67,6 +84,7 @@ const RawSchema = z.object({
   company: str(150),
   apply_url: str(500),
   summary: str(600),
+  apply: ApplySchema,
   roles: z.preprocess(
     (v) => (Array.isArray(v) ? v.filter((r) => r && typeof r === "object") : []),
     z.array(RoleSchema),
@@ -79,6 +97,7 @@ export type Extraction = {
   company: string | null;
   apply_url: string | null;
   summary: string | null;
+  apply: ApplyInfo; // 023
   roles: Role[];
 };
 
@@ -91,7 +110,8 @@ function normalize(raw: z.infer<typeof RawSchema>): Extraction {
   if (!roles.length) {
     const main: Role = {
       title: raw.title, company: raw.company, exp_min: raw.exp_min, exp_max: raw.exp_max, location: raw.location,
-      work_mode: raw.work_mode, employment_type: raw.employment_type, tech_stack: raw.tech_stack, apply_url: raw.apply_url, email_refs: [],
+      work_mode: raw.work_mode, employment_type: raw.employment_type, tech_stack: raw.tech_stack, nice_to_have: raw.nice_to_have,
+      apply_url: raw.apply_url, email_refs: [],
     };
     roles = hasRoleData(main) ? [main, ...raw.other_titles.map((t) => ({ ...main, title: t }))] : [];
   }
@@ -101,6 +121,7 @@ function normalize(raw: z.infer<typeof RawSchema>): Extraction {
     company: raw.company,
     apply_url: raw.apply_url,
     summary: raw.summary,
+    apply: raw.apply ?? NO_APPLY_INFO,
     roles: roles.slice(0, MAX_ROLES).map((r) => ({ ...r, company: r.company ?? raw.company, apply_url: r.apply_url ?? null })),
   };
 }
@@ -139,6 +160,11 @@ Return this JSON object:
   "company": the hiring company if the whole post is for one company, else null,
   "apply_url": an http(s) link for applying that applies to the whole post, copied exactly, or null,
   "summary": at most 2 short sentences: what is offered, key requirements, anything notable,
+  "apply": how the post asks people to apply by email: {
+    "instructions": the post's instructions for applying (where to send, what to write, what to attach, deadlines, "mention the job code…"), in short and in the post's own words; null if the post only gives an email or link,
+    "subject_format": the exact email subject the post asks for, copied as written, keeping the parts to fill in as written (e.g. "Application for Node.js Developer - <Name> - <Experience>"); null if no subject is asked for,
+    "details_requested": the details the post asks applicants to include in the email or share in a format, as short labels in the post's order (e.g. ["Total experience", "Current CTC", "Expected CTC", "Notice period", "Current location"]); [] if none. Not the resume itself
+  },
   "roles": one entry per distinct role offered (a single-role post has exactly one; a job list has one per listed job, at most ${MAX_ROLES}). Put roles most relevant to a software/web developer first. Each entry:
   {
     "title": the role as written, e.g. "Full Stack Developer (MERN)",
@@ -148,7 +174,8 @@ Return this JSON object:
     "location": that role's location(s) as written, e.g. "Noida" or "Bangalore, Pune" or "PAN India"; null if not stated,
     "work_mode": "onsite" | "hybrid" | "remote" | null,
     "employment_type": "full-time" | "contract" | "internship" | "part-time" | "freelance" | null,
-    "tech_stack": up to 12 technology names required for that role (e.g. "React", "Node.js", "PostgreSQL"); no soft skills; [] if none,
+    "tech_stack": up to 12 technology names REQUIRED for that role (e.g. "React", "Node.js", "PostgreSQL"); no soft skills; [] if none,
+    "nice_to_have": technologies listed as good to have / preferred / a plus / bonus for that role (e.g. ["LLM", "LangChain", "RAG"]), not repeated in tech_stack; [] if none,
     "apply_url": an http(s) link for applying to THIS role, copied exactly, or null,
     "email_refs": numbers of the [EMAILn] placeholders written for THIS role (e.g. [2] for [EMAIL2]); [] if the post has one email for everything or none
   }

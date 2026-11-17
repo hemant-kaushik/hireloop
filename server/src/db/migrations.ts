@@ -239,4 +239,9 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE posts ADD COLUMN phones TEXT;
   `,
+
+  // v10 — 023: how the post asks to apply (instructions, subject format, details requested), JSON. NULL = not extracted.
+  `
+  ALTER TABLE jobs ADD COLUMN apply_info TEXT;
+  `,
 ];

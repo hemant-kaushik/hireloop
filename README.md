@@ -64,7 +64,14 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
 - `profile/email.yaml` holds your resumes (Google Drive links, each with `match` words), your signature title, and the subject/body template with `{{placeholders}}`.
 - At the end of every **Process** run, each Matched post gets a draft for its best role, sent to that role's own email. The **Drafts** page also has a **Draft N matched posts** button.
 - The LLM writes only two parts of your template: `{{intro}}` and `{{highlights}}`. It sees `profile.md` without your Contact section and with your name replaced by `[MY_NAME]`, plus the job's extracted facts. It never sees the post, the author or any email address.
-- The app fills in the greeting (the first name in the HR email address, else "Hi,"), the resume link and `stack` line, and the signature (name, title, phone). It picks the resume whose `match` words best fit the role.
+- The app fills in the greeting (the first name in the HR email address, else "Hi,"), the resume link and `stack` line, and the signature (name, title, phone).
+- **Following the post (023).** The same LLM calls also read what the post asks for:
+  - **Good-to-have skills.** For example, a MERN role with "good to have: LLM, RAG". These steer the resume choice and get a short mention in the highlights when your profile has them.
+  - **How to apply.** When the post gives a subject format, the draft uses it. Instructions the email can't follow (attach a PDF, apply on a form) show as warnings on the card, along with the post's own instructions.
+  - **Details asked for** ("share current CTC, expected CTC, notice period"). These are added as `**Label:** value` lines from the `details:` answers in `email.yaml`. Only the labels go to the LLM.
+  - A detail with no answer reads `[FILL IN]`. That draft waits in **Drafts → Needs details** and can't be approved until you replace it.
+  - Posts processed before 023: use **Re-extract** on the post, then **Regenerate** the draft.
+- **Resume choice:** the LLM picks the resume that fits the whole post, with the required stack first and the good-to-have skills next. When it can't, the resume whose `match` words fit best is used. A resume you change by hand is kept when you Regenerate.
 - Write `**text**` in the template for bold: emails are sent as formatted HTML with a plain-text copy. The LLM may bold 2–3 key phrases.
 - **Posts → 📞 Phone** lists posts that passed every filter and have an HR phone number (phone only, or phone + email: those still get an email draft). Email-only posts stay in Matched, with tap-to-call numbers on the post and its draft.
 - Words or numbers in the draft that aren't in `profile.md` are flagged on the card.
