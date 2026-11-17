@@ -20,7 +20,7 @@ import { prefilter } from "../pipeline/prefilter.js";
 import { applyRules } from "../pipeline/rules.js";
 import { reasonCategory } from "../lib/reasons.js";
 
-const FUNNEL = ["duplicate", "blocked", "rejected_prefilter", "new", "error", "not_job", "filtered_out", "no_email", "matched"] as const;
+const FUNNEL = ["duplicate", "blocked", "rejected_prefilter", "new", "error", "not_job", "filtered_out", "no_email", "phone", "matched"] as const;
 const LABEL: Record<string, string> = {
   duplicate: "Duplicates",
   blocked: "Blocked author",
@@ -30,13 +30,14 @@ const LABEL: Record<string, string> = {
   not_job: "Not a job (LLM)",
   filtered_out: "Filtered out (your rules)",
   no_email: "Apply manually",
+  phone: "Phone (call)",
   matched: "Matched (has email)",
 };
 const DAY = 86_400_000;
 
 type PostRow = {
   id: number; status: string; reject_reason: string | null; author: string | null; text: string; raw_text: string; emails: string;
-  posted_label: string | null;
+  posted_label: string | null; phones: string | null;
 };
 type Change = { id: number; author: string | null; snippet: string; from: string; to: string; reason: string | null; legacy: boolean };
 
@@ -69,7 +70,7 @@ function group(reasons: string[]): { reason: string; count: number }[] {
 export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<Preferences, "send">; skills?: string[] } = {}): Report {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    const posts = db.prepare("SELECT id, status, reject_reason, author, text, raw_text, emails, posted_label FROM posts ORDER BY id").all() as PostRow[];
+    const posts = db.prepare("SELECT id, status, reject_reason, author, text, raw_text, emails, posted_label, phones FROM posts ORDER BY id").all() as PostRow[];
     const counts = new Map<string, number>();
     for (const p of posts) counts.set(p.status, (counts.get(p.status) ?? 0) + 1);
     const funnel = [...FUNNEL, ...[...counts.keys()].filter((s) => !FUNNEL.includes(s as never))].map((s) => ({
@@ -127,7 +128,7 @@ export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<
             to = "new";
             reason = "passes the pre-filter now; needs Process (LLM)";
           } else {
-            const out = applyRules({ text: body, extraction: rowToExtraction(j), prefs, skills: skills ?? [], emails: JSON.parse(p.emails) });
+            const out = applyRules({ text: body, extraction: rowToExtraction(j), prefs, skills: skills ?? [], emails: JSON.parse(p.emails), phones: JSON.parse(p.phones ?? "[]") });
             to = out.status;
             reason = out.filterReasons.join("; ") || null;
           }

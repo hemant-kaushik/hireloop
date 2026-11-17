@@ -21,6 +21,7 @@ export type RulesInput = {
     Partial<Pick<Preferences, "disable_rules">>;
   skills: string[]; // from profile.md "## Skills" (local only)
   emails: string[]; // from the server regex over the post text, numbered [EMAIL1]… in the prompt
+  phones?: string[]; // 022: HR phone numbers in the post (never sent to the LLM)
 };
 
 export type RoleResult = {
@@ -32,7 +33,7 @@ export type RoleResult = {
 };
 
 export type RulesOutcome = {
-  status: "not_job" | "filtered_out" | "matched" | "no_email";
+  status: "not_job" | "filtered_out" | "matched" | "no_email" | "phone"; // phone (022): fits and has an HR phone
   score: number | null;
   matchReasons: string[];
   filterReasons: string[];
@@ -194,13 +195,17 @@ export function applyRules(input: RulesInput): RulesOutcome {
   const pool = fits.some((x) => x.r.emails.length) ? fits.filter((x) => x.r.emails.length) : fits;
   const best = pool.reduce((a, b) => ((b.r.score ?? 0) > (a.r.score ?? 0) ? b : a));
   const hasEmail = best.r.emails.length > 0;
+  const hasPhone = (input.phones ?? []).length > 0;
   const matchReasons = [
     ...best.r.match_reasons,
     ...(multi ? [`Fits ${fits.length} of ${roles.length} roles`] : []),
-    ...(hasEmail ? [] : [emails.length ? "No email for this role: apply manually" : "No email in the post: apply manually"]),
+    ...(hasPhone
+      ? [hasEmail ? "HR phone + email: call and email" : "HR phone, no email: call"]
+      : hasEmail ? [] : [emails.length ? "No email for this role: apply manually" : "No email in the post: apply manually"]),
   ];
   return {
-    status: hasEmail ? "matched" : "no_email",
+    // 022: a phone wins (owner calls; an email draft is still written when there's an email). Then email → matched.
+    status: hasPhone ? "phone" : hasEmail ? "matched" : "no_email",
     score: best.r.score,
     matchReasons,
     filterReasons: [],

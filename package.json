@@ -16,7 +16,8 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
     "start": "npm run start -w server",
     "test": "npm run test -w server",
-    "replay": "npm run replay -w server --"
+    "replay": "npm run replay -w server --",
+    "db:reset": "npm run db:reset -w server --"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

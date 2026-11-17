@@ -100,6 +100,10 @@ a { color: var(--accent-text); }
 .badge { display: inline-block; border: 0; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; background: var(--sunk); color: var(--muted); line-height: 1.6; }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
 .badge.email { background: var(--ok-soft); color: var(--ok); font-weight: 500; }
+.badge.phone { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; text-decoration: none; }
+.badge.phone:hover { text-decoration: underline; }
+details.preview summary { cursor: pointer; }
+details.preview .email-body { margin-top: 6px; }
 .badge.status-new { background: var(--accent-soft); color: var(--accent-text); }
 .badge.status-duplicate { color: var(--muted); }
 .linkish { font: inherit; background: none; border: none; padding: 0; color: var(--accent-text); cursor: pointer; align-self: flex-start; font-weight: 500; }
@@ -125,6 +129,7 @@ a { color: var(--accent-text); }
 .chip { border-radius: 999px; padding: 2px 10px; font-size: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
 .badge.status-matched { background: var(--ok-soft); color: var(--ok); }
 .badge.status-no_email { background: var(--accent-soft); color: var(--accent-text); }
+.badge.status-phone { background: var(--warn-soft); color: var(--warn); }
 .badge.status-error { background: var(--bad-soft); color: var(--bad); }
 
 /* ---- 010: job lists, drop reasons, flags ---- */
@@ -237,6 +242,8 @@ a.btn { text-decoration: none; color: inherit; }
 /* ---- 019 Slate shell: side menu + content ---- */
 .shell { display: flex; flex-wrap: wrap; min-height: 100vh; }
 .sidebar { flex: 1 1 220px; max-width: 250px; background: var(--surface); border-right: 1px solid var(--line); padding: 22px 14px; display: flex; flex-direction: column; gap: 22px; }
+/* Stays in place while the page scrolls; scrolls by itself only if the window is too short for the menu. */
+.sidebar { position: sticky; top: 0; align-self: flex-start; height: 100vh; overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; text-decoration: none; color: var(--ink); }
 .brand-mark { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; font-family: var(--display); font-weight: 700; }
 .brand-name { font-family: var(--display); font-weight: 700; font-size: 20px; }
@@ -255,7 +262,7 @@ a.btn { text-decoration: none; color: inherit; }
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px; }
 .page-head p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 @media (max-width: 780px) {
-  .sidebar { max-width: none; flex-basis: 100%; border-right: 0; border-bottom: 1px solid var(--line); padding: 14px; gap: 12px; }
+  .sidebar { max-width: none; flex-basis: 100%; border-right: 0; border-bottom: 1px solid var(--line); padding: 14px; gap: 12px; position: static; height: auto; overflow: visible; }
   .side-nav { flex-direction: row; flex-wrap: wrap; }
   .side-nav a { min-height: 40px; padding: 8px 10px; }
   .side-note { display: none; }
@@ -329,3 +336,16 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
   .post-row .what { grid-column: 1 / -1; grid-row: 2; }
   .post-row .age, .post-row .num { display: none; }
 }
+
+/* ---- 020 Guide ---- */
+.guide-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.guide-step.done { background: var(--surface); }
+.guide-step.done .guide-body { color: var(--muted); }
+.guide-step.current { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.guide-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.guide-head h2 { flex: 1; min-width: 200px; }
+.guide-num { flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; background: var(--sunk); color: var(--ink); }
+.guide-step.done .guide-num { background: var(--ok-soft); color: var(--ok); }
+.guide-step.current .guide-num { background: var(--accent); color: var(--accent-ink); }
+.guide-body ol { margin: 0 0 8px; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.guide-body p { margin: 0; }

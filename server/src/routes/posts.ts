@@ -7,12 +7,12 @@ import { editNote, markApplied, notesFor, writeNote, type NoteRow } from "../pip
 import { reprocessOne } from "../pipeline/process.js";
 import { LlmUnavailableError } from "../llm/gateway.js";
 
-type PostRow = Record<string, unknown> & { emails: string };
+type PostRow = Record<string, unknown> & { emails: string; phones: string | null };
 
 const COLUMNS = `id, urn, author, author_headline, author_url, text, url, emails, posted_label, page_url,
-                 parse_quality, status, reject_reason, seen_at, job_url, source`;
+                 parse_quality, status, reject_reason, seen_at, job_url, source, phones`;
 
-const toApi = (r: PostRow) => ({ ...r, emails: JSON.parse(r.emails) as string[] });
+const toApi = (r: PostRow) => ({ ...r, emails: JSON.parse(r.emails) as string[], phones: JSON.parse(r.phones ?? "[]") as string[] });
 
 type JobRow = Record<string, unknown> & { post_id: number };
 const JSON_COLS = ["other_titles", "tech_stack", "emails", "match_reasons", "filter_reasons"];
@@ -70,8 +70,10 @@ const withDetails = (rows: PostRow[]) => {
 
 export const postsRouter = Router();
 
+
 /**
  * GET /api/posts?status=all|new|duplicate|…&q=text&flagged=1&sort=recent|score&limit=50&offset=0
+ * status=phone (022) is the Phone tab: fitting posts with an HR phone number.
  * status=all (default) means every post except duplicates. sort=score: best job score first.
  */
 postsRouter.get("/", (req, res) => {

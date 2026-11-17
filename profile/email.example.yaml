@@ -1,7 +1,7 @@
 # Email drafts (Phase 3). Copy to profile/email.yaml and edit.
 #   cp profile/email.example.yaml profile/email.yaml
 
-# Shown under your name in the signature. The rest of the signature (name, phone, LinkedIn, GitHub)
+# Shown under your name in the signature. The rest of the signature (name, phone)
 # comes from the Contact section of profile.md.
 title: Software Developer
 
@@ -14,42 +14,47 @@ resumes:
     link: https://drive.google.com/file/d/YOUR_FILE_ID/view
     match: [full stack, mern, react, node, express, next.js, backend]
     relevant_experience: "2 years"   # optional; fills {{relevant_experience}}. Use quotes.
+    stack: "React.js, Node.js, Express.js, TypeScript, MongoDB, PostgreSQL"   # optional; fills {{resume_stack}}
   # - name: AI engineer
   #   link: https://drive.google.com/file/d/YOUR_FILE_ID/view
   #   match: [ai, llm, rag, genai, langchain, machine learning]
   #   relevant_experience: "6 months"
+  #   stack: "Node.js, Python, LLM APIs, RAG, LangChain"
 
 subject: "Application for {{role}} | {{my_name}}"
 
 # Placeholders, filled in by the app:
-#   {{hr_name}}             post author's first name, or "there" for company pages (editable per draft)
+#   {{hr_name}}             first name found in the HR email address (priya.sharma@… → Priya); none → the line reads "Hi,"
 #   {{my_name}}             the "# Name" heading of profile.md
 #   {{role}} {{company}}    the job's role title and company
 #   {{intro}}               written by the LLM for each job: one sentence about you, aimed at this role
 #   {{highlights}}          written by the LLM for each job: your most relevant experience (2–3 sentences)
 #   {{relevant_experience}} from the chosen resume
+#   {{resume_stack}}        the chosen resume's `stack` line
 #   {{resume_link}}         the chosen resume's link
-#   {{signature}}           name, title, phone, LinkedIn, GitHub
-# A line whose placeholder has no value is left out.
+#   {{signature}}           name, title, phone
+# A line whose placeholder has no value is left out (except the greeting).
+# **text** is sent in bold. The LLM may also bold 2–3 key phrases in intro/highlights.
 body: |
   Hi {{hr_name}},
 
-  I hope you're doing well.
+  I hope you're doing well. I'm writing to apply for the **{{role}}** role.
 
   {{intro}}
 
   {{highlights}}
 
-  Profile Summary
+  **Profile Summary**
+  **Current Role:** Software Developer at Your Company
+  **Total Experience:** 2 years (full-time)
+  **Relevant Experience:** {{relevant_experience}}
+  **Core Stack:** {{resume_stack}}
+  **Notice Period:** 30 days
+  **Location:** Your city (open to relocation or remote)
 
-  Total Full-Time Experience: 2 Years
+  **Resume:** {{resume_link}}
 
-  Total Relevant Experience: {{relevant_experience}}
-
-  Resume:
-  {{resume_link}}
-
-  If my profile matches the {{role}} role or any other current or upcoming opportunities, I'd love to connect.
+  If my profile matches the **{{role}}** role or any other current or upcoming opportunities, I'd love to connect.
 
   Thank you for your time!
 
@@ -63,10 +68,9 @@ followup:
   body: |
     Hi {{hr_name}},
 
-    I hope you're doing well. I'm following up on my application for the {{role}} role that I sent last week. I'm still very interested and would be glad to share anything else you need.
+    I hope you're doing well. I'm following up on my application for the **{{role}}** role that I sent last week. I'm still very interested and would be glad to share anything else you need.
 
-    Resume:
-    {{resume_link}}
+    **Resume:** {{resume_link}}
 
     Thank you for your time!
 

@@ -8,13 +8,14 @@ import { parse as parseYaml, YAMLParseError } from "yaml";
 import { config } from "../config.js";
 import type { FileStatus } from "./profile.js";
 
-export type Resume = { name: string; link: string; match: string[]; relevant_experience: string | null };
+/** `stack` (021): optional one-line core stack for this resume; fills {{resume_stack}}. */
+export type Resume = { name: string; link: string; match: string[]; relevant_experience: string | null; stack: string | null };
 export type FollowupSettings = { after_working_days: number; body: string };
 export type EmailSettings = { title: string | null; resumes: Resume[]; subject: string; body: string; followup: FollowupSettings | null };
 
 /** Filled locally. `intro` and `highlights` are the only slots the LLM writes. */
 export const PLACEHOLDERS = [
-  "hr_name", "my_name", "role", "company", "intro", "highlights", "relevant_experience", "resume_link", "signature",
+  "hr_name", "my_name", "role", "company", "intro", "highlights", "relevant_experience", "resume_stack", "resume_link", "signature",
 ] as const;
 export type Placeholder = (typeof PLACEHOLDERS)[number];
 export const LLM_SLOTS = ["intro", "highlights"] as const;
@@ -57,6 +58,7 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
         link,
         match: Array.isArray(x.match) ? x.match.map((m) => String(m).trim().toLowerCase()).filter(Boolean) : [],
         relevant_experience: str(x.relevant_experience) || null,
+        stack: str(x.stack) || null,
       });
     });
   }

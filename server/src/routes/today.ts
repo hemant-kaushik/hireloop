@@ -3,6 +3,7 @@
 import { Router } from "express";
 import { db } from "../db/index.js";
 import { sendStatus } from "../send/sender.js";
+import { DRAFTABLE_SQL } from "../pipeline/drafts.js";
 import { buildStats } from "../stats.js";
 
 export const todayRouter = Router();
@@ -78,9 +79,25 @@ todayRouter.get("/", (_req, res) => {
       queued: n("SELECT COUNT(*) AS n FROM drafts WHERE status = 'approved'"),
       replies: n("SELECT COUNT(*) AS n FROM replies WHERE kind = 'reply' AND received_at >= ?", now - 7 * DAY),
       interviews: n("SELECT COUNT(*) AS n FROM drafts WHERE outcome = 'interview'"),
-      needsDraft: n("SELECT COUNT(*) AS n FROM posts p WHERE p.status = 'matched' AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id)"),
+      needsDraft: n(`SELECT COUNT(*) AS n FROM posts p WHERE ${DRAFTABLE_SQL("p")} AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id)`),
+      phoneLeads: n("SELECT COUNT(*) AS n FROM posts WHERE status = 'phone'"), // 022
     },
     funnel: week.funnel,
+    // Guide page (020): has each end-to-end step really happened? All-time counts, no LLM.
+    progress: {
+      posts: n("SELECT COUNT(*) AS n FROM posts WHERE status != 'duplicate'"),
+      processed: n("SELECT COUNT(*) AS n FROM posts WHERE status NOT IN ('new','duplicate')"),
+      lastCapturedAt: (db.prepare("SELECT MAX(seen_at) AS at FROM posts").get() as { at: number | null }).at,
+      drafts: n("SELECT COUNT(*) AS n FROM drafts WHERE kind = 'email' AND status != 'skipped'"),
+      testSent: n("SELECT COUNT(*) AS n FROM drafts WHERE status = 'test_sent'"),
+      sent: n("SELECT COUNT(*) AS n FROM drafts WHERE status = 'sent' AND kind = 'email'"),
+      replies: n("SELECT COUNT(*) AS n FROM replies WHERE kind = 'reply'"),
+      replyChecks: n("SELECT COUNT(*) AS n FROM events WHERE type = 'reply_check'"),
+      outcomes: n("SELECT COUNT(*) AS n FROM drafts WHERE outcome IS NOT NULL AND outcome != 'bounced'"),
+      followups: n("SELECT COUNT(*) AS n FROM drafts WHERE kind = 'followup'"),
+      notes: n("SELECT COUNT(*) AS n FROM notes WHERE body != ''"),
+      noEmail: n("SELECT COUNT(*) AS n FROM posts WHERE status = 'no_email'"),
+    },
     upNext,
     activity,
     send: {
