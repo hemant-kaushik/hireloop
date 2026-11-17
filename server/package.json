@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "node --import tsx --test test/*.test.ts",
     "llm:check": "tsx src/scripts/llm-check.ts",
-    "replay": "tsx src/scripts/replay.ts"
+    "replay": "tsx src/scripts/replay.ts",
+    "db:reset": "tsx src/scripts/reset-db.ts"
   },
   "dependencies": {
     "express": "^5.1.0",

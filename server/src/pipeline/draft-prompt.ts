@@ -47,7 +47,8 @@ export function profileForLlm(md: string, name: string | null): string {
 
 export const DRAFT_SYSTEM_PROMPT = `You write two short parts of a job application email for a software developer in India, in first person.
 Use ONLY facts from the candidate profile you are given. Never invent skills, tools, companies, numbers, dates or degrees.
-Write plain text: no markdown, no bullet points, no emojis, no greeting, no sign-off, no links, no email addresses.
+Write plain text: no bullet points, no headings, no emojis, no greeting, no sign-off, no links, no email addresses.
+The only formatting allowed is **double asterisks** around 2–3 key phrases in total (a skill that matches the job, or a concrete result), e.g. **10 organisations in production**. Never bold whole sentences.
 Refer to the candidate as "I"; if you need the full name write exactly ${MY_NAME}.
 Reply with ONE JSON object only.`;
 
@@ -81,13 +82,14 @@ ${input.profile}
 Write:
 - "intro": ONE sentence, 20–45 words, starting "I'm ${MY_NAME}, a …": the candidate's role and core stack, angled at this job (name the overlapping skills the profile really has).
 - "highlights": 2–3 sentences, 40–90 words: the candidate's experience most relevant to THIS role (projects, domains, AI work), concrete, from the profile only. Start like "In my current role, I've …".
+Across both parts, wrap 2–3 key phrases (the skills this job asks for that the profile has, or a concrete result) in **double asterisks**.
 ${input.hint ? `\nThe candidate asks: ${input.hint.slice(0, 300)}\n` : ""}
 Reply with JSON exactly like: {"intro": "…", "highlights": "…"}`;
 }
 
 /** Free local checks on the LLM's text, shown as warnings on the draft card. */
 export function checkClaims(parts: DraftParts, profileMd: string, stack: string[]): string[] {
-  const text = `${parts.intro}\n${parts.highlights}`;
+  const text = `${parts.intro}\n${parts.highlights}`.replace(/\*\*/g, ""); // 021: bold markers aren't claims
   const warnings: string[] = [];
   const missing = stack.filter((t) => hasTerm(text, t) && !hasTerm(profileMd, t));
   if (missing.length) warnings.push(`Mentions ${missing.join(", ")}, which isn't in profile.md.`);

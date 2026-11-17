@@ -280,7 +280,7 @@ Owner decisions are in `docs/012-drafts-and-review.md`.
 **012 — Drafts + review page** ✅ built
 - **Template:** `profile/email.yaml` holds the owner's own email format with `{{placeholders}}`, several resumes as Google Drive **links** (no PDF attachment), each with `match` words, and the signature title.
 - **What the LLM writes:** only `{{intro}}` and `{{highlights}}`. It sees `profile.md` without Contact and with the name masked, plus the role's extracted facts; never the post, author or emails.
-- **What the app fills in:** the greeting (author's first name or "there"), the resume link (best `match`), and the signature (from profile.md Contact).
+- **What the app fills in:** the greeting (since 021: the first name in the HR email address, else "Hi,"), the resume link and stack line (best `match`), and the signature (name, title, phone from profile.md Contact).
 - **Claim check:** stack terms and numbers not in profile.md are flagged on the card.
 - **When drafts are made:** automatically at the end of every Process run, for each Matched post (best role, that role's own email). A job list's other fitting roles can be drafted one by one if their address differs.
 - **Re-contact rule:** an address emailed or approved within `recontact_after_days` → `skipped`, with no LLM call; Approve re-checks it.
@@ -344,6 +344,21 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 - **Layout:** a side menu with live counts and the dry-run notice.
 - **Today home page** (`GET /api/today`): action cards, this week's funnel, up next, recent activity in plain words.
 - **Drafts** as a two-pane review with J/K/A/R keys. **Posts** as compact rows that expand into the full card.
+
+**020 — Fresh start + Guide** ✅ built
+- **`npm run db:reset`:** moves the DB to `data/backups/` (never erases it); refuses while the API is running.
+- **Guide page:** the real end-to-end test as 11 steps that tick themselves from the DB (`/api/today` → `progress`).
+
+**021 — HR phones, greeting from the HR email, bold, new summary** ✅ built
+- **Phones:** `posts.phones` (migration v9, filled at ingest + a startup backfill). Tap-to-call on posts and drafts (the Phone tab became a pipeline result in 022). Still masked before any LLM call.
+- **Greeting:** from the HR address (`priya.sharma@` → Priya); generic, company, tech or initial-plus-surname addresses → "Hi,". Never the LinkedIn poster.
+- **Bold:** `**text**` in templates and drafts; sent as HTML + plain text. The LLM may bold 2–3 key phrases. A preview on the draft card.
+- **Signature** is name, title, phone. Per-resume `stack:` fills `{{resume_stack}}`.
+
+**022 — Phone leads** ✅ built
+- A fitting post with an HR phone gets the status **`phone`** (Posts → 📞 Phone): email only → Matched; phone only or phone + email → Phone; neither → Apply manually.
+- Phone + email posts still get an email draft (call *and* email). Phone-only posts get none.
+- Older matched / Apply-manually posts with a phone move to Phone once at startup (`phone_lead` event).
 
 **Not planned now**
 - Component library / tooltip polish.

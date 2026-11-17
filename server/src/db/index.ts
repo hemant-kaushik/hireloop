@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { config } from "../config.js";
+import { extractPhones } from "../lib/text.js";
 import { MIGRATIONS } from "./migrations.js";
 
 mkdirSync(path.dirname(config.dbPath), { recursive: true });
@@ -48,6 +49,22 @@ function migrate(): void {
 }
 
 migrate();
+
+/** 021: posts stored before phones were extracted get them once. */
+function backfillPhones(): void {
+  const rows = db.prepare("SELECT id, text, raw_text FROM posts WHERE phones IS NULL").all() as { id: number; text: string; raw_text: string }[];
+  if (!rows.length) return;
+  const set = db.prepare("UPDATE posts SET phones = ? WHERE id = ?");
+  db.exec("BEGIN");
+  try {
+    for (const r of rows) set.run(JSON.stringify(extractPhones(r.text || r.raw_text)), r.id);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+backfillPhones();
 
 export function dbHealth(): { ok: boolean; schemaVersion: number; path: string; error?: string } {
   try {

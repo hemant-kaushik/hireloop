@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { DraftsPage } from "./components/DraftsPage";
+import { GuidePage } from "./components/GuidePage";
 import { HealthCard } from "./components/HealthCard";
 import { PostsPage } from "./components/PostsPage";
 import { PreferencesForm } from "./components/PreferencesForm";
@@ -12,7 +13,7 @@ import { Wizard, wizardSeen } from "./components/Wizard";
 import { todayApi, type Today } from "./lib/api";
 import { useHealth } from "./lib/useHealth";
 
-const VIEWS: View[] = ["today", "posts", "drafts", "stats", "setup", "welcome"];
+const VIEWS: View[] = ["today", "posts", "drafts", "stats", "setup", "guide", "welcome"];
 const viewFromHash = (): View => VIEWS.find((v) => location.hash === `#/${v}`) ?? "today";
 const TODAY_POLL_MS = 10_000;
 
@@ -94,6 +95,8 @@ export function App() {
           <DraftsPage />
         ) : view === "stats" ? (
           <StatsPage />
+        ) : view === "guide" ? (
+          <GuidePage today={today} health={online ? health.health : null} />
         ) : view === "posts" ? (
           <PostsPage />
         ) : (

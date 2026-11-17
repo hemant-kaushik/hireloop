@@ -252,3 +252,18 @@ test("prompt asks for roles and tells the model recruiter lists are job posts", 
   assert.match(p, /even when they open with a question like "Looking for a new opportunity\?"/);
   assert.match(p, /\[EMAIL1\]/);
 });
+
+test("022 routing of fitting posts: email only → matched, phone (with or without email) → phone, neither → no_email", () => {
+  const go = (emails: string[], phones: string[], o: Partial<Extraction> = {}) =>
+    applyRules({ text: "We are hiring", extraction: post([{}], o), prefs: DUMMY_PREFS, skills, emails, phones });
+  assert.equal(go(["jobs@acme.example"], []).status, "matched");
+  const both = go(["jobs@acme.example"], ["+91 98765 43210"]);
+  assert.equal(both.status, "phone");
+  assert.ok(both.matchReasons.includes("HR phone + email: call and email"));
+  const only = go([], ["+91 98765 43210"], { apply_url: "https://acme.example/apply" });
+  assert.equal(only.status, "phone");
+  assert.ok(only.matchReasons.includes("HR phone, no email: call"));
+  assert.equal(go([], []).status, "no_email");
+  // a post that doesn't fit stays filtered out, phone or not
+  assert.equal(applyRules({ text: "x", extraction: post([{ exp_min: 10, exp_max: 12 }]), prefs: DUMMY_PREFS, skills, emails: [], phones: ["+91 98765 43210"] }).status, "filtered_out");
+});

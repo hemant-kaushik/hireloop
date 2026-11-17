@@ -12,6 +12,7 @@ import { after, before, test } from "node:test";
 process.env.GMAIL_USER = "test.candidate@example.com";
 process.env.GMAIL_APP_PASSWORD = "dummy dummy dummy dummy";
 
+const { toHtml } = await import("../src/lib/email-format.ts");
 const { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } = await import("./helpers.ts");
 
 const PROFILE = DUMMY_PROFILE.replace("## Summary", `## Contact\n- Email: test.candidate@example.com\n- Phone: +91 90000 00000\n\n## Summary`);
@@ -188,6 +189,7 @@ test("queue: blocked outside hours and while paused; dry run goes to you and is 
     to: "test.candidate@example.com",
     subject: "[DRY RUN → hr@a.example] Application for Full Stack Developer | Test Candidate",
     text: draftOf(ids.a).body,
+    html: toHtml(draftOf(ids.a).body), // 021: formatted part alongside the plain text
   });
   const d = draftOf(ids.a);
   assert.equal(d.status, "test_sent");

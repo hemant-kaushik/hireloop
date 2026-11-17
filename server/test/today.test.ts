@@ -43,7 +43,7 @@ after(() => {
 
 test("GET /api/today: counts, up next, activity in plain words, send status", async () => {
   const t = (await (await fetch(`${base}/api/today`)).json()) as Record<string, any>;
-  assert.deepEqual(t.counts, { newPosts: 1, toReview: 3, queued: 0, replies: 1, interviews: 0, needsDraft: 0 });
+  assert.deepEqual(t.counts, { newPosts: 1, toReview: 3, queued: 0, replies: 1, interviews: 0, needsDraft: 0, phoneLeads: 0 });
   assert.deepEqual(t.upNext.map((d: any) => [d.kind, d.role_title]), [
     ["followup", "QA Engineer"],
     ["email", "Full Stack Developer"],
@@ -56,4 +56,38 @@ test("GET /api/today: counts, up next, activity in plain words, send status", as
   ]);
   assert.equal(t.funnel[0].id, "captured");
   assert.equal(typeof t.send.dryRun, "boolean");
+});
+
+test("progress counts for the Guide page", async () => {
+  const p = ((await (await fetch(`${base}/api/today`)).json()) as Record<string, any>).progress;
+  assert.deepEqual(
+    { posts: p.posts, processed: p.processed, drafts: p.drafts, testSent: p.testSent, sent: p.sent, replies: p.replies, followups: p.followups, notes: p.notes },
+    { posts: 4, processed: 3, drafts: 3, testSent: 0, sent: 1, replies: 1, followups: 1, notes: 0 },
+  );
+  assert.ok(p.lastCapturedAt > 0);
+});
+
+test("db:reset moves the database files to data/backups (never erases), dry run moves nothing, detects a running API", async () => {
+  const { mkdtempSync, writeFileSync, existsSync, readdirSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { resetDb, apiRunning } = await import("../src/scripts/reset-db.ts");
+  const dir = mkdtempSync(path.join(tmpdir(), "hireloop-reset-"));
+  const dbPath = path.join(dir, "hireloop.db");
+  writeFileSync(dbPath, "main");
+  writeFileSync(`${dbPath}-wal`, "wal");
+
+  const dry = resetDb(dbPath, { dryRun: true });
+  assert.equal(dry.moved.length, 2);
+  assert.ok(existsSync(dbPath));
+
+  const r = resetDb(dbPath, { now: new Date("2026-11-16T10:00:00Z") });
+  assert.ok(!existsSync(dbPath) && !existsSync(`${dbPath}-wal`));
+  assert.deepEqual(readdirSync(path.join(dir, "backups")).sort(), ["hireloop-2026-11-16T10-00-00-000Z.db", "hireloop-2026-11-16T10-00-00-000Z.db-wal"]);
+  assert.equal(readFileSync(r.moved[0].to, "utf8"), "main");
+  assert.equal(resetDb(dbPath).moved.length, 0); // nothing left: already fresh
+
+  const port = Number(new URL(base).port);
+  assert.equal(await apiRunning(port), true); // this test's own server answers as hireloop
+  assert.equal(await apiRunning(1), false);
 });

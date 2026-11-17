@@ -1,3 +1,4 @@
+import { EmailPreview, PhoneLinks } from "../lib/format";
 import { useCallback, useEffect, useState } from "react";
 import { draftsApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
 
@@ -47,6 +48,7 @@ function JobLine({ d }: { d: Draft }) {
       )}
       <div className="small post-foot">
         {d.post && <span className="muted">Posted by {d.post.author ?? "unknown"}</span>}
+        {d.post && <PhoneLinks phones={d.post.phones} />}
         <span className="spacer" />
         {d.post?.url && (
           <a href={d.post.url} target="_blank" rel="noreferrer">
@@ -148,6 +150,10 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
         </span>
         <textarea value={body} rows={Math.min(30, Math.max(12, body.split("\n").length + 1))} onChange={(e) => setBody(e.target.value)} />
       </label>
+      <details className="small preview">
+        <summary className="muted">Preview as sent (**text** shows bold)</summary>
+        <EmailPreview body={body} />
+      </details>
 
       {d.warnings.length > 0 && !d.edited && (
         <ul className="warnings small state-warn">
@@ -375,7 +381,7 @@ function DraftReadOnly({ d, onChange }: { d: Draft; onChange: () => void }) {
           <div>
             <strong>{d.subject}</strong>
           </div>
-          <div className="post-text email-body">{d.body}</div>
+          <EmailPreview body={d.body} />
         </>
       )}
       {d.status === "sent" && <RepliesBlock d={d} onChange={onChange} />}

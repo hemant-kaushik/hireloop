@@ -14,7 +14,7 @@ import { createDraft, DraftError, pendingDraftIds, retireDrafts } from "./drafts
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { applyRules } from "./rules.js";
 
-type PostRow = { id: number; author: string | null; text: string; raw_text: string; emails: string; status: string; posted_label: string | null };
+type PostRow = { id: number; author: string | null; text: string; raw_text: string; emails: string; status: string; posted_label: string | null; phones: string | null };
 
 export type RunState = {
   running: boolean;
@@ -31,14 +31,14 @@ const state: RunState = { running: false, startedAt: null, finishedAt: null, tot
 export const runState = (): RunState => ({ ...state, counts: { ...state.counts } });
 
 const q = {
-  post: db.prepare("SELECT id, author, text, raw_text, emails, status, posted_label FROM posts WHERE id = ?"),
+  post: db.prepare("SELECT id, author, text, raw_text, emails, status, posted_label, phones FROM posts WHERE id = ?"),
   pending: db.prepare("SELECT id FROM posts WHERE status IN ('new', 'error') ORDER BY seen_at ASC, id ASC LIMIT ?"),
   processed: db.prepare(
-    "SELECT id FROM posts WHERE status IN ('blocked','rejected_prefilter','not_job','filtered_out','matched','no_email') ORDER BY id",
+    "SELECT id FROM posts WHERE status IN ('blocked','rejected_prefilter','not_job','filtered_out','matched','no_email','phone') ORDER BY id",
   ),
   legacy: db.prepare(
     `SELECT p.id FROM jobs j JOIN posts p ON p.id = j.post_id
-     WHERE j.extract_version < ${EXTRACT_VERSION} AND p.status IN ('not_job','filtered_out','matched','no_email') ORDER BY p.id`,
+     WHERE j.extract_version < ${EXTRACT_VERSION} AND p.status IN ('not_job','filtered_out','matched','no_email','phone') ORDER BY p.id`,
   ),
   setStatus: db.prepare("UPDATE posts SET status = ?, reject_reason = ? WHERE id = ?"),
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
@@ -66,11 +66,12 @@ function loadCtx(): Ctx {
 }
 
 const bodyOf = (p: PostRow) => p.text || p.raw_text;
+const KEEPS_DRAFTS = ["matched", "phone", "error"];
 
 function setStatus(id: number, status: string, reason: string | null, type: string, data: Record<string, unknown>) {
   q.setStatus.run(status, reason, id);
   logEvent(id, type, data);
-  if (status !== "matched" && status !== "error") retireDrafts(id, status, reason); // unsent drafts leave To review (015)
+  if (!KEEPS_DRAFTS.includes(status)) retireDrafts(id, status, reason); // unsent drafts leave To review (015); phone keeps them (022)
 }
 
 /** Stage 1. Returns true if the post continues to the LLM. */
@@ -84,7 +85,8 @@ function runPrefilter(post: PostRow, ctx: Ctx): boolean {
 /** Stage 3 on a stored extraction. Returns the final status. */
 function runRules(post: PostRow, extraction: Extraction, ctx: Ctx): string {
   const emails = JSON.parse(post.emails) as string[];
-  const out = applyRules({ text: bodyOf(post), extraction, prefs: ctx.prefs, skills: ctx.skills, emails });
+  const phones = JSON.parse(post.phones ?? "[]") as string[];
+  const out = applyRules({ text: bodyOf(post), extraction, prefs: ctx.prefs, skills: ctx.skills, emails, phones });
   const idx = out.best ?? 0;
   const main = extraction.roles[idx];
   const others = extraction.roles.filter((_, i) => i !== idx).map((r) => r.title).filter((t): t is string => !!t);
@@ -234,4 +236,19 @@ export function reapplyRules(): { total: number; counts: Record<string, number> 
     throw err;
   }
   return { total: ids.length, counts };
+}
+
+/**
+ * 022: posts decided before the Phone tab existed. A matched / Apply-manually post with an HR phone becomes `phone`,
+ * as the rules decide now (its email draft, if any, stays). Runs at startup; after it, nothing is left to move.
+ */
+export function movePhoneLeads(): number {
+  const rows = db
+    .prepare("SELECT id, status FROM posts WHERE status IN ('matched','no_email') AND phones IS NOT NULL AND phones != '[]'")
+    .all() as { id: number; status: string }[];
+  for (const r of rows) {
+    q.setStatus.run("phone", null, r.id);
+    logEvent(r.id, "phone_lead", { from: r.status, reason: "Has an HR phone number (022)" });
+  }
+  return rows.length;
 }
