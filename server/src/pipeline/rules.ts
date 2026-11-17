@@ -49,7 +49,7 @@ const INTERN_TITLE = /\b(interns?|internships?|trainees?|apprentices?)\b/i;
 
 const EMPTY_ROLE: Role = {
   title: null, company: null, exp_min: null, exp_max: null, location: null, work_mode: null,
-  employment_type: null, tech_stack: [], apply_url: null, email_refs: [],
+  employment_type: null, tech_stack: [], nice_to_have: [], apply_url: null, email_refs: [],
 };
 
 /** Checks one role. `text` is the post text for a single-role post, "" for a job list. */
@@ -83,6 +83,8 @@ function evalRole(r: Role, text: string, multi: boolean, input: RulesInput): Omi
   }
 
   // ---- experience ----
+  // 023: the MINIMUM the role asks for must be inside accept_exp_range. With [2, 4], "1+" / "0–2" / "1–3" are
+  // junior roles and are dropped; "2–5" and "3+" are kept; "5+" is too senior. No minimum stated = 0.
   const [accMin, accMax] = prefs.accept_exp_range;
   if (r.exp_min === null && r.exp_max === null) {
     score += WEIGHTS.experience / 2;
@@ -91,17 +93,19 @@ function evalRole(r: Role, text: string, multi: boolean, input: RulesInput): Omi
     const lo = r.exp_min ?? 0;
     const hi = r.exp_max ?? Infinity;
     const label = fmtRange(r.exp_min, r.exp_max);
-    if (lo <= accMax && hi >= accMin) {
+    if (lo < accMin) {
+      filter.push(`Asks for ${label}: below your minimum of ${accMin} yrs`);
+    } else if (lo > accMax) {
+      filter.push(`Needs ${label}; you accept ${accMin}–${accMax} yrs`);
+    } else {
       const mine = prefs.my_experience_years;
       if (lo <= mine && mine <= hi) {
         score += WEIGHTS.experience;
         reasons.push(`Experience fits: ${label}`);
       } else {
         score += WEIGHTS.experience * 0.75;
-        reasons.push(`Experience overlaps your range: ${label}`);
+        reasons.push(`Experience in your range: ${label}`);
       }
-    } else {
-      filter.push(`Needs ${label}; you accept ${accMin}–${accMax} yrs`);
     }
   }
 

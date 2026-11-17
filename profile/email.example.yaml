@@ -7,8 +7,9 @@ title: Software Developer
 
 # Your resumes as Google Drive links. In Drive: right-click the file → Share → General access:
 # "Anyone with the link" (Viewer) → Copy link.
-# Each draft uses the resume whose `match` words appear most in the job's title and tech stack;
-# when none match better, the FIRST resume is used.
+# For each draft the LLM picks the resume that fits the whole post (required stack first, then the
+# "good to have" skills), from each resume's name and `match` words. If it can't, the resume whose `match`
+# words appear most in the job's title and stack is used; when none match better, the FIRST one.
 resumes:
   - name: Full stack
     link: https://drive.google.com/file/d/YOUR_FILE_ID/view
@@ -21,6 +22,20 @@ resumes:
   #   relevant_experience: "6 months"
   #   stack: "Node.js, Python, LLM APIs, RAG, LangChain"
 
+# Your answers to details posts often ask for ("please share current CTC, expected CTC, notice period…").
+# When a post asks for one, the draft adds it as a **Label:** value line ({{details}} below). Only the LABELS go to
+# the LLM (so it can tell which answer fits what the post asks); the values are filled in on your laptop.
+# A detail with no answer here (and none in profile.md) is written as [FILL IN]: the draft waits under
+# Drafts → Needs details until you replace it.
+details:
+  Total experience: "2 years (full-time)"
+  Current company: Your Company
+  Current location: Your city
+  Notice period: 30 days
+  # Current CTC: "8 LPA"
+  # Expected CTC: "12 LPA"
+  # Open to relocation: "Yes"
+
 subject: "Application for {{role}} | {{my_name}}"
 
 # Placeholders, filled in by the app:
@@ -29,6 +44,9 @@ subject: "Application for {{role}} | {{my_name}}"
 #   {{role}} {{company}}    the job's role title and company
 #   {{intro}}               written by the LLM for each job: one sentence about you, aimed at this role
 #   {{highlights}}          written by the LLM for each job: your most relevant experience (2–3 sentences)
+#   {{details}}             the details the post asks for ("share CTC, notice period…"), as **Label:** value lines,
+#                           from `details:` above. Unknown ones read [FILL IN] and the draft goes to Drafts → Needs details.
+#                           Without {{details}} in the body, they go right after {{highlights}}.
 #   {{relevant_experience}} from the chosen resume
 #   {{resume_stack}}        the chosen resume's `stack` line
 #   {{resume_link}}         the chosen resume's link
@@ -51,6 +69,7 @@ body: |
   **Core Stack:** {{resume_stack}}
   **Notice Period:** 30 days
   **Location:** Your city (open to relocation or remote)
+  {{details}}
 
   **Resume:** {{resume_link}}
 

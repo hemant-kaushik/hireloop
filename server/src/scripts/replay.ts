@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { config } from "../config.js";
 import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile.js";
-import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
+import { PER_ROLE_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
 import { prefilter } from "../pipeline/prefilter.js";
 import { applyRules } from "../pipeline/rules.js";
 import { reasonCategory } from "../lib/reasons.js";
@@ -80,7 +80,7 @@ export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<
     }));
 
     const jobs = new Map((db.prepare("SELECT * FROM jobs").all() as JobRow[]).map((j) => [j.post_id as number, j]));
-    const legacy = [...jobs.values()].filter((j) => (j.extract_version ?? 1) < EXTRACT_VERSION).length;
+    const legacy = [...jobs.values()].filter((j) => (j.extract_version ?? 1) < PER_ROLE_VERSION).length;
 
     // Filtered-out posts: group the separate reasons from jobs.filter_reasons (a job list counts once, as "no role fits").
     const ruleReasons = (p: PostRow): string[] => {
@@ -137,7 +137,7 @@ export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<
           const j = jobs.get(p.id);
           whatIf.changes.push({
             id: p.id, author: p.author, snippet: snippet(body), from: p.status, to, reason,
-            legacy: !!j && (j.extract_version ?? 1) < EXTRACT_VERSION,
+            legacy: !!j && (j.extract_version ?? 1) < PER_ROLE_VERSION,
           });
         }
       }

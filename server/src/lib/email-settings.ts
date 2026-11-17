@@ -11,14 +11,25 @@ import type { FileStatus } from "./profile.js";
 /** `stack` (021): optional one-line core stack for this resume; fills {{resume_stack}}. */
 export type Resume = { name: string; link: string; match: string[]; relevant_experience: string | null; stack: string | null };
 export type FollowupSettings = { after_working_days: number; body: string };
-export type EmailSettings = { title: string | null; resumes: Resume[]; subject: string; body: string; followup: FollowupSettings | null };
+/** 023: the owner's answers to details posts ask for (CTC, notice period…). Only labels go to the LLM. */
+export type DetailAnswer = { label: string; value: string };
+export type EmailSettings = {
+  title: string | null;
+  resumes: Resume[];
+  subject: string;
+  body: string;
+  followup: FollowupSettings | null;
+  details: DetailAnswer[];
+};
 
-/** Filled locally. `intro` and `highlights` are the only slots the LLM writes. */
+/** Filled locally. `intro` and `highlights` are the only slots the LLM writes. `details` (023): the details the post asks for. */
 export const PLACEHOLDERS = [
-  "hr_name", "my_name", "role", "company", "intro", "highlights", "relevant_experience", "resume_stack", "resume_link", "signature",
+  "hr_name", "my_name", "role", "company", "intro", "highlights", "details", "relevant_experience", "resume_stack", "resume_link", "signature",
 ] as const;
 export type Placeholder = (typeof PLACEHOLDERS)[number];
 export const LLM_SLOTS = ["intro", "highlights"] as const;
+/** Written per post, so a follow-up (your text only) can't use them. */
+const NOT_IN_FOLLOWUP = [...LLM_SLOTS, "details"];
 
 const file = () => path.join(config.profileDir, "email.yaml");
 const REL = "profile/email.yaml";
@@ -32,7 +43,7 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
   const warnings: string[] = [];
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { errors: ["The file must be a YAML mapping."], warnings };
   const o = raw as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (!["title", "resumes", "subject", "body", "followup"].includes(k)) warnings.push(`Unknown key \`${k}\` is ignored.`);
+  for (const k of Object.keys(o)) if (!["title", "resumes", "subject", "body", "followup", "details"].includes(k)) warnings.push(`Unknown key \`${k}\` is ignored.`);
 
   const str = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
   const title = str(o.title) || null;
@@ -84,14 +95,27 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
     const fb = typeof f.body === "string" ? f.body.replace(/\r\n/g, "\n").trim() : "";
     if (!fb) errors.push("`followup.body` is required (the follow-up text).");
     const used = placeholdersIn(fb);
-    const llm = used.filter((p) => (LLM_SLOTS as readonly string[]).includes(p));
+    const llm = used.filter((p) => NOT_IN_FOLLOWUP.includes(p));
     if (llm.length) errors.push(`\`followup.body\` can't use ${llm.map((p) => `{{${p}}}`).join(", ")}: follow-ups use your text only, no LLM.`);
     const unk = used.filter((p) => !(PLACEHOLDERS as readonly string[]).includes(p));
     if (unk.length) errors.push(`\`followup.body\`: unknown placeholder(s) ${unk.map((p) => `{{${p}}}`).join(", ")}.`);
     if (typeof days === "number" && fb) followup = { after_working_days: days, body: fb };
   }
 
-  return errors.length ? { errors, warnings } : { settings: { title, resumes, subject, body, followup }, errors, warnings };
+  // details (023): optional `Label: value` map, e.g. "Current CTC: 12 LPA".
+  const details: DetailAnswer[] = [];
+  if (o.details !== undefined && o.details !== null) {
+    if (typeof o.details !== "object" || Array.isArray(o.details)) errors.push("`details` must be a mapping of `Label: value`, e.g. `Current CTC: 12 LPA`.");
+    else {
+      for (const [label, v] of Object.entries(o.details as Record<string, unknown>)) {
+        const value = str(v);
+        if (!label.trim() || label.length > 60) errors.push(`details: label "${label.slice(0, 60)}" must be 1–60 characters.`);
+        else if (value) details.push({ label: label.trim(), value });
+      }
+    }
+  }
+
+  return errors.length ? { errors, warnings } : { settings: { title, resumes, subject, body, followup, details }, errors, warnings };
 }
 
 export function checkEmailSettings(): FileStatus & { settings?: EmailSettings } {

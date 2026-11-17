@@ -58,7 +58,7 @@ const raw: Omit<Synthetic, "text">[] & { body: string }[] = [
   { id: "16", author: "HR O", body: "We're hiring a Node.js developer. 2-4 yrs. Noida. jobs@acme.example", llm: one(), expect: { status: "matched", reason: /Stack: Node\.js, React, PostgreSQL \(3\/3\)/ } },
   { id: "17", author: "HR P", body: "We're hiring a Node.js developer. 2-4 yrs. Noida. Apply via the job link", llm: one(), expect: { status: "no_email", reason: /apply manually/ } },
   { id: "18", author: "HR Q", body: "We're hiring a Node.js developer, 6-10 yrs, Noida. jobs@acme.example", llm: one({ exp_min: 6, exp_max: 10 }), expect: { status: "filtered_out", reason: /Needs 6–10 yrs/ } },
-  { id: "19", author: "HR R", body: "We're hiring a Node.js developer, 3+ yrs, Noida. jobs@acme.example", llm: one({ exp_min: 3, exp_max: null }), expect: { status: "matched", reason: /overlaps your range: 3\+ yrs/ } },
+  { id: "19", author: "HR R", body: "We're hiring a Node.js developer, 3+ yrs, Noida. jobs@acme.example", llm: one({ exp_min: 3, exp_max: null }), expect: { status: "matched", reason: /in your range: 3\+ yrs/ } },
   { id: "20", author: "HR S", body: "We're hiring a Node.js developer in Noida. jobs@acme.example", llm: one({ exp_min: null, exp_max: null }), expect: { status: "matched", reason: /Experience not stated/ } },
   { id: "21", author: "HR T", body: "We're hiring a Node.js developer, 2-4 yrs, Chennai. jobs@acme.example", llm: one({ location: "Chennai" }), expect: { status: "filtered_out", reason: /Location "Chennai"/ } },
   { id: "22", author: "HR U", body: "We're hiring a Node.js developer, 2-4 yrs. jobs@acme.example", llm: one({ location: null, work_mode: null }), expect: { status: "matched", reason: /Location not stated/ } },

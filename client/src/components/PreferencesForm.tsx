@@ -128,7 +128,7 @@ export function PreferencesForm({ onSaved }: { onSaved?: () => void }) {
           <ListField label="Drop posts mentioning" value={v.avoid} onChange={(x) => set("avoid", x)} />
           <Num label="Your experience (years)" value={v.my_experience_years} step={0.1} min={0} onChange={(x) => set("my_experience_years", x ?? 0)} />
           <div className="field">
-            <span>Accept roles asking for (years)</span>
+            <span>Accept roles whose minimum is (years)</span>
             <div className="pair">
               <input type="number" min={0} value={v.accept_exp_range[0]} onChange={(e) => set("accept_exp_range", [Number(e.target.value), v.accept_exp_range[1]])} aria-label="from" />
               <span className="muted">to</span>

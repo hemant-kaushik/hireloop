@@ -4,14 +4,18 @@
 // Every action is logged to `events`.
 
 import { db } from "../db/index.js";
-import { loadEmailSettings, placeholdersIn, type EmailSettings, type Placeholder, type Resume } from "../lib/email-settings.js";
+import { loadEmailSettings, placeholdersIn, type DetailAnswer, type EmailSettings, type Placeholder, type Resume } from "../lib/email-settings.js";
 import { balanceBold } from "../lib/email-format.js";
 import { logEvent } from "../lib/events.js";
-import { findTerms } from "../lib/match.js";
+import { findTerms, hasTerm } from "../lib/match.js";
 import { contactFromProfile, loadProfile, type Contact } from "../lib/profile.js";
 import { normalizeEmail } from "../lib/text.js";
 import { generateJSON } from "../llm/gateway.js";
-import { buildDraftPrompt, checkClaims, DRAFT_SYSTEM_PROMPT, DraftSchema, MY_NAME, profileForLlm, type DraftParts, type RoleFacts } from "./draft-prompt.js";
+import {
+  buildDraftPrompt, checkClaims, DRAFT_SYSTEM_PROMPT, DraftSchema, FILL_IN, fixInventedName, hasFillIn, MY_NAME, niceInProfile, profileForLlm,
+  type DetailReply, type DraftParts, type RoleFacts,
+} from "./draft-prompt.js";
+import { NO_APPLY_INFO, type ApplyInfo } from "./extract-prompt.js";
 import { rowToExtraction, type JobRow } from "./job-row.js";
 import type { RoleResult } from "./rules.js";
 
@@ -169,16 +173,101 @@ export function greetingFromEmail(email: string | null, opts: { text?: string | 
   return w.length <= 8 && looksLikeFirstName(w) ? cap(w) : "";
 }
 
-/** The resume whose `match` words appear most in the role's title + stack; ties → the first in the list. */
-export function pickResume(resumes: Resume[], role: Pick<RoleFacts, "title" | "tech_stack">): Resume {
-  const hay = [role.title ?? "", ...role.tech_stack].join("\n");
+/**
+ * The resume whose `match` words appear most in the role's title + required stack (2 points each) and its
+ * good-to-have skills (1 point each, 023); ties → the first in the list. Used when the LLM doesn't pick one.
+ */
+export function pickResume(resumes: Resume[], role: Pick<RoleFacts, "title" | "tech_stack" | "nice_to_have">): Resume {
+  const required = [role.title ?? "", ...role.tech_stack].join("\n");
+  const extra = (role.nice_to_have ?? []).join("\n");
   let best = resumes[0];
   let bestN = 0;
   for (const r of resumes) {
-    const n = findTerms(hay, r.match).length;
+    const n = 2 * findTerms(required, r.match).length + findTerms(extra, r.match).length;
     if (n > bestN) [best, bestN] = [r, n];
   }
   return best;
+}
+
+/** Words and two-word phrases of a resume name: "Full stack AI" → full, stack, ai, full stack, stack ai. */
+function nameTerms(name: string): string[] {
+  const w = name.toLowerCase().split(/[^a-z0-9.#]+/).filter((x) => x.length >= 2);
+  return [...new Set([...w, ...w.slice(1).map((x, i) => `${w[i]} ${x}`)])];
+}
+
+/**
+ * 023: a job with good-to-have skills gets the resume whose NAME covers the job title and whose name or `match`
+ * words cover the most good-to-have skills ("Full stack AI" for a Full Stack (MERN) job with AI/LLM as good to have).
+ * Undefined when no resume does: then the LLM's pick, then pickResume, decide. Plain code, so it's the same every time.
+ */
+export function pickCombinedResume(resumes: Resume[], role: Pick<RoleFacts, "title" | "tech_stack" | "nice_to_have">): Resume | undefined {
+  let nice = (role.nice_to_have ?? []).join("\n");
+  if (!nice || !role.title) return undefined;
+  if (AI_FAMILY.test(nice)) nice += "\nAI"; // "LLM" / "RAG" / "GenAI" good to have → an "… AI" resume covers it
+  const required = [role.title, ...role.tech_stack].join("\n");
+  let best: { r: Resume; nice: number; req: number } | undefined;
+  for (const r of resumes) {
+    if (!findTerms(role.title, nameTerms(r.name)).length) continue; // the name must cover the role itself
+    const terms = [...new Set([...r.match, ...nameTerms(r.name)])];
+    const n = findTerms(nice, terms).length;
+    if (!n) continue;
+    const req = findTerms(required, terms).length;
+    if (!best || n > best.nice || (n === best.nice && req > best.req)) best = { r, nice: n, req };
+  }
+  return best?.r;
+}
+
+const AI_FAMILY = /\b(ai|ml|llms?|genai|gen ai|generative ai|rag|langchain|langgraph|openai|gpt|agents?|agentic|mcp|machine learning|nlp|vector db)\b/i;
+
+/** Notes that only repeat what the app already does (send to the address, use the subject) aren't worth a warning. */
+const NOISE_NOTE = /^(?!.*\b(attach|pdf|docx?|form|portal|deadline|before|by \d|whatsapp|link|apply (on|via|at)|google|call)\b).*\b(send|email|mail|share)\b.*\b(resume|cv)\b|subject/i;
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** The resume the LLM named (023), if it exists in email.yaml. */
+export const resumeNamed = (resumes: Resume[], name: string | null | undefined): Resume | undefined =>
+  name ? resumes.find((r) => norm(r.name) === norm(name)) : undefined;
+
+/**
+ * 023: the `**Label:** value` lines for the details the post asks for, in the post's order.
+ * Value: your saved answer (email.yaml `details`, matched by the LLM's label or the same label), else a value the LLM
+ * read from the profile or the post, else [FILL IN]. Details the template already states are left out.
+ */
+export function detailLines(asked: string[], replies: DetailReply[], answers: DetailAnswer[], myName = "") {
+  const lines: string[] = [];
+  const missing: string[] = [];
+  const llmValues: string[] = [];
+  asked.forEach((label, i) => {
+    const r = replies.find((x) => norm(x.asked) === norm(label)) ?? (replies[i] && !asked.some((l) => norm(l) === norm(replies[i].asked)) ? replies[i] : undefined);
+    if (r?.in_template) return;
+    const saved = (r?.answer ? answers.find((a) => norm(a.label) === norm(r.answer!)) : undefined) ?? answers.find((a) => norm(a.label) === norm(label));
+    let value = saved?.value ?? null;
+    if (!value && r?.value && !hasFillIn(r.value)) {
+      value = r.value.replaceAll(MY_NAME, myName).trim() || null;
+      if (value) llmValues.push(value);
+    }
+    if (!value) {
+      value = FILL_IN;
+      missing.push(label);
+    }
+    lines.push(`**${label}:** ${value}`);
+  });
+  return { lines, missing, llmValues };
+}
+
+/** A template without {{details}} gets it right after the {{highlights}} line (else before the resume link / signature). */
+export function withDetailsSlot(template: string): string {
+  if (placeholdersIn(template).includes("details")) return template;
+  const lines = template.split("\n");
+  const at = (p: string) => lines.findIndex((l) => placeholdersIn(l).includes(p));
+  const h = at("highlights");
+  if (h >= 0) lines.splice(h + 1, 0, "", "{{details}}");
+  else {
+    const before = [at("resume_link"), at("signature")].find((i) => i >= 0);
+    if (before !== undefined) lines.splice(before, 0, "{{details}}", "");
+    else lines.push("", "{{details}}");
+  }
+  return lines.join("\n");
 }
 
 /** Name, title, phone (021: no LinkedIn/GitHub links). */
@@ -229,7 +318,15 @@ export function loadCtx(): Ctx {
   return { settings, profileMd, contact: contactFromProfile(profileMd), days: preferences.send.recontact_after_days };
 }
 
-export type Target = { post: PostRow; role: RoleFacts; roleIndex: number; emails: string[]; company: string | null; fits: RoleResult[] };
+export type Target = {
+  post: PostRow;
+  role: RoleFacts;
+  roleIndex: number;
+  emails: string[];
+  company: string | null;
+  fits: RoleResult[];
+  apply: ApplyInfo; // 023
+};
 
 /** The role an email (matched or phone, 022) or a note (no_email, 013) is written for. */
 export function targetFor(postId: number, roleIndex?: number, purpose: "email" | "no_email" = "email"): Target {
@@ -254,6 +351,7 @@ export function targetFor(postId: number, roleIndex?: number, purpose: "email" |
     emails,
     company: r.company ?? ex.company ?? null,
     fits: results,
+    apply: ex.apply ?? NO_APPLY_INFO,
   };
 }
 
@@ -274,9 +372,18 @@ export function recontactReason(email: string, days: number, excludeDraftId = -1
 const hrNameFor = (to: string, post: Pick<PostRow, "author" | "text"> | undefined, company?: string | null) =>
   greetingFromEmail(to, { text: post?.text, author: post?.author, company });
 
-function compose(ctx: Ctx, t: Target, parts: DraftParts, resume: Resume, hrName: string) {
+function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrName: string) {
   const name = ctx.contact.name ?? "";
+  // The LLM never sees your name; if it made one up instead of writing [MY_NAME], put [MY_NAME] back (→ your name).
+  const fixedIntro = fixInventedName(llmParts.intro, ctx.contact.name);
+  const fixedHighlights = fixInventedName(llmParts.highlights, ctx.contact.name);
+  const parts: DraftParts = { ...llmParts, intro: fixedIntro.text, highlights: fixedHighlights.text };
+  const invented = [...new Set([...fixedIntro.replaced, ...fixedHighlights.replaced])];
   const fill = (s: string) => balanceBold(s.replaceAll(MY_NAME, name).trim()); // 021: LLM may bold key phrases
+  // 023: the details the post asks for, and its subject format.
+  const d = detailLines(t.apply.details_requested, parts.details ?? [], ctx.settings.details, name);
+  const llmSubject = t.apply.subject_format && parts.subject ? parts.subject.replaceAll(MY_NAME, name).replace(/\s+/g, " ").trim() : "";
+  const postSubject = llmSubject && llmSubject.length <= 200 ? llmSubject : "";
   const values: Values = {
     hr_name: hrName,
     my_name: name,
@@ -284,15 +391,37 @@ function compose(ctx: Ctx, t: Target, parts: DraftParts, resume: Resume, hrName:
     company: t.company ?? "",
     intro: fill(parts.intro),
     highlights: fill(parts.highlights),
+    details: d.lines.join("\n"),
     relevant_experience: resume.relevant_experience ?? "",
     resume_stack: resume.stack ?? "",
     resume_link: resume.link,
     signature: signatureFor(ctx.contact, ctx.settings.title),
   };
+  const warnings = checkClaims(parts, ctx.profileMd, t.role.tech_stack);
+  if (invented.length) {
+    warnings.unshift(`The LLM wrote the name ${invented.map((n) => `"${n}"`).join(", ")} instead of yours; it was replaced with ${name || "your name"}. Check the intro.`);
+  }
+  if (d.missing.length) {
+    warnings.unshift(`The post asks for ${d.missing.join(", ")}: replace each ${FILL_IN} before approving (or add them under \`details:\` in email.yaml).`);
+  }
+  if (t.apply.subject_format && !postSubject) warnings.push(`The post asks for this subject format: "${t.apply.subject_format}". Check the subject.`);
+  // Numbers in values the LLM wrote (details, subject) must come from the profile or the post's own instructions.
+  const known = [ctx.profileMd, t.apply.instructions, t.apply.subject_format, t.role.title, t.company].filter(Boolean).join("\n");
+  const knownNums = new Set(known.match(/\d+(?:\.\d+)?/g) ?? []);
+  const newNums = [...new Set([...d.llmValues, postSubject].join("\n").match(/\d+(?:\.\d+)?/g) ?? [])].filter((n) => !knownNums.has(n));
+  if (newNums.length) warnings.push(`Number(s) ${newNums.join(", ")} in the details or subject aren't in profile.md or the post; check them.`);
+  for (const n of parts.post_notes ?? []) if (!NOISE_NOTE.test(n)) warnings.push(`The post says: ${n}`);
+  // 023: good-to-have skills you have should be in the email; say so when the LLM left them out.
+  const have = niceInProfile(t.role.nice_to_have ?? [], ctx.profileMd);
+  const text = `${parts.intro}\n${parts.highlights}`;
+  const mentioned = (n: string) => n.split(/\s*[/,&]\s*|\s+(?:and|or)\s+/).some((p) => p.trim() && (hasTerm(text, p.trim()) || (/^ai$/i.test(p.trim()) && /\b(ai|llms?|rag|genai|agents?)\b/i.test(text))));
+  if (have.length && !have.some(mentioned)) {
+    warnings.push(`The post lists ${have.join(", ")} as good to have and your profile has it, but the email doesn't mention it: Regenerate or add a line.`);
+  }
   return {
-    subject: renderSubject(ctx.settings.subject, values),
-    body: renderTemplate(ctx.settings.body, values),
-    warnings: checkClaims(parts, ctx.profileMd, t.role.tech_stack),
+    subject: postSubject || renderSubject(ctx.settings.subject, values),
+    body: renderTemplate(d.lines.length ? withDetailsSlot(ctx.settings.body) : ctx.settings.body, values),
+    warnings,
   };
 }
 
@@ -300,11 +429,29 @@ async function writeParts(ctx: Ctx, t: Target, hint: string | null) {
   const res = await generateJSON({
     task: "draft",
     system: DRAFT_SYSTEM_PROMPT,
-    prompt: buildDraftPrompt({ profile: profileForLlm(ctx.profileMd, ctx.contact.name), role: t.role, template: ctx.settings.body, hint }),
+    prompt: buildDraftPrompt({
+      profile: profileForLlm(ctx.profileMd, ctx.contact.name),
+      role: t.role,
+      template: ctx.settings.body,
+      hint,
+      apply: t.apply,
+      resumes: ctx.settings.resumes.map((r) => ({ name: r.name, match: r.match })),
+      answerLabels: ctx.settings.details.map((a) => a.label), // labels only: the values never leave the laptop
+      niceInProfile: niceInProfile(t.role.nice_to_have ?? [], ctx.profileMd),
+    }),
     schema: DraftSchema,
     postId: t.post.id,
   });
   return res;
+}
+
+/**
+ * 023: the resume the app picks: one covering the role + its good-to-have skills (plain code), else the LLM's pick
+ * (it reads the whole job), else the most `match` words. Stored as parts.resume so a later hand pick can be told apart.
+ */
+function autoResume(ctx: Ctx, t: Target, parts: DraftParts): Resume {
+  const all = ctx.settings.resumes;
+  return pickCombinedResume(all, t.role) ?? resumeNamed(all, parts.resume) ?? pickResume(all, t.role);
 }
 
 // ---------- actions ----------
@@ -325,7 +472,7 @@ export async function createDraft(postId: number, roleIndex?: number): Promise<D
   if (!to) throw new DraftError(400, "No email address for this role: apply manually");
 
   const now = Date.now();
-  const resume = pickResume(ctx.settings.resumes, t.role);
+  const resume = pickCombinedResume(ctx.settings.resumes, t.role) ?? pickResume(ctx.settings.resumes, t.role); // used as is when skipped (no LLM)
   const hrName = hrNameFor(to, t.post, t.company);
   const skip = recontactReason(to, ctx.days, existing?.id);
   if (skip) {
@@ -340,13 +487,15 @@ export async function createDraft(postId: number, roleIndex?: number): Promise<D
   if (existing) q.del.run(existing.id); // was skipped, the address is free now: draft it for real
 
   const res = await writeParts(ctx, t, null);
-  const c = compose(ctx, t, res.data, resume, hrName);
+  const chosen = autoResume(ctx, t, res.data);
+  const c = compose(ctx, t, res.data, chosen, hrName);
   const { lastInsertRowid } = q.insert.run(
-    postId, t.roleIndex, t.role.title, to, c.subject, c.body, "drafted", null, resume.name, hrName, JSON.stringify(res.data),
+    postId, t.roleIndex, t.role.title, to, c.subject, c.body, "drafted", null, chosen.name, hrName, JSON.stringify({ ...res.data, resume: chosen.name }),
     JSON.stringify(c.warnings), res.provider, res.model, now, now,
   );
   logEvent(postId, "draft_created", {
-    draft: Number(lastInsertRowid), role: t.role.title, to, resume: resume.name, provider: res.provider, model: res.model, warnings: c.warnings.length,
+    draft: Number(lastInsertRowid), role: t.role.title, to, resume: chosen.name, llm_resume: res.data.resume ?? null,
+    details_missing: hasFillIn(`${c.subject}\n${c.body}`) || undefined, provider: res.provider, model: res.model, warnings: c.warnings.length,
   });
   return getDraft(Number(lastInsertRowid))!;
 }
@@ -364,14 +513,20 @@ export async function regenerateDraft(id: number, hint: string | null): Promise<
   if (d.kind === "followup") throw new DraftError(400, "Follow-ups use your template from email.yaml: edit the text instead.");
   const ctx = loadCtx();
   const t = targetFor(d.post_id, d.role_index);
-  const resume = ctx.settings.resumes.find((r) => r.name === d.resume) ?? pickResume(ctx.settings.resumes, t.role);
+  const current = ctx.settings.resumes.find((r) => r.name === d.resume);
+  // 023: keep a resume you picked by hand; otherwise take the LLM's new pick.
+  const old = JSON.parse(d.parts || "{}") as Partial<DraftParts>;
+  // What the app chose last time (stored in parts since 023); a different current resume means you picked it by hand.
+  const autoPicked = (old.resume ? resumeNamed(ctx.settings.resumes, old.resume) : pickResume(ctx.settings.resumes, t.role))?.name ?? null;
   const h = hint?.trim().slice(0, 300) || null;
   const res = await writeParts(ctx, t, h);
+  const auto = autoResume(ctx, t, res.data);
+  const resume = current && current.name !== autoPicked ? current : auto;
   const c = compose(ctx, t, res.data, resume, d.hr_name ?? "");
   db.prepare(
     `UPDATE drafts SET subject = ?, body = ?, parts = ?, warnings = ?, edited = 0, hint = ?, resume = ?, provider = ?, model = ?, updated_at = ?
      WHERE id = ?`,
-  ).run(c.subject, c.body, JSON.stringify(res.data), JSON.stringify(c.warnings), h, resume.name, res.provider, res.model, Date.now(), id);
+  ).run(c.subject, c.body, JSON.stringify({ ...res.data, resume: auto.name }), JSON.stringify(c.warnings), h, resume.name, res.provider, res.model, Date.now(), id);
   logEvent(d.post_id, "draft_regenerated", { draft: id, hint: h, provider: res.provider, model: res.model });
   return getDraft(id)!;
 }
@@ -480,6 +635,7 @@ function queueBlock(d: DraftRow): string | null {
 export function approveDraft(id: number): DraftRow {
   const d = mustBe(id, ["drafted"]);
   if (!d.subject.trim() || !d.body.trim()) throw new DraftError(400, "Subject and body can't be empty");
+  if (hasFillIn(`${d.subject}\n${d.body}`)) throw new DraftError(400, `Replace every ${FILL_IN} with your answer first (the post asks for those details).`);
   const why = queueBlock(d);
   if (why) throw new DraftError(409, why);
   const now = Date.now();
