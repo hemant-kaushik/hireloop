@@ -2,7 +2,7 @@ import type { Today } from "../lib/api";
 
 // Side menu (019): pages with icons and live counts, plus the dry-run / sending notice.
 
-export type View = "today" | "posts" | "drafts" | "stats" | "setup" | "welcome";
+export type View = "today" | "posts" | "drafts" | "stats" | "setup" | "guide" | "welcome";
 
 const ICON: Record<string, string> = {
   today: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
@@ -10,6 +10,7 @@ const ICON: Record<string, string> = {
   drafts: "M4 6h16v12H4zM4 7l8 6 8-6",
   stats: "M5 20V11M12 20V4M19 20v-7",
   setup: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+  guide: "M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10",
 };
 
 const ITEMS: { id: View; label: string }[] = [
@@ -18,6 +19,7 @@ const ITEMS: { id: View; label: string }[] = [
   { id: "drafts", label: "Drafts" },
   { id: "stats", label: "Stats" },
   { id: "setup", label: "Setup" },
+  { id: "guide", label: "Guide" },
 ];
 
 export function Sidebar({ view, today, setupNeeded }: { view: View; today: Today | null; setupNeeded: boolean }) {

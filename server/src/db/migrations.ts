@@ -234,4 +234,9 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX idx_drafts_to     ON drafts(to_email);
   CREATE UNIQUE INDEX idx_drafts_parent ON drafts(parent_id) WHERE parent_id IS NOT NULL;  -- one follow-up per email
   `,
+
+  // v9 — 021: HR phone numbers found in the post text (JSON array). NULL = not computed yet (filled at startup).
+  `
+  ALTER TABLE posts ADD COLUMN phones TEXT;
+  `,
 ];

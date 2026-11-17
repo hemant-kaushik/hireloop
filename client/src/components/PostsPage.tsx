@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { postsApi, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
+import { PhoneLinks } from "../lib/format";
 import { ProcessBar } from "./ProcessBar";
 
 const POLL_MS = 5000;
@@ -11,21 +12,23 @@ const TABS: { id: string; label: string }[] = [
   { id: "all", label: "All" },
   { id: "new", label: "New" },
   { id: "matched", label: "Matched" },
+  { id: "phone", label: "📞 Phone" }, // 022: fits and has an HR phone (call; email too if there is one)
   { id: "no_email", label: "Apply manually" },
   { id: "filtered_out", label: "Filtered out" },
   { id: "not_job", label: "Not a job" },
   { id: "flagged", label: "Flagged" },
 ];
-const SORT_BY_SCORE = new Set(["matched", "no_email"]);
+const SORT_BY_SCORE = new Set(["matched", "no_email", "phone"]);
 /** Statuses whose card shows the extracted job (others were dropped before or without extraction). */
-const SHOWS_JOB = new Set(["matched", "no_email", "filtered_out"]);
+const SHOWS_JOB = new Set(["matched", "no_email", "phone", "filtered_out"]);
 /** Statuses that can be re-run through the LLM from the card. */
-const CAN_REEXTRACT = new Set(["matched", "no_email", "filtered_out", "not_job", "error"]);
+const CAN_REEXTRACT = new Set(["matched", "no_email", "phone", "filtered_out", "not_job", "error"]);
 const DROPPED = new Set(["blocked", "rejected_prefilter", "not_job", "filtered_out", "error"]);
 const DRAFT_LABEL: Record<string, string> = {
   drafted: "to review", approved: "queued", sending: "sending", sent: "sent", test_sent: "test sent", failed: "failed", rejected: "rejected", skipped: "skipped",
 };
 const STATUS_LABEL: Record<string, string> = {
+  phone: "📞 Phone",
   filtered_out: "Filtered out",
   not_job: "Not a job",
   rejected_prefilter: "Pre-filtered",
@@ -375,6 +378,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
             {e}
           </span>
         ))}
+        <PhoneLinks phones={post.phones} />
         {post.drafts.map((d) => (
           <a key={d.id} className={`badge draft-${d.status}`} href="#/drafts" title="Open Drafts">
             {d.kind === "followup" ? "follow-up" : "email"} {d.outcome ?? (d.replied_at ? "replied" : (DRAFT_LABEL[d.status] ?? d.status))}
@@ -420,11 +424,16 @@ function decisionNote(p: Post): string {
   if (p.reject_reason) return p.reject_reason.split("; ")[0];
   if (p.status === "matched") return p.drafts.length ? `Email ${p.drafts[0].replied_at ? "replied" : (p.drafts[0].status === "drafted" ? "to review" : p.drafts[0].status.replace(/_/g, " "))}` : "Email being drafted";
   if (p.status === "no_email") return p.note?.applied_at ? "You applied" : "No email: apply via link";
+  if (p.status === "phone") {
+    const call = `Call ${p.phones[0] ?? "HR"}`;
+    const d = p.drafts.find((x) => x.kind === "email");
+    return d ? `${call} · email ${d.replied_at ? "replied" : d.status === "drafted" ? "to review" : d.status.replace(/_/g, " ")}` : p.emails.length ? `${call} · email being drafted` : call;
+  }
   if (p.status === "new") return "Waiting for Process";
   return "";
 }
 
-const ROW_LABEL: Record<string, string> = { ...STATUS_LABEL, matched: "Matched", no_email: "Apply manually", new: "New", rejected_prefilter: "Pre-filtered" };
+const ROW_LABEL: Record<string, string> = { ...STATUS_LABEL, matched: "Matched", no_email: "Apply manually", phone: "📞 Phone", new: "New", rejected_prefilter: "Pre-filtered" };
 
 /** Compact row (019): click to expand into the full card with every action. */
 function PostRow({ post, open, onToggle, onChange }: { post: Post; open: boolean; onToggle: () => void; onChange: () => void }) {
@@ -450,7 +459,15 @@ function PostRow({ post, open, onToggle, onChange }: { post: Post; open: boolean
           <b>{title}</b>
           <span>{post.job?.summary ?? post.text.slice(0, 220)}</span>
         </span>
-        <span className={`badge age ${old ? "warn" : ""}`}>{post.posted_label ?? "–"}</span>
+        <span className={`badge age ${old ? "warn" : ""}`}>
+          {post.posted_label ?? "–"}
+          {post.phones.length > 0 && (
+            <span title={`HR phone: ${post.phones.join(", ")}`} aria-label="Has HR phone">
+              {" "}
+              📞
+            </span>
+          )}
+        </span>
         <span className="decision">
           <span className={`badge status-${post.status}`}>{ROW_LABEL[post.status] ?? post.status.replace(/_/g, " ")}</span>
           <span title={decisionNote(post)}>{decisionNote(post)}</span>

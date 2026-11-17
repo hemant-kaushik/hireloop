@@ -59,13 +59,14 @@ export function createDueFollowups(now = Date.now()): number {
     const ex = job ? rowToExtraction(job) : null;
     const resume = ctx.settings.resumes.find((r) => r.name === d.resume) ?? ctx.settings.resumes[0];
     const values: Record<Placeholder, string> = {
-      hr_name: d.hr_name ?? "there",
+      hr_name: d.hr_name ?? "", // 021: empty → "Hi,"
       my_name: ctx.contact.name ?? "",
       role: d.role_title ?? "the open role",
       company: ex?.roles[d.role_index]?.company ?? ex?.company ?? "",
       intro: "",
       highlights: "",
       relevant_experience: resume.relevant_experience ?? "",
+      resume_stack: resume.stack ?? "",
       resume_link: resume.link,
       signature: signatureFor(ctx.contact, ctx.settings.title),
     };

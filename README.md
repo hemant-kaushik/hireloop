@@ -19,6 +19,11 @@ npm run dev
 - UI: http://localhost:5173 (Posts and Setup views)
 - API: http://localhost:3001/api/health
 
+## Test it end to end (020)
+Open **Guide** in the side menu. It walks through the real test (setup → Gmail → capture → Process → drafts → dry-run email → a real email to your own second address → reply → follow-up → Apply-manually note → go live), and ticks each step when it has really happened.
+
+**Fresh start:** stop `npm run dev`, then `npm run db:reset`. The database moves to `data/backups/` (nothing is erased), and the next `npm run dev` creates an empty one. Profile files and `server/.env` are kept.
+
 ## Set up in the browser (018)
 On first run, the UI opens a **setup wizard**: LLM keys → profile → preferences → email & resumes → Gmail. You can also open it any time from **Setup → Run setup wizard**.
 - The **Setup** page lets you edit `profile.md` and `email.yaml` as text, and `preferences.yaml` as a form. Changes are checked as you type, and the last 10 versions are kept in `profile/.backups/`.
@@ -59,7 +64,9 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
 - `profile/email.yaml` holds your resumes (Google Drive links, each with `match` words), your signature title, and the subject/body template with `{{placeholders}}`.
 - At the end of every **Process** run, each Matched post gets a draft for its best role, sent to that role's own email. The **Drafts** page also has a **Draft N matched posts** button.
 - The LLM writes only two parts of your template: `{{intro}}` and `{{highlights}}`. It sees `profile.md` without your Contact section and with your name replaced by `[MY_NAME]`, plus the job's extracted facts. It never sees the post, the author or any email address.
-- The app fills in the greeting, resume link and signature. It picks the resume whose `match` words best fit the role.
+- The app fills in the greeting (the first name in the HR email address, else "Hi,"), the resume link and `stack` line, and the signature (name, title, phone). It picks the resume whose `match` words best fit the role.
+- Write `**text**` in the template for bold: emails are sent as formatted HTML with a plain-text copy. The LLM may bold 2–3 key phrases.
+- **Posts → 📞 Phone** lists posts that passed every filter and have an HR phone number (phone only, or phone + email: those still get an email draft). Email-only posts stay in Matched, with tap-to-call numbers on the post and its draft.
 - Words or numbers in the draft that aren't in `profile.md` are flagged on the card.
 - **Drafts** page:
   - Edit the To address, the resume, the subject and the body.

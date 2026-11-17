@@ -17,7 +17,7 @@ export const draftsRouter = Router();
 
 const STATUSES = ["drafted", "approved", "sending", "skipped", "rejected", "sent", "test_sent", "failed"];
 
-type PostRow = { id: number; author: string | null; author_headline: string | null; author_url: string | null; url: string | null; job_url: string | null; text: string; posted_label: string | null; status: string };
+type PostRow = { id: number; author: string | null; author_headline: string | null; author_url: string | null; url: string | null; job_url: string | null; text: string; posted_label: string | null; status: string; phones: string | null };
 
 /** A draft with what the review card needs: the post, the job and the other roles that fit. */
 function withContext(rows: DraftRow[]) {
@@ -25,7 +25,7 @@ function withContext(rows: DraftRow[]) {
   const ids = [...new Set(rows.map((d) => d.post_id))];
   const list = ids.map(() => "?").join(",");
   const posts = new Map(
-    (db.prepare(`SELECT id, author, author_headline, author_url, url, job_url, text, posted_label, status FROM posts WHERE id IN (${list})`).all(...ids) as PostRow[]).map((p) => [p.id, p]),
+    (db.prepare(`SELECT id, author, author_headline, author_url, url, job_url, text, posted_label, status, phones FROM posts WHERE id IN (${list})`).all(...ids) as PostRow[]).map((p) => [p.id, p]),
   );
   const jobs = new Map((db.prepare(`SELECT * FROM jobs WHERE post_id IN (${list})`).all(...ids) as JobRow[]).map((j) => [j.post_id as number, j]));
   const replies = db.prepare(
@@ -61,7 +61,7 @@ function withContext(rows: DraftRow[]) {
       replies: replies.filter((r) => r.draft_id === d.id).map(({ draft_id: _d, ...r }) => r),
       parent,
       edited: d.edited === 1,
-      post: p ? { ...p, text: p.text.length > 1500 ? `${p.text.slice(0, 1500)}…` : p.text } : null,
+      post: p ? { ...p, text: p.text.length > 1500 ? `${p.text.slice(0, 1500)}…` : p.text, phones: JSON.parse(p.phones ?? "[]") as string[] } : null,
       job: j
         ? {
             title: role?.title ?? (j.title as string | null), company: role?.company ?? ex?.company ?? null,

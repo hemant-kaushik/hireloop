@@ -18,7 +18,7 @@ function windowOrDefault(): SendWindow {
   }
 }
 
-type PostRow = { id: number; status: string; reject_reason: string | null; seen_at: number };
+type PostRow = { id: number; status: string; reject_reason: string | null; seen_at: number; emails: string };
 type DraftRow = {
   id: number; post_id: number; kind: string; status: string; resume: string | null; sent_at: number | null;
   replied_at: number | null; outcome: string | null; parent_id: number | null; created_at: number;
@@ -32,7 +32,7 @@ export function buildStats(days: number, now = Date.now()) {
   const since = days > 0 ? startOfDay(win, now - (days - 1) * DAY) : 0;
   const inRange = (t: number | null) => t !== null && t >= since;
 
-  const posts = db.prepare("SELECT id, status, reject_reason, seen_at FROM posts WHERE status != 'duplicate'").all() as PostRow[];
+  const posts = db.prepare("SELECT id, status, reject_reason, seen_at, emails FROM posts WHERE status != 'duplicate'").all() as PostRow[];
   const drafts = db.prepare(
     "SELECT id, post_id, kind, status, resume, sent_at, replied_at, outcome, parent_id, created_at FROM drafts",
   ).all() as DraftRow[];
@@ -44,8 +44,8 @@ export function buildStats(days: number, now = Date.now()) {
   const has = (p: PostRow, f: (d: DraftRow) => boolean) => (emailsByPost.get(p.id) ?? []).some(f);
   const count = (f: (p: PostRow) => boolean) => cohort.filter(f).length;
   const drafted = (p: PostRow) => has(p, (d) => d.status !== "skipped");
-  const hasEmail = (p: PostRow) => p.status === "matched" || drafted(p); // a drafted post was matched at the time
-  const fit = (p: PostRow) => p.status === "no_email" || hasEmail(p);
+  const hasEmail = (p: PostRow) => p.status === "matched" || (p.status === "phone" && p.emails !== "[]") || drafted(p); // a drafted post was matched at the time
+  const fit = (p: PostRow) => p.status === "no_email" || p.status === "phone" || hasEmail(p);
   const job = (p: PostRow) => p.status === "filtered_out" || fit(p);
   const passed = (p: PostRow) => p.status === "not_job" || p.status === "error" || job(p);
   const funnel = [

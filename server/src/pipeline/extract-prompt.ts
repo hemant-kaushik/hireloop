@@ -3,7 +3,7 @@
 // 010: one post can list many roles (job lists), so the LLM returns `roles[]` and the rules check each one.
 
 import { z } from "zod";
-import { EMAIL_RE, extractEmails, normalizeEmail } from "../lib/text.js";
+import { EMAIL_RE, extractEmails, normalizeEmail, PHONE_RE } from "../lib/text.js";
 
 const MAX_CHARS = 6000;
 export const MAX_ROLES = 20;
@@ -106,10 +106,6 @@ function normalize(raw: z.infer<typeof RawSchema>): Extraction {
 }
 
 export const ExtractionSchema = RawSchema.transform(normalize);
-
-// 10–15 digits with at most one separator between digits (space, dash, dot, or ")"),
-// so "…6789. 2-4 yrs" stops at the number and doesn't swallow the next sentence.
-const PHONE_RE = /(?<![\w+])\+?\(?\d(?:(?:\)\s?|[\s.-])?\d){9,14}(?![\w])/g;
 
 /**
  * What the LLM sees: emails → [EMAIL1], [EMAIL2]… numbered like posts.emails (the server regex, in order of
