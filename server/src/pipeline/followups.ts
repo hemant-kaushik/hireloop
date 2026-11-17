@@ -65,6 +65,7 @@ export function createDueFollowups(now = Date.now()): number {
       company: ex?.roles[d.role_index]?.company ?? ex?.company ?? "",
       intro: "",
       highlights: "",
+      details: "",
       relevant_experience: resume.relevant_experience ?? "",
       resume_stack: resume.stack ?? "",
       resume_link: resume.link,

@@ -83,7 +83,7 @@ That's about 23 LLM calls per session, well within free quotas. Matching posts w
 | **Popup** (`extension/popup.html`) | Shows server status, captured / delivered / queued counts, a pause switch. | So you can see capture is working without opening anything. |
 | **Ingest API** (`POST /api/ingest`) | Stores posts by key (URN or `ck:` hash). Same key with longer text → update. Same text + same author under a new key → ignored. Same text, different author → `duplicate`. Every decision goes to `events`. Returns right away. | The extension never waits on an LLM. Accept fast, process later. |
 | **Stage 1 · Keyword gate** | Regex for hiring signals (hiring, opening, vacancy, JD, send your CV, DM me, email address…). | Free and instant. Keeps you on the free tier. |
-| **Stage 2 · Classify + extract** | One LLM call → JSON: `is_job_post, is_job_seeker, company, summary, roles[]`; each role has `title, exp_min, exp_max, location, work_mode, tech_stack[], apply_url, email_refs` (job lists have many roles, 010). Zod-validated. | One call instead of two halves quota use. **Safety rule:** emails come only from the server's regex; the LLM sees numbered `[EMAILn]` placeholders and links are kept only if they appear in the post. |
+| **Stage 2 · Classify + extract** | One LLM call → JSON: `is_job_post, is_job_seeker, company, summary, roles[]`; each role has `title, exp_min, exp_max, location, work_mode, tech_stack[], nice_to_have[], apply_url, email_refs` (job lists have many roles, 010), plus the post's `apply` instructions (023). Zod-validated. | One call instead of two halves quota use. **Safety rule:** emails come only from the server's regex; the LLM sees numbered `[EMAILn]` placeholders and links are kept only if they appear in the post. |
 | **Stage 3 · Filter + score** | Plain code reads `preferences.yaml`: roles, years vs. required range, locations, must-have / avoid keywords. Score = stack overlap with your skills, plus reasons. | Predictable, free, and you can see exactly why a post was dropped. |
 | **Stage 4 · Draft email** | Prompt = `profile.md` + extracted job + style rules (under 150 words, plain text, name 2–3 matching skills, one clear ask, no invented experience). | Runs only on the few posts worth sending, so it can use the better model. |
 | **LLM gateway** | `generateJSON(prompt, schema)`: Gemini → Groq → Ollama fallback, token-bucket rate limiter, one retry on invalid JSON. | Providers are interchangeable, so a quota cut never stops the job search. |
@@ -164,6 +164,8 @@ jobs      post_id UNIQUE, is_job_post, title, company, exp_min, exp_max,
           provider, model, extracted_at                          ← phase 2
           roles(json), role_results(json), best_role, extract_version
                                      ← v4 (010): the flat fields hold the best role
+          apply_info(json: instructions, subject_format, details_requested)
+                                     ← v10 (023); roles[] also carry nice_to_have; extract_version 3
 
 flags     post_id UNIQUE, note, status, reason, created_at       ← v4: "Wrong?" flags
 
@@ -256,7 +258,7 @@ Decisions from the owner's answers are recorded in `docs/006-phase-2-plan.md` an
 - Rules from `preferences.yaml`, plain code, every rejection with a reason:
   - Words match as **whole words**, case-insensitive (like the friend's repo's `\b…\b` regexes), with aliases (node = node.js = nodejs, bangalore = bengaluru, gurgaon = gurugram) and safe handling of `c++`, `.net`, `next.js`.
   - `avoid` and `block_authors` → `filtered_out`.
-  - Experience: kept if the post's range overlaps `accept_exp_range`.
+  - Experience: kept if the post's **minimum** years are inside `accept_exp_range` (023; before that, any overlap).
   - Location: kept if any of `locations` matches.
   - Role: must match `roles`.
   - **Not stated** (experience or location missing) → kept, with lower score and a reason like "experience not stated".
@@ -359,6 +361,18 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 - A fitting post with an HR phone gets the status **`phone`** (Posts → 📞 Phone): email only → Matched; phone only or phone + email → Phone; neither → Apply manually.
 - Phone + email posts still get an email draft (call *and* email). Phone-only posts get none.
 - Older matched / Apply-manually posts with a phone move to Phone once at startup (`phone_lead` event).
+
+**023 — Following the post's instructions; minimum experience** ✅ built
+- **Extraction** (same LLM call) also returns:
+  - each role's `nice_to_have[]` (good to have / preferred / a plus)
+  - the post's `apply`: instructions, an exact subject format, and the details applicants must include
+- **Drafting** (same LLM call) also returns:
+  - the resume that fits the whole post (required stack, then good to have)
+  - the subject in the post's format
+  - an answer for each requested detail
+  - notes on instructions the email can't follow
+- **Details:** values come from `email.yaml` `details:` (only the labels go to the LLM) or from facts in the profile / post. Unknown values become `[FILL IN]`: the draft is listed under **Drafts → Needs details**, and Approve is refused until each one is replaced.
+- **Experience:** the role's **minimum** years must be inside `accept_exp_range`. With [2, 4], "1+" and "0–2" are dropped; "2–5" and "3+" are kept.
 
 **Not planned now**
 - Component library / tooltip polish.

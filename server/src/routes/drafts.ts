@@ -7,8 +7,8 @@ import {
   approveDraft, createDraft, DraftError, editDraft, getDraft, pendingDraftIds, regenerateDraft, rejectDraft, reopenDraft, retryDraft, sendRealDraft,
   type DraftRow,
 } from "../pipeline/drafts.js";
-import { rowToExtraction, type JobRow } from "../pipeline/job-row.js";
-import { runState, startProcessing } from "../pipeline/process.js";
+import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
+import { refreshForDraft, runState, startProcessing } from "../pipeline/process.js";
 import { setOutcome } from "../replies/check.js";
 import { createDueFollowups } from "../pipeline/followups.js";
 import type { RoleResult } from "../pipeline/rules.js";
@@ -17,7 +17,14 @@ export const draftsRouter = Router();
 
 const STATUSES = ["drafted", "approved", "sending", "skipped", "rejected", "sent", "test_sent", "failed"];
 
-type PostRow = { id: number; author: string | null; author_headline: string | null; author_url: string | null; url: string | null; job_url: string | null; text: string; posted_label: string | null; status: string; phones: string | null };
+/** 023: drafts in To review that still have a [FILL IN] (listed under "Needs details"). */
+const NEEDS = "(status = 'drafted' AND (body LIKE '%[FILL IN]%' OR subject LIKE '%[FILL IN]%'))";
+
+/** [EMAIL2] → the post's 2nd email (the LLM only saw placeholders; you see the real address). */
+const unmask = (s: string | null, emails: string[]) => s?.replace(/\[EMAIL(\d+)\]/g, (m, n: string) => emails[Number(n) - 1] ?? m) ?? null;
+
+type PostRow = { id: number; author: string | null; author_headline: string | null; author_url: string | null; url: string | null; job_url: string | null; text: string; posted_label: string | null; status: string; phones: string | null; emails: string };
+const withoutEmails = ({ emails: _e, ...p }: PostRow) => p;
 
 /** A draft with what the review card needs: the post, the job and the other roles that fit. */
 function withContext(rows: DraftRow[]) {
@@ -25,7 +32,7 @@ function withContext(rows: DraftRow[]) {
   const ids = [...new Set(rows.map((d) => d.post_id))];
   const list = ids.map(() => "?").join(",");
   const posts = new Map(
-    (db.prepare(`SELECT id, author, author_headline, author_url, url, job_url, text, posted_label, status, phones FROM posts WHERE id IN (${list})`).all(...ids) as PostRow[]).map((p) => [p.id, p]),
+    (db.prepare(`SELECT id, author, author_headline, author_url, url, job_url, text, posted_label, status, phones, emails FROM posts WHERE id IN (${list})`).all(...ids) as PostRow[]).map((p) => [p.id, p]),
   );
   const jobs = new Map((db.prepare(`SELECT * FROM jobs WHERE post_id IN (${list})`).all(...ids) as JobRow[]).map((j) => [j.post_id as number, j]));
   const replies = db.prepare(
@@ -61,15 +68,26 @@ function withContext(rows: DraftRow[]) {
       replies: replies.filter((r) => r.draft_id === d.id).map(({ draft_id: _d, ...r }) => r),
       parent,
       edited: d.edited === 1,
-      post: p ? { ...p, text: p.text.length > 1500 ? `${p.text.slice(0, 1500)}…` : p.text, phones: JSON.parse(p.phones ?? "[]") as string[] } : null,
+      post: p ? { ...withoutEmails(p), text: p.text.length > 1500 ? `${p.text.slice(0, 1500)}…` : p.text, phones: JSON.parse(p.phones ?? "[]") as string[] } : null,
       job: j
         ? {
             title: role?.title ?? (j.title as string | null), company: role?.company ?? ex?.company ?? null,
             exp_min: role?.exp_min ?? null, exp_max: role?.exp_max ?? null, location: role?.location ?? null, work_mode: role?.work_mode ?? null,
             tech_stack: role?.tech_stack ?? [], score: results[d.role_index]?.score ?? (j.score as number | null),
             summary: ex?.summary ?? null, apply_url: role?.apply_url ?? ex?.apply_url ?? null, roles: ex?.roles.length ?? 1,
+            nice_to_have: role?.nice_to_have ?? [],
+            stale: (j.extract_version as number) < EXTRACT_VERSION, // 023: Regenerate re-reads the post first
           }
         : null,
+      // 023: how the post asks to apply (null when it says nothing beyond an address / link)
+      apply:
+        ex && (ex.apply.instructions || ex.apply.subject_format || ex.apply.details_requested.length)
+          ? {
+              instructions: unmask(ex.apply.instructions, JSON.parse(p?.emails ?? "[]") as string[]),
+              subject_format: ex.apply.subject_format,
+              details_requested: ex.apply.details_requested,
+            }
+          : null,
       other_roles: otherRoles,
     };
   });
@@ -79,10 +97,15 @@ function withContext(rows: DraftRow[]) {
 draftsRouter.get("/", (req, res) => {
   createDueFollowups(); // 016: follow-ups that came due since the last look (free, no LLM)
   const status = typeof req.query.status === "string" ? req.query.status : "drafted";
-  // "replied" is not a status: sent emails with a real reply (014).
-  const where = status === "replied" ? "WHERE status = 'sent' AND replied_at IS NOT NULL" : STATUSES.includes(status) ? "WHERE status = ?" : "";
+  // "replied" is not a status: sent emails with a real reply (014). "needs_details" (023): drafted with a [FILL IN];
+  // "drafted" (To review) then lists only the ones without.
+  const where =
+    status === "replied" ? "WHERE status = 'sent' AND replied_at IS NOT NULL"
+    : status === "needs_details" ? `WHERE ${NEEDS}`
+    : status === "drafted" ? `WHERE status = 'drafted' AND NOT ${NEEDS}`
+    : STATUSES.includes(status) ? "WHERE status = ?" : "";
   const order =
-    status === "drafted" ? "ORDER BY created_at ASC, id ASC"
+    status === "drafted" || status === "needs_details" ? "ORDER BY created_at ASC, id ASC"
     : status === "approved" ? "ORDER BY approved_at ASC, id ASC"
     : status === "replied" ? "ORDER BY replied_at DESC, id DESC"
     : status === "sent" ? "ORDER BY sent_at DESC, id DESC"
@@ -93,6 +116,8 @@ draftsRouter.get("/", (req, res) => {
     (db.prepare("SELECT status, COUNT(*) AS n FROM drafts GROUP BY status").all() as { status: string; n: number }[]).map((c) => [c.status, c.n]),
   );
   counts.replied = (db.prepare("SELECT COUNT(*) AS n FROM drafts WHERE status = 'sent' AND replied_at IS NOT NULL").get() as { n: number }).n;
+  counts.needs_details = (db.prepare(`SELECT COUNT(*) AS n FROM drafts WHERE ${NEEDS}`).get() as { n: number }).n;
+  counts.drafted = (counts.drafted ?? 0) - counts.needs_details;
   const email = checkEmailSettings();
   let from: string | null = null;
   try {
@@ -135,6 +160,7 @@ draftsRouter.post("/", async (req, res) => {
     return;
   }
   try {
+    await refreshForDraft(postId); // 023: re-read an older post first, so the draft follows its instructions
     res.json({ ok: true, draft: one(await createDraft(postId, roleIndex)) });
   } catch (err) {
     fail(res, err);
@@ -191,7 +217,10 @@ draftsRouter.post("/:id/regenerate", async (req, res) => {
   if (busy(res)) return;
   const hint = (req.body as { hint?: unknown } | undefined)?.hint;
   try {
-    res.json({ ok: true, draft: one(await regenerateDraft(idOf(req.params.id), typeof hint === "string" ? hint : null)) });
+    const id = idOf(req.params.id);
+    const d = getDraft(id);
+    if (d?.kind === "email" && d.status === "drafted") await refreshForDraft(d.post_id); // 023: older post → re-read it first
+    res.json({ ok: true, draft: one(await regenerateDraft(id, typeof hint === "string" ? hint : null)) });
   } catch (err) {
     fail(res, err);
   }

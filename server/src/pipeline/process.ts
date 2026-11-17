@@ -8,9 +8,9 @@ import { logEvent } from "../lib/events.js";
 import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile.js";
 import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import { extractJob, type Extraction } from "./extract.js";
-import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "./job-row.js";
+import { EXTRACT_VERSION, PER_ROLE_VERSION, rowToExtraction, type JobRow } from "./job-row.js";
 import { prefilter } from "./prefilter.js";
-import { createDraft, DraftError, pendingDraftIds, retireDrafts } from "./drafts.js";
+import { createDraft, DraftError, EMAILABLE, pendingDraftIds, retireDrafts } from "./drafts.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { applyRules } from "./rules.js";
 
@@ -38,17 +38,17 @@ const q = {
   ),
   legacy: db.prepare(
     `SELECT p.id FROM jobs j JOIN posts p ON p.id = j.post_id
-     WHERE j.extract_version < ${EXTRACT_VERSION} AND p.status IN ('not_job','filtered_out','matched','no_email','phone') ORDER BY p.id`,
+     WHERE j.extract_version < ${PER_ROLE_VERSION} AND p.status IN ('not_job','filtered_out','matched','no_email','phone') ORDER BY p.id`,
   ),
   setStatus: db.prepare("UPDATE posts SET status = ?, reject_reason = ? WHERE id = ?"),
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
   upsertJob: db.prepare(`
-    INSERT INTO jobs (post_id, is_job_post, is_job_seeker, company, emails, apply_url, summary, roles, provider, model, extracted_at,
+    INSERT INTO jobs (post_id, is_job_post, is_job_seeker, company, emails, apply_url, summary, roles, apply_info, provider, model, extracted_at,
                       extract_version, other_titles, tech_stack, score, match_reasons, filter_reasons, role_results, best_role)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${EXTRACT_VERSION}, '[]', '[]', NULL, '[]', '[]', '[]', NULL)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${EXTRACT_VERSION}, '[]', '[]', NULL, '[]', '[]', '[]', NULL)
     ON CONFLICT(post_id) DO UPDATE SET
       is_job_post = excluded.is_job_post, is_job_seeker = excluded.is_job_seeker, company = excluded.company,
-      emails = excluded.emails, apply_url = excluded.apply_url, summary = excluded.summary, roles = excluded.roles,
+      emails = excluded.emails, apply_url = excluded.apply_url, summary = excluded.summary, roles = excluded.roles, apply_info = excluded.apply_info,
       provider = excluded.provider, model = excluded.model, extracted_at = excluded.extracted_at,
       extract_version = excluded.extract_version`),
   // Rules output. The flat role columns hold the best role (or the first one if none fits).
@@ -123,7 +123,7 @@ export async function processPost(id: number, ctx: Ctx): Promise<string> {
   const e = res.data;
   q.upsertJob.run(
     id, e.is_job_post ? 1 : 0, e.is_job_seeker ? 1 : 0, e.company, post.emails, e.apply_url, e.summary, JSON.stringify(e.roles),
-    res.provider, res.model, Date.now(),
+    JSON.stringify(e.apply), res.provider, res.model, Date.now(),
   );
   logEvent(id, "llm_extract", {
     provider: res.provider, model: res.model, is_job_post: e.is_job_post, roles: e.roles.length, title: e.roles[0]?.title ?? null,
@@ -147,6 +147,7 @@ async function draftPending(): Promise<void> {
   state.total += ids.length;
   for (const id of ids) {
     try {
+      await refreshForDraft(id); // 023: older extractions don't have the post's good-to-have skills / instructions
       const d = await createDraft(id);
       const key = d.status === "skipped" ? "draft_skipped" : "drafted";
       state.counts[key] = (state.counts[key] ?? 0) + 1;
@@ -201,6 +202,26 @@ export function startProcessing(limit = 500, opts: { reextractLegacy?: boolean; 
     }
   })();
   return runState();
+}
+
+/**
+ * 023: a post extracted before the current extraction (no good-to-have skills, no how-to-apply instructions) is
+ * re-read first (pre-filter → LLM → rules, 1 LLM call), so its draft can follow the post. No-op for fresh posts.
+ * Throws DraftError if the post no longer gets an email (e.g. a new rule drops it; its unsent draft is then Rejected).
+ */
+export async function refreshForDraft(postId: number): Promise<void> {
+  const j = q.job.get(postId) as JobRow | undefined;
+  if (!j || j.extract_version >= EXTRACT_VERSION) return;
+  logEvent(postId, "reextract_for_draft", { from_version: j.extract_version });
+  const status = await processPost(postId, loadCtx());
+  if (EMAILABLE.includes(status)) return;
+  const why = (db.prepare("SELECT reject_reason FROM posts WHERE id = ?").get(postId) as { reject_reason: string | null } | undefined)?.reject_reason;
+  throw new DraftError(
+    status === "error" ? 502 : 409,
+    status === "error"
+      ? `Couldn't re-read the post for its instructions (LLM failed${why ? `: ${why}` : ""}). Try again later.`
+      : `Re-read the post for its instructions: it's now ${status.replace(/_/g, " ")}${why ? ` (${why})` : ""}, so it gets no email. Its unsent draft moved to Rejected.`,
+  );
 }
 
 /** Re-extract button: the whole pipeline on one post (pre-filter → LLM → rules). Throws LlmBudgetError / profile errors. */

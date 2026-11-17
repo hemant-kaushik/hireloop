@@ -210,7 +210,11 @@ export type Draft = {
   job: {
     title: string | null; company: string | null; exp_min: number | null; exp_max: number | null; location: string | null; work_mode: string | null;
     tech_stack: string[]; score: number | null; summary: string | null; apply_url: string | null; roles: number;
+    nice_to_have: string[]; // 023
+    stale: boolean; // 023: read before good-to-have / instructions existed; Regenerate re-reads the post (+1 LLM call)
   } | null;
+  /** 023: how the post asks to apply (null when it gives only an address or link). */
+  apply: { instructions: string | null; subject_format: string | null; details_requested: string[] } | null;
   other_roles: { index: number; title: string | null; score: number | null; emails: string[]; same_email: boolean; draft: { id: number; status: string } | null }[];
 };
 

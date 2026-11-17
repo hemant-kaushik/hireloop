@@ -88,7 +88,7 @@ test("021 greeting: the first name in the HR email address, else empty (→ 'Hi,
 });
 
 test("021 empty greeting renders 'Hi,'; setGreeting swaps it; signature has no links", () => {
-  const v = (hr: string) => ({ hr_name: hr, my_name: "A", role: "Dev", company: "", intro: "", highlights: "", relevant_experience: "", resume_stack: "", resume_link: "x", signature: "" });
+  const v = (hr: string) => ({ hr_name: hr, my_name: "A", role: "Dev", company: "", intro: "", highlights: "", details: "", relevant_experience: "", resume_stack: "", resume_link: "x", signature: "" });
   assert.equal(renderTemplate("Hi {{hr_name}},\n\nBody", v("")), "Hi,\n\nBody");
   assert.equal(renderTemplate("Hi {{hr_name}},\n\nBody", v("Priya")), "Hi Priya,\n\nBody");
   assert.equal(renderTemplate("**Core Stack:** {{resume_stack}}\nNext", v("")), "Next"); // other empty placeholders still drop their line
@@ -110,7 +110,7 @@ test("resume: most match words in title + stack; ties → the first", () => {
 });
 
 test("template: placeholders filled, a line with an empty placeholder is dropped", () => {
-  const v = { hr_name: "Divya", my_name: "T C", role: "SDE", company: "", intro: "I'm T C.", highlights: "Built things.", relevant_experience: "", resume_stack: "", resume_link: "L", signature: "T C" };
+  const v = { hr_name: "Divya", my_name: "T C", role: "SDE", company: "", intro: "I'm T C.", highlights: "Built things.", details: "", relevant_experience: "", resume_stack: "", resume_link: "L", signature: "T C" };
   const out = renderTemplate("Hi {{hr_name}},\n\n{{intro}}\nAt {{company}}\nRelevant: {{relevant_experience}}\n\n\nResume: {{resume_link}}", v);
   assert.equal(out, "Hi Divya,\n\nI'm T C.\n\nResume: L");
 });

@@ -15,11 +15,13 @@ const role: Role = {
   work_mode: "onsite",
   employment_type: "full-time",
   tech_stack: ["Node.js", "React", "PostgreSQL", "AWS"],
+  nice_to_have: [],
   apply_url: null,
   email_refs: [],
 };
 const post = (roles: Partial<Role>[], o: Partial<Extraction> = {}): Extraction => ({
   is_job_post: true, is_job_seeker: false, company: "Acme", apply_url: null, summary: "Node dev",
+  apply: { instructions: null, subject_format: null, details_requested: [] },
   roles: roles.map((r) => ({ ...role, ...r })), ...o,
 });
 const skills = skillsFromProfile(DUMMY_PROFILE);
@@ -47,12 +49,12 @@ test("no email → no_email (Apply manually)", () => {
   assert.ok(r.matchReasons.some((m) => /apply manually/i.test(m)));
 });
 
-test("experience: outside range filtered; '3+' overlaps; not stated keeps half credit", () => {
+test("experience: outside range filtered; '3+' in range; not stated keeps half credit", () => {
   assert.equal(run({ exp_min: 6, exp_max: 10 }).status, "filtered_out");
   assert.match(run({ exp_min: 6, exp_max: 10 }).filterReasons[0], /Needs 6–10 yrs; you accept 1–4 yrs/);
   const plus = run({ exp_min: 3, exp_max: null });
   assert.equal(plus.status, "matched");
-  assert.ok(plus.matchReasons.includes("Experience overlaps your range: 3+ yrs"));
+  assert.ok(plus.matchReasons.includes("Experience in your range: 3+ yrs"));
   const none = run({ exp_min: null, exp_max: null });
   assert.equal(none.status, "matched");
   assert.equal(none.score, Math.round(37.5 + 20 + 10 + 10));

@@ -127,6 +127,8 @@ details.preview .email-body { margin-top: 6px; }
 .score.hi { color: var(--ok); background: var(--ok-soft); } .score.mid { color: var(--accent-text); background: var(--accent-soft); } .score.lo { color: var(--muted); background: var(--sunk); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { border-radius: 999px; padding: 2px 10px; font-size: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
+.chip.nice { background: transparent; border-style: dashed; color: var(--muted); } /* 023: good to have */
+.apply-info { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-radius: 10px; background: var(--sunk); border-left: 3px solid var(--accent, var(--line)); } /* 023 */
 .badge.status-matched { background: var(--ok-soft); color: var(--ok); }
 .badge.status-no_email { background: var(--accent-soft); color: var(--accent-text); }
 .badge.status-phone { background: var(--warn-soft); color: var(--warn); }
