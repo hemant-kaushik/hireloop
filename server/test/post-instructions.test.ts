@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } from "./helpers.ts";
+import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, processAcceptDraft, profileDir, writeProfile } from "./helpers.ts";
 
 const PROFILE = DUMMY_PROFILE.replace("## Summary", "## Contact\n- Email: test.candidate@example.com\n- Phone: +91 90000 00000\n\n## Summary");
 const EMAIL_YAML = `
@@ -225,8 +225,7 @@ before(async () => {
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   close = () => server.close();
-  startProcessing(100);
-  for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
+  await processAcceptDraft({ startProcessing, runState }, db, 100);
 });
 after(() => {
   close();
@@ -289,8 +288,7 @@ test("an invented name in the LLM text is replaced with yours, with a warning", 
 
   // End to end: the fake model writes "I'm Shaurya Sharma" for this post.
   ingestPosts([{ key: "ck:named-000000000003", author: "HR Three", text: "[T:named] We're hiring a Backend Developer, Noida, 2-4 yrs. Mail hr@named.example" }]);
-  startProcessing(100);
-  for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
+  await processAcceptDraft({ startProcessing, runState }, db, 100);
   const d = (await call("GET", "/api/drafts?status=drafted")).body.drafts.find((x: any) => x.role_title === "Backend Developer");
   assert.match(d.body, /^Hi,\n\nI'm Test Candidate, a backend developer/);
   assert.ok(!d.body.includes("Shaurya"));
@@ -346,4 +344,32 @@ test("good-to-have skills the profile has must get a sentence in the email", () 
   const role = { title: "MERN Developer", company: null, exp_min: 2, exp_max: 4, location: null, work_mode: null, tech_stack: ["React"], nice_to_have: ["AI/LLM"], summary: null };
   assert.match(buildDraftPrompt({ profile: "p", template: "t", role, niceInProfile: ["AI/LLM"] }), /you MUST add one sentence .*\(AI\/LLM\)/);
   assert.ok(!/MUST add one sentence/.test(buildDraftPrompt({ profile: "p", template: "t", role, niceInProfile: [] })));
+});
+
+test("024: emailed posts leave Matched / Phone for ✉ Emailed; applied ones leave Apply manually for ✓ Applied", async () => {
+  const tab = async (s: string) => (await call("GET", `/api/posts?status=${s}`)).body;
+  const plain = ids.plain;
+  const draft = db.prepare("SELECT id FROM drafts WHERE post_id = ? AND kind = 'email'").get(plain) as { id: number };
+  assert.ok((await tab("accepted")).posts.some((p: any) => p.id === plain)); // 025: accepted, email in Drafts
+
+  // Sent → Emailed (a test send or a failed draft would leave it in Accepted).
+  db.prepare("UPDATE drafts SET status = 'test_sent' WHERE id = ?").run(draft.id);
+  assert.ok((await tab("accepted")).posts.some((p: any) => p.id === plain));
+  db.prepare("UPDATE drafts SET status = 'sent', sent_at = ? WHERE id = ?").run(Date.now(), draft.id);
+  const m = await tab("accepted");
+  assert.ok(!m.posts.some((p: any) => p.id === plain));
+  const e = await tab("emailed");
+  assert.ok(e.posts.some((p: any) => p.id === plain));
+  assert.equal(m.counts.emailed, e.total);
+  assert.equal(m.counts.accepted, m.total);
+
+  // Applied note → Applied.
+  db.prepare("UPDATE posts SET status = 'no_email' WHERE id = ?").run(plain);
+  db.prepare("DELETE FROM drafts WHERE post_id = ?").run(plain);
+  db.prepare("INSERT INTO notes (post_id, body, created_at, updated_at, applied_at) VALUES (?, 'n', 1, 1, NULL)").run(plain);
+  assert.ok((await tab("no_email")).posts.some((p: any) => p.id === plain));
+  db.prepare("UPDATE notes SET applied_at = ? WHERE post_id = ?").run(Date.now(), plain);
+  assert.ok(!(await tab("no_email")).posts.some((p: any) => p.id === plain));
+  const a = await tab("applied");
+  assert.deepEqual([a.posts.map((p: any) => p.id), a.counts.applied], [[plain], 1]);
 });

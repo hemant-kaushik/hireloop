@@ -231,7 +231,7 @@ export function Wizard() {
               Load the extension: <span className="mono">chrome://extensions</span> → Developer mode → Load unpacked → the <span className="mono">extension/</span> folder.
             </li>
             <li>Scroll LinkedIn (feed or a Posts search) as usual. Posts appear on the Posts page.</li>
-            <li>Click Process: free filters first, then the LLM reads the rest and drafts emails for matches.</li>
+            <li>Click Process: free filters first, then the LLM reads the rest. Accept the matches you want, and their emails get drafted.</li>
             <li>Review drafts on the Drafts page and approve. With dry run on, they come to you first.</li>
           </ol>
           {STEPS.slice(0, 5).some((s) => !s.done(health, secrets)) && (

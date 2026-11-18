@@ -18,7 +18,7 @@ export type RulesInput = {
   text: string;
   extraction: Extraction;
   prefs: Pick<Preferences, "roles" | "my_experience_years" | "accept_exp_range" | "locations" | "must_have_any" | "avoid"> &
-    Partial<Pick<Preferences, "disable_rules">>;
+    Partial<Pick<Preferences, "disable_rules" | "min_score">>;
   skills: string[]; // from profile.md "## Skills" (local only)
   emails: string[]; // from the server regex over the post text, numbered [EMAIL1]… in the prompt
   phones?: string[]; // 022: HR phone numbers in the post (never sent to the LLM)
@@ -33,7 +33,8 @@ export type RoleResult = {
 };
 
 export type RulesOutcome = {
-  status: "not_job" | "filtered_out" | "matched" | "no_email" | "phone"; // phone (022): fits and has an HR phone
+  // phone (022): fits and has an HR phone; contract (025): fits but is a contract / freelance job
+  status: "not_job" | "filtered_out" | "matched" | "no_email" | "phone" | "contract";
   score: number | null;
   matchReasons: string[];
   filterReasons: string[];
@@ -46,6 +47,20 @@ const fmtRange = (a: number | null, b: number | null) =>
 
 const SPREAD_LOCATION = /\b(pan[- ]india|anywhere in india|multiple (locations|cities)|across india)\b/i;
 const INTERN_TITLE = /\b(interns?|internships?|trainees?|apprentices?)\b/i;
+/** 025: a contract / freelance job. Bare "contract" isn't enough ("smart contracts" is a skill). */
+const CONTRACT_TEXT = new RegExp(
+  [
+    "contract(ual)?[- ]?(basis|based|role|roles|position|positions|job|jobs|opening|openings|hire|hiring|employment|engagement|duration|period|assignment|project)",
+    "on[- ]contract", "contractual", "c2h", "contract[- ]to[- ]hire", "freelanc(e|er|ers|ing)",
+    "\\d+\\s*(\\+|-|–|to)?\\s*\\d*\\s*months?'?\\s+(contract|c2h)", "contract\\s+(of|for)\\s+\\d+\\s*(months?|weeks?)",
+    "(job|employment|engagement|position)\\s*type\\s*[:\\-–]\\s*contract", "third[- ]party payroll",
+  ].map((p) => `\\b${p}\\b`).join("|"),
+  "i",
+);
+const CONTRACT_TITLE = /\b(contract(ual)?|freelanc\w*|c2h)\b/i;
+const isContract = (r: Role, text: string) =>
+  r.employment_type === "contract" || r.employment_type === "freelance" ||
+  (CONTRACT_TITLE.test(r.title ?? "") && !/smart contract/i.test(r.title ?? "")) || CONTRACT_TEXT.test(text);
 
 const EMPTY_ROLE: Role = {
   title: null, company: null, exp_min: null, exp_max: null, location: null, work_mode: null,
@@ -157,6 +172,12 @@ function evalRole(r: Role, text: string, multi: boolean, input: RulesInput): Omi
     );
   }
 
+  // ---- minimum score (025) ----
+  const minScore = prefs.min_score ?? 0;
+  if (!filter.length && minScore > 0 && Math.round(score) < minScore) {
+    filter.push(`Score ${Math.round(score)}: below your minimum score of ${minScore}`);
+  }
+
   const fit = filter.length === 0;
   return { fit, score: fit ? Math.round(score) : null, match_reasons: reasons, filter_reasons: filter };
 }
@@ -200,7 +221,10 @@ export function applyRules(input: RulesInput): RulesOutcome {
   const best = pool.reduce((a, b) => ((b.r.score ?? 0) > (a.r.score ?? 0) ? b : a));
   const hasEmail = best.r.emails.length > 0;
   const hasPhone = (input.phones ?? []).length > 0;
+  // The whole post text counts for contract words even in a job list ("all roles are on contract basis").
+  const contract = !input.prefs.disable_rules?.includes("contract") && isContract(roles[best.i], text);
   const matchReasons = [
+    ...(contract ? ["Contract job"] : []),
     ...best.r.match_reasons,
     ...(multi ? [`Fits ${fits.length} of ${roles.length} roles`] : []),
     ...(hasPhone
@@ -208,8 +232,8 @@ export function applyRules(input: RulesInput): RulesOutcome {
       : hasEmail ? [] : [emails.length ? "No email for this role: apply manually" : "No email in the post: apply manually"]),
   ];
   return {
-    // 022: a phone wins (owner calls; an email draft is still written when there's an email). Then email → matched.
-    status: hasPhone ? "phone" : hasEmail ? "matched" : "no_email",
+    // 025: contract jobs get their own tab first. 022: then a phone wins (call; email too if there is one). Then email → matched.
+    status: contract ? "contract" : hasPhone ? "phone" : hasEmail ? "matched" : "no_email",
     score: best.r.score,
     matchReasons,
     filterReasons: [],

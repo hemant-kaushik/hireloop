@@ -20,7 +20,7 @@ import { prefilter } from "../pipeline/prefilter.js";
 import { applyRules } from "../pipeline/rules.js";
 import { reasonCategory } from "../lib/reasons.js";
 
-const FUNNEL = ["duplicate", "blocked", "rejected_prefilter", "new", "error", "not_job", "filtered_out", "no_email", "phone", "matched"] as const;
+const FUNNEL = ["duplicate", "blocked", "rejected_prefilter", "new", "error", "not_job", "filtered_out", "no_email", "phone", "contract", "matched"] as const;
 const LABEL: Record<string, string> = {
   duplicate: "Duplicates",
   blocked: "Blocked author",
@@ -31,6 +31,7 @@ const LABEL: Record<string, string> = {
   filtered_out: "Filtered out (your rules)",
   no_email: "Apply manually",
   phone: "Phone (call)",
+  contract: "Contract",
   matched: "Matched (has email)",
 };
 const DAY = 86_400_000;

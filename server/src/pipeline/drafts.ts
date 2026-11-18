@@ -21,12 +21,14 @@ import type { RoleResult } from "./rules.js";
 
 const DAY = 86_400_000;
 
-/** Post statuses an email can be written for: matched, and phone (022: call + email when the post has both). */
-export const EMAILABLE = ["matched", "phone"];
-/** SQL: this post (alias `a`) needs an email draft: matched, or phone with an email for its best role (022). */
-export const DRAFTABLE_SQL = (a: string) =>
-  `(${a}.status = 'matched' OR (${a}.status = 'phone' AND EXISTS (SELECT 1 FROM jobs jd WHERE jd.post_id = ${a}.id
+/** Post statuses an email can be written for: matched, phone (022: call + email when the post has both), contract (025). */
+export const EMAILABLE = ["matched", "phone", "contract"];
+/** SQL: this post (alias `a`) can get an email draft: matched, or phone / contract with an email for its best role. */
+export const EMAILABLE_SQL = (a: string) =>
+  `(${a}.status = 'matched' OR (${a}.status IN ('phone', 'contract') AND EXISTS (SELECT 1 FROM jobs jd WHERE jd.post_id = ${a}.id
      AND json_array_length(json_extract(jd.role_results, '$[' || COALESCE(jd.best_role, 0) || '].emails')) > 0)))`;
+/** SQL: this post needs an email draft now: emailable and you accepted it (025: nothing is drafted before that). */
+export const DRAFTABLE_SQL = (a: string) => `(${a}.decision = 'accepted' AND ${EMAILABLE_SQL(a)})`;
 /** Statuses that count as "this address was (or is about to be) emailed" for the re-contact rule. */
 const CONTACTED = ["approved", "sending", "sent"];
 
@@ -466,6 +468,7 @@ export const pendingDraftIds = (): number[] => (q.pending.all() as { id: number 
 export async function createDraft(postId: number, roleIndex?: number): Promise<DraftRow> {
   const ctx = loadCtx();
   const t = targetFor(postId, roleIndex);
+  setDecision(postId, "accepted", "drafted"); // 025: drafting a post (or another of its roles) means you want it
   const existing = q.byRole.get(postId, t.roleIndex) as DraftRow | undefined;
   if (existing && existing.status !== "skipped") throw new DraftError(409, `Already drafted (draft #${existing.id}, ${existing.status})`);
   const to = t.emails.map(normalizeEmail).find(Boolean);
@@ -648,7 +651,23 @@ export function rejectDraft(id: number): DraftRow {
   const d = mustBe(id, ["drafted", "approved", "failed"]);
   db.prepare("UPDATE drafts SET status = 'rejected', approved_at = NULL, updated_at = ? WHERE id = ?").run(Date.now(), id);
   logEvent(d.post_id, "draft_rejected", { draft: id, was: d.status });
+  // 025: no other email of this post is still alive → the post moves to Rejected on Posts.
+  const live = db
+    .prepare("SELECT 1 FROM drafts WHERE post_id = ? AND kind = 'email' AND status NOT IN ('rejected') LIMIT 1")
+    .get(d.post_id);
+  if (d.kind === "email" && !live) setDecision(d.post_id, "rejected", "email rejected");
   return getDraft(id)!;
+}
+
+export type Decision = "accepted" | "rejected";
+
+/** 025: your Accept / Reject on a post (null = undecided). Logged to events when it changes. Returns true if it changed. */
+export function setDecision(postId: number, decision: Decision | null, why: string): boolean {
+  const cur = db.prepare("SELECT decision FROM posts WHERE id = ?").get(postId) as { decision: string | null } | undefined;
+  if (!cur || cur.decision === decision) return false;
+  db.prepare("UPDATE posts SET decision = ?, decided_at = ? WHERE id = ?").run(decision, decision ? Date.now() : null, postId);
+  logEvent(postId, decision ? `post_${decision}` : "post_undecided", { was: cur.decision, why });
+  return true;
 }
 
 /** Back to "To review" from Approved (before it's sent), Rejected, Failed or Test sent. */
@@ -658,6 +677,7 @@ export function reopenDraft(id: number): DraftRow {
     "UPDATE drafts SET status = 'drafted', skip_reason = NULL, approved_at = NULL, sent_at = NULL, message_id = NULL, error = NULL, attempts = 0, retry_at = NULL, updated_at = ? WHERE id = ?",
   ).run(Date.now(), id);
   logEvent(d.post_id, "draft_reopened", { draft: id, was: d.status });
+  if (d.kind === "email") setDecision(d.post_id, "accepted", "email reopened"); // 025: back out of Rejected on Posts
   return getDraft(id)!;
 }
 

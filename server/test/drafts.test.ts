@@ -223,7 +223,11 @@ test("without email.yaml: Process still runs, drafting is skipped with a note, S
   rmSync(emailFile, { force: true });
   const s = await run();
   assert.deepEqual([s.counts.matched, s.counts.phone], [2, 1]); // 022: "one" has an HR phone → Phone tab (still emailed)
-  assert.match(s.lastError ?? "", /Drafts skipped for 3 matched post\(s\): profile\/email\.yaml is missing/);
+  assert.equal(s.lastError, null); // 025: nothing is drafted before you accept
+  assert.equal(pendingDraftIds().length, 0);
+  db.exec("UPDATE posts SET decision = 'accepted' WHERE status IN ('matched', 'phone')");
+  const s2 = await run({ draftsOnly: true });
+  assert.match(s2.lastError ?? "", /Drafts skipped for 3 accepted post\(s\): profile\/email\.yaml is missing/);
   assert.equal(draftPrompts.length, 0);
   const p = checkProfile();
   assert.equal(p.files.email.state, "missing");
@@ -248,10 +252,13 @@ test("Draft them: best role, its own email, resume link, greeting, signature, ot
   assert.match(one.body, /Test Candidate\nSoftware Developer\n\+91 90000 00000$/); // 021: no LinkedIn/GitHub
   assert.deepEqual(one.post.phones, ["+91 98765 43210"]); // 021: the HR phone, for calling
   // 022 Phone tab: a fitting post with an HR phone; it has an email too, so it was drafted above.
-  const phoneTab = (await call("GET", "/api/posts?status=phone")).body;
-  assert.deepEqual([phoneTab.posts.map((p: any) => p.id), phoneTab.counts.phone], [[ids.one], 1]);
-  assert.deepEqual(phoneTab.posts[0].job.match_reasons.slice(-1), ["HR phone + email: call and email"]);
-  assert.deepEqual(phoneTab.posts[0].drafts.map((d: any) => d.status), ["drafted"]);
+  // 025: once accepted it leaves 📞 Phone for Accepted.
+  const tabs = (await call("GET", "/api/posts?status=accepted")).body;
+  assert.deepEqual([tabs.counts.phone, tabs.counts.accepted], [0, 3]);
+  const phonePost = tabs.posts.find((p: any) => p.id === ids.one);
+  assert.equal(phonePost.status, "phone");
+  assert.deepEqual(phonePost.job.match_reasons.slice(-1), ["HR phone + email: call and email"]);
+  assert.deepEqual(phonePost.drafts.map((d: any) => d.status), ["drafted"]);
   assert.deepEqual(one.warnings, []);
   assert.equal(one.job.company, "Example Labs");
 
@@ -268,7 +275,7 @@ test("Draft them: best role, its own email, resume link, greeting, signature, ot
   }
   const events = (await call("GET", `/api/posts/${ids.one}`)).body.events.map((e: any) => e.type);
   assert.ok(events.includes("draft_created"));
-  const posts = (await call("GET", "/api/posts?status=phone")).body.posts;
+  const posts = (await call("GET", "/api/posts?status=accepted")).body.posts;
   assert.deepEqual(posts.find((p: any) => p.id === ids.one).drafts.map((d: any) => d.status), ["drafted"]);
 });
 

@@ -44,8 +44,8 @@ export function buildStats(days: number, now = Date.now()) {
   const has = (p: PostRow, f: (d: DraftRow) => boolean) => (emailsByPost.get(p.id) ?? []).some(f);
   const count = (f: (p: PostRow) => boolean) => cohort.filter(f).length;
   const drafted = (p: PostRow) => has(p, (d) => d.status !== "skipped");
-  const hasEmail = (p: PostRow) => p.status === "matched" || (p.status === "phone" && p.emails !== "[]") || drafted(p); // a drafted post was matched at the time
-  const fit = (p: PostRow) => p.status === "no_email" || p.status === "phone" || hasEmail(p);
+  const hasEmail = (p: PostRow) => p.status === "matched" || ((p.status === "phone" || p.status === "contract") && p.emails !== "[]") || drafted(p); // a drafted post was matched at the time
+  const fit = (p: PostRow) => p.status === "no_email" || p.status === "phone" || p.status === "contract" || hasEmail(p);
   const job = (p: PostRow) => p.status === "filtered_out" || fit(p);
   const passed = (p: PostRow) => p.status === "not_job" || p.status === "error" || job(p);
   const funnel = [

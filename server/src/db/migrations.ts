@@ -244,4 +244,15 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE jobs ADD COLUMN apply_info TEXT;
   `,
+
+  // v11 — 025: your Accept / Reject on a post (NULL = not decided). Only accepted posts get an email drafted.
+  // Posts drafted before 025 count as accepted (or rejected, if every email draft of theirs was rejected).
+  `
+  ALTER TABLE posts ADD COLUMN decision TEXT;
+  ALTER TABLE posts ADD COLUMN decided_at INTEGER;
+  UPDATE posts SET decision = 'accepted', decided_at = (SELECT MIN(d.created_at) FROM drafts d WHERE d.post_id = posts.id)
+   WHERE EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = posts.id AND d.kind = 'email' AND d.status != 'rejected');
+  UPDATE posts SET decision = 'rejected', decided_at = (SELECT MAX(d.updated_at) FROM drafts d WHERE d.post_id = posts.id)
+   WHERE decision IS NULL AND EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = posts.id AND d.kind = 'email');
+  `,
 ];

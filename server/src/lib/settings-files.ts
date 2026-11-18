@@ -94,6 +94,7 @@ export function preferencesForm(): { values: PrefsForm | null; check: FileStatus
       roles: strList(o.roles),
       my_experience_years: numOr(o.my_experience_years, 0),
       accept_exp_range: pairOr(o.accept_exp_range, [0, 3]),
+      min_score: numOr(o.min_score, 0),
       locations: strList(o.locations),
       must_have_any: strList(o.must_have_any),
       avoid: strList(o.avoid),
@@ -194,12 +195,13 @@ export function savePreferencesForm(values: unknown): FileStatus {
   const curSend = (cur.send && typeof cur.send === "object" ? cur.send : {}) as Record<string, unknown>;
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const changes: Change[] = [];
-  const TOP = ["roles", "my_experience_years", "accept_exp_range", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days"];
+  const TOP = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days"];
   for (const k of TOP) {
     if (!(k in v)) continue;
     let val = v[k];
     if (Array.isArray(val) && k !== "accept_exp_range") val = strList(val).map((x) => x.trim()).filter(Boolean);
     if (k === "max_post_age_days" && (val === null || val === "")) val = undefined;
+    if (k === "min_score" && (val === null || val === "" || val === 0) && !(k in cur)) continue; // 025: 0 = off, no need to add it
     if (Array.isArray(val) && !val.length && !(k in cur)) continue; // don't add empty optional keys
     if (!same(val, cur[k])) changes.push({ path: [k], value: val });
   }
@@ -239,6 +241,7 @@ export function savePreferencesForm(values: unknown): FileStatus {
   }
   if ("my_experience_years" in v) doc.setIn(["my_experience_years"], v.my_experience_years);
   if ("accept_exp_range" in v) setList(["accept_exp_range"], flow(v.accept_exp_range as unknown[]));
+  if ("min_score" in v && (doc.has("min_score") || Number(v.min_score) > 0)) doc.setIn(["min_score"], Number(v.min_score) || 0);
   if ("max_post_age_days" in v) {
     if (v.max_post_age_days === null || v.max_post_age_days === "") doc.deleteIn(["max_post_age_days"]);
     else doc.setIn(["max_post_age_days"], v.max_post_age_days);

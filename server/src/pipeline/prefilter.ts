@@ -10,7 +10,7 @@
 import { hasPhrase } from "../lib/match.js";
 import { tooOld } from "./post-age.js";
 
-export const RULE_IDS = ["f2f", "non_india", "local_only", "internship", "job_seeker", "low_salary", "staffing"] as const;
+export const RULE_IDS = ["f2f", "non_india", "local_only", "internship", "job_seeker", "low_salary", "staffing", "contract"] as const; // contract (025) is checked in rules.ts
 export type RuleId = (typeof RULE_IDS)[number];
 
 export type PrefilterResult =

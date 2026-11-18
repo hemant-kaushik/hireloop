@@ -217,6 +217,7 @@ drafted ─┬─► approved ─► sending ─┬─► sent         (real; co
 roles: [backend, full stack, sde, node]
 my_experience_years: 1.5
 accept_exp_range: [0, 3]
+min_score: 0               # optional (025): fitting posts scoring below it are filtered out
 locations: [bangalore, remote, gurgaon]
 must_have_any: [node, react, python]
 avoid: [unpaid, internship, sales]
@@ -264,6 +265,7 @@ Decisions from the owner's answers are recorded in `docs/006-phase-2-plan.md` an
   - **Not stated** (experience or location missing) → kept, with lower score and a reason like "experience not stated".
 - Score 0–100 = stack overlap 50 + role 20 + experience fit 20 + location 10 (half credit when not stated). Weights in one config object.
 - Matched with an email → `matched`. Matched without an email → `no_email` (Apply manually list, with the job card link if there is one).
+- `min_score` (025): a role that passes every rule but scores below it doesn't fit. Contract / freelance jobs that fit → `contract`.
 
 **009 — Verified models** ✅ built
 - Defaults verified with live calls: Gemini `gemini-3.5-flash-lite`, Groq `openai/gpt-oss-120b`. `llm:check -- --call` makes one test call per provider. (009 also added a paid OpenAI provider; removed in 011 at the owner's request.)
@@ -284,7 +286,7 @@ Owner decisions are in `docs/012-drafts-and-review.md`.
 - **What the LLM writes:** only `{{intro}}` and `{{highlights}}`. It sees `profile.md` without Contact and with the name masked, plus the role's extracted facts; never the post, author or emails.
 - **What the app fills in:** the greeting (since 021: the first name in the HR email address, else "Hi,"), the resume link and stack line (best `match`), and the signature (name, title, phone from profile.md Contact).
 - **Claim check:** stack terms and numbers not in profile.md are flagged on the card.
-- **When drafts are made:** automatically at the end of every Process run, for each Matched post (best role, that role's own email). A job list's other fitting roles can be drafted one by one if their address differs.
+- **When drafts are made:** when you **Accept** a post on Posts (025), and at the end of a Process run for accepted posts still without one (best role, that role's own email). Before 025 every Matched post was drafted automatically. A job list's other fitting roles can be drafted one by one if their address differs.
 - **Re-contact rule:** an address emailed or approved within `recontact_after_days` → `skipped`, with no LLM call; Approve re-checks it.
 - **Drafts page:** To review / Approved / Skipped / Rejected. Edit To, resume, subject and body; Approve / Reject / Regenerate (with a hint) / Back to review.
 
@@ -373,6 +375,22 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
   - notes on instructions the email can't follow
 - **Details:** values come from `email.yaml` `details:` (only the labels go to the LLM) or from facts in the profile / post. Unknown values become `[FILL IN]`: the draft is listed under **Drafts → Needs details**, and Approve is refused until each one is replaced.
 - **Experience:** the role's **minimum** years must be inside `accept_exp_range`. With [2, 4], "1+" and "0–2" are dropped; "2–5" and "3+" are kept.
+
+**024 — Emailed and Applied tabs** ✅ built
+- Posts → Matched / 📞 Phone list only posts still to email. Posts whose email is queued, sent, or skipped (address already emailed recently) are under **✉ Emailed**.
+- Apply manually lists only posts not yet applied. Posts marked applied are under **✓ Applied**.
+- These are views: the post status is unchanged.
+
+**025 — Accept / Reject, Contract tab, minimum score** ✅ built
+- `posts.decision` (migration v11): your **Accept** / **Reject** on a post. Only accepted posts get an email draft. Accept drafts it right away (1 LLM call).
+- Posts tabs: Matched / 📞 Phone / **Contract** (not decided) → **Accepted** (email in Drafts) → ✉ Emailed. **Rejected** holds posts you rejected, or whose email you rejected on Drafts.
+- New post status `contract`: fits your rules, but it's a contract / C2H / freelance job. It can still be accepted and emailed. Switch it off with `disable_rules: [contract]`.
+- `min_score` in preferences.yaml: fitting roles below it are filtered out.
+- Drafts card: **Show full post**. The Posts table uses the full window width.
+
+**026 — 📱 Mobile tab, one Filtered out tab** ✅ built
+- Accepted 📞 Phone posts with no email (nothing to draft) go to **📱 Mobile** (call them), not Accepted.
+- **Filtered out** lists every dropped post (pre-filtered, blocked, not a job, your rules), each row with its reason. Views only; statuses are unchanged.
 
 **Not planned now**
 - Component library / tooltip polish.

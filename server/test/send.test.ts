@@ -13,7 +13,7 @@ process.env.GMAIL_USER = "test.candidate@example.com";
 process.env.GMAIL_APP_PASSWORD = "dummy dummy dummy dummy";
 
 const { toHtml } = await import("../src/lib/email-format.ts");
-const { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } = await import("./helpers.ts");
+const { DUMMY_PREFS, DUMMY_PROFILE, cleanup, processAcceptDraft, profileDir, writeProfile } = await import("./helpers.ts");
 
 const PROFILE = DUMMY_PROFILE.replace("## Summary", `## Contact\n- Email: test.candidate@example.com\n- Phone: +91 90000 00000\n\n## Summary`);
 const EMAIL_YAML = `
@@ -161,8 +161,7 @@ before(async () => {
       text: `[T:${t}] We're hiring a Full Stack Developer, Noida, 2-4 yrs. Send CV to hr@${t}.example`,
     })).concat([{ key: "ck:send-n-000000000009", author: "Nikhil Rao", text: "[T:n] We're hiring a Full Stack Developer, Noida, 2-4 yrs. Apply at https://jobs.example/fs-1" }]),
   );
-  startProcessing();
-  for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
+  await processAcceptDraft({ startProcessing, runState }, db);
   for (const r of db.prepare("SELECT id, text FROM posts").all() as { id: number; text: string }[]) ids[/\[T:(\w+)\]/.exec(r.text)![1]] = r.id;
   const server = createApp().listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
@@ -311,7 +310,7 @@ test("Apply-manually note: on click, masked prompt, resume line, edit, mark appl
   assert.equal((await call("POST", `/api/posts/${ids.a}/note`)).status, 400); // matched posts get emails, not notes
   assert.equal((await call("PUT", `/api/posts/${id}/note`, { body: "Edited note" })).body.note.body, "Edited note");
   assert.ok((await call("POST", `/api/posts/${id}/applied`, { applied: true })).body.applied_at);
-  const p = (await call("GET", "/api/posts?status=no_email")).body.posts[0];
+  const p = (await call("GET", "/api/posts?status=applied")).body.posts[0];
   assert.equal(p.note.body, "Edited note");
   assert.ok(p.note.applied_at);
   assert.equal((await call("POST", `/api/posts/${id}/applied`, { applied: false })).body.applied_at, null);

@@ -16,7 +16,7 @@ before(async () => {
   ingestPosts(["a", "b", "c", "d"].map((t) => ({ key: `ck:today-${t}-00000000001`, author: `A ${t}`, text: `[${t}] We're hiring a Node.js developer. hr@${t}.example` })));
   const id: Record<string, number> = {};
   for (const r of db.prepare("SELECT id, text FROM posts").all() as { id: number; text: string }[]) id[/\[(\w)\]/.exec(r.text)![1]] = r.id;
-  db.prepare("UPDATE posts SET status = 'matched' WHERE id IN (?, ?, ?)").run(id.a, id.b, id.c); // d stays new
+  db.prepare("UPDATE posts SET status = 'matched', decision = 'accepted' WHERE id IN (?, ?, ?)").run(id.a, id.b, id.c); // d stays new
   const job = db.prepare("INSERT INTO jobs (post_id, is_job_post, extracted_at, title, company, score) VALUES (?, 1, 0, ?, ?, ?)");
   job.run(id.a, "Full Stack Developer", "Example Labs", 95);
   job.run(id.b, "Backend Engineer", "Northwind", 70);
@@ -43,7 +43,7 @@ after(() => {
 
 test("GET /api/today: counts, up next, activity in plain words, send status", async () => {
   const t = (await (await fetch(`${base}/api/today`)).json()) as Record<string, any>;
-  assert.deepEqual(t.counts, { newPosts: 1, toReview: 3, queued: 0, replies: 1, interviews: 0, needsDraft: 0, phoneLeads: 0 });
+  assert.deepEqual(t.counts, { newPosts: 1, toReview: 3, queued: 0, replies: 1, interviews: 0, needsDraft: 0, phoneLeads: 0, toDecide: 0 });
   assert.deepEqual(t.upNext.map((d: any) => [d.kind, d.role_title]), [
     ["followup", "QA Engineer"],
     ["email", "Full Stack Developer"],

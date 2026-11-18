@@ -80,7 +80,10 @@ todayRouter.get("/", (_req, res) => {
       replies: n("SELECT COUNT(*) AS n FROM replies WHERE kind = 'reply' AND received_at >= ?", now - 7 * DAY),
       interviews: n("SELECT COUNT(*) AS n FROM drafts WHERE outcome = 'interview'"),
       needsDraft: n(`SELECT COUNT(*) AS n FROM posts p WHERE ${DRAFTABLE_SQL("p")} AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id)`),
-      phoneLeads: n("SELECT COUNT(*) AS n FROM posts WHERE status = 'phone'"), // 022
+      phoneLeads: n("SELECT COUNT(*) AS n FROM posts WHERE status = 'phone' AND decision IS NULL"), // 022
+      // 025: Matched + Phone + Contract on Posts (not decided, not emailed)
+      toDecide: n(`SELECT COUNT(*) AS n FROM posts p WHERE p.status IN ('matched', 'phone', 'contract') AND p.decision IS NULL
+        AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id AND d.kind = 'email' AND d.status IN ('approved', 'sending', 'sent', 'skipped'))`),
     },
     funnel: week.funnel,
     // Guide page (020): has each end-to-end step really happened? All-time counts, no LLM.

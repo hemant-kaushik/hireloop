@@ -105,7 +105,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       done: p.drafts > 0,
       doing: (
         <ol>
-          <li>Matched posts get an email draft automatically at the end of Process.</li>
+          <li>On Posts → Matched, click <strong>Accept</strong> on the posts you want: each one gets an email draft (1 LLM call). <strong>Reject</strong> the rest.</li>
           <li>On Drafts, read each one: the greeting name, the resume link, and any yellow warning (a skill or number that isn't in your profile).</li>
           <li>
             Edit the text if needed. Use <kbd>J</kbd>/<kbd>K</kbd> to move, <strong>Rewrite with a hint</strong> to regenerate.
@@ -213,7 +213,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
           <li>
             Setup → Preferences → untick <strong>Dry run</strong> → Save.
           </li>
-          <li>Each day: scroll LinkedIn, Process, review drafts, approve. HireLoop sends in your hours, 60–120 s apart, up to your daily limit.</li>
+          <li>Each day: scroll LinkedIn, Process, accept the matches you want, review their drafts, approve. HireLoop sends in your hours, 60–120 s apart, up to your daily limit.</li>
           <li>
             Check replies on Drafts → <strong>Check now</strong>; watch progress on Stats.
           </li>
