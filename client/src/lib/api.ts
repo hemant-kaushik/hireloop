@@ -80,6 +80,8 @@ export type Post = {
   flag: Flag | null;
   drafts: { id: number; status: string; role_index: number; replied_at: number | null; outcome: string | null; kind: string }[];
   note: Note | null;
+  decision: "accepted" | "rejected" | null; // 025: your Accept / Reject (only accepted posts get an email drafted)
+  decided_at: number | null;
 };
 
 /** "Wrong?" flag: the owner says this decision is wrong (010). */
@@ -110,6 +112,12 @@ export const postsApi = {
   writeNote: (id: number, hint = "") => postJSON<{ ok: boolean; note: Note }>(`/api/posts/${id}/note`, { hint }),
   saveNote: (id: number, body: string) => sendJSON<{ ok: boolean; note: Note }>("PUT", `/api/posts/${id}/note`, { body }),
   applied: (id: number, applied: boolean) => postJSON<{ ok: boolean; applied_at: number | null }>(`/api/posts/${id}/applied`, { applied }),
+  /** 025: accepted drafts the email right away (1 LLM call); `note` says why there's no draft when there isn't one. */
+  decide: (id: number, decision: "accepted" | "rejected" | null) =>
+    postJSON<{ ok: boolean; decision: string | null; draft?: { id: number; status: string } | null; note?: string | null; rejected_drafts?: number }>(
+      `/api/posts/${id}/decision`,
+      { decision },
+    ),
 };
 
 /** One role in a post (job lists have many), merged with how your rules judged it. */
@@ -293,6 +301,7 @@ export type PrefsValues = {
   roles: string[];
   my_experience_years: number;
   accept_exp_range: [number, number];
+  min_score: number;
   locations: string[];
   must_have_any: string[];
   avoid: string[];
@@ -334,7 +343,7 @@ export const settingsApi = {
 
 export type Today = {
   ok: boolean;
-  counts: { newPosts: number; toReview: number; queued: number; replies: number; interviews: number; needsDraft: number };
+  counts: { newPosts: number; toReview: number; queued: number; replies: number; interviews: number; needsDraft: number; toDecide: number };
   funnel: { id: string; label: string; count: number }[];
   upNext: { id: number; kind: string; role_title: string | null; to_email: string; company: string | null; location: string | null; exp_min: number | null; exp_max: number | null; score: number | null }[];
   activity: { at: number; text: string; tone: "ok" | "accent" | "warn" | "bad" | "muted" }[];

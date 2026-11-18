@@ -62,7 +62,7 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
 
 ## Email drafts (Phase 3)
 - `profile/email.yaml` holds your resumes (Google Drive links, each with `match` words), your signature title, and the subject/body template with `{{placeholders}}`.
-- At the end of every **Process** run, each Matched post gets a draft for its best role, sent to that role's own email. The **Drafts** page also has a **Draft N matched posts** button.
+- **Nothing is drafted until you Accept the post** (Posts → Matched / 📞 Phone / Contract). Accept drafts it right away, for its best role, to that role's own email (1 LLM call). Reject moves it to **Rejected**. If drafting can't run then (no LLM budget, email.yaml not ready), **Draft N accepted posts** on Drafts does it later.
 - The LLM writes only two parts of your template: `{{intro}}` and `{{highlights}}`. It sees `profile.md` without your Contact section and with your name replaced by `[MY_NAME]`, plus the job's extracted facts. It never sees the post, the author or any email address.
 - The app fills in the greeting (the first name in the HR email address, else "Hi,"), the resume link and `stack` line, and the signature (name, title, phone).
 - **Following the post (023).** The same LLM calls also read what the post asks for:
@@ -73,6 +73,10 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
   - Posts processed before 023: use **Re-extract** on the post, then **Regenerate** the draft.
 - **Resume choice:** the LLM picks the resume that fits the whole post, with the required stack first and the good-to-have skills next. When it can't, the resume whose `match` words fit best is used. A resume you change by hand is kept when you Regenerate.
 - Write `**text**` in the template for bold: emails are sent as formatted HTML with a plain-text copy. The LLM may bold 2–3 key phrases.
+- **Posts → Matched / 📞 Phone / Contract** show only posts you haven't decided on. Accepted ones are under **Accepted** until their email is queued, sent or skipped (you already emailed that address recently): then they move to **✉ Emailed**. Posts you reject, or whose email you reject on Drafts, are under **Rejected**. Apply-manually posts you mark applied move to **✓ Applied**.
+- **Contract** lists fitting contract / C2H / freelance jobs (`disable_rules: [contract]` puts them back in Matched). `min_score` in preferences.yaml sends fitting posts that score below it to Filtered out. Click **Re-apply rules** after changing either.
+- On Drafts, **Show full post** shows the whole post next to its email.
+- Accepting a 📞 Phone post that has no email puts it in **📱 Mobile**, your call list. **Filtered out** lists every dropped post (pre-filtered, blocked, not a job, or your rules), and each row says why.
 - **Posts → 📞 Phone** lists posts that passed every filter and have an HR phone number (phone only, or phone + email: those still get an email draft). Email-only posts stay in Matched, with tap-to-call numbers on the post and its draft.
 - Words or numbers in the draft that aren't in `profile.md` are flagged on the card.
 - **Drafts** page:
@@ -149,7 +153,7 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/process/status` | Progress of the current/last run, and the count of pre-010 extractions |
 | `GET /api/drafts` | `?status=drafted\|approved\|skipped\|rejected\|all`: drafts with their job, other fitting roles, counts, `pending`, resumes, From address |
 | `POST /api/drafts` | `{ post_id, role_index? }`: draft one post or one role of a list (1 LLM call; none if skipped) |
-| `POST /api/drafts/run` | Draft every matched post without a draft, in the background (uses the Process run state) |
+| `POST /api/drafts/run` | Draft every accepted post without a draft, in the background (uses the Process run state) |
 | `PUT /api/drafts/:id` | `{ to_email?, subject?, body?, resume? }`: save edits; a resume change swaps the link |
 | `POST /api/drafts/:id/regenerate` | `{ hint? }`: new intro + highlights (1 LLM call); replaces edits |
 | `POST /api/drafts/:id/approve` · `/reject` · `/reopen` | Approve = queue for sending (re-checks the re-contact rule) / reject / back to review |
@@ -165,6 +169,7 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/today` | Today page + side-menu counts: what needs you, 7-day funnel, up next, recent activity, send status |
 | `PUT /api/drafts/:id/outcome` | `{ outcome: interview\|rejected\|other\|bounced\|null }` |
 | `POST /api/posts/:id/applied` | `{ applied: true\|false }` mark that you applied |
+| `POST /api/posts/:id/decision` | `{ decision: "accepted"\|"rejected"\|null }`: Accept drafts the email (1 LLM call); Reject rejects its unsent emails |
 
 The API listens on 127.0.0.1 only and rejects browser requests from origins other than the extension and localhost.
 

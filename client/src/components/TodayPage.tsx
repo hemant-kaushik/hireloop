@@ -44,7 +44,11 @@ export function TodayPage({ today, onChange }: { today: Today | null; onChange: 
   };
 
   const cards = [
-    { href: "#/drafts", kicker: "To review", big: c.toReview, sub: c.needsDraft ? `${c.needsDraft} more match${c.needsDraft === 1 ? "" : "es"} waiting for a draft` : "emails drafted for your matches", cta: "Review drafts", primary: c.toReview > 0 },
+    { href: "#/drafts", kicker: "To review", big: c.toReview, sub: c.needsDraft
+        ? `${c.needsDraft} accepted post${c.needsDraft === 1 ? "" : "s"} waiting for a draft`
+        : c.toDecide
+          ? `${c.toDecide} match${c.toDecide === 1 ? "" : "es"} to accept or reject on Posts`
+          : "emails for the posts you accepted", cta: "Review drafts", primary: c.toReview > 0 },
     { href: "#/drafts", kicker: "Replies", big: c.replies, sub: `in the last 7 days${c.interviews ? ` · ${c.interviews} interview${c.interviews === 1 ? "" : "s"}` : ""}`, cta: "Open replies" },
     { href: "#/posts", kicker: "New posts", big: c.newPosts, sub: "waiting for the LLM to read them", cta: "See posts" },
     { href: "#/drafts", kicker: "Queued", big: c.queued, sub: s.blocker ?? (c.queued ? "going out in send hours" : "nothing waiting to send"), cta: "See queue" },
@@ -125,7 +129,7 @@ export function TodayPage({ today, onChange }: { today: Today | null; onChange: 
             <span className="muted small">follow-ups, then best matches</span>
           </div>
           {today.upNext.length === 0 ? (
-            <p className="muted small">Nothing to review. New matches get a draft when you Process them.</p>
+            <p className="muted small">Nothing to review. Accept a match on Posts to draft its email.</p>
           ) : (
             today.upNext.map((d) => (
               <a key={d.id} href="#/drafts" className="next-row">

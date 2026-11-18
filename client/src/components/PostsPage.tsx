@@ -11,24 +11,35 @@ const PAGE = 50;
 const TABS: { id: string; label: string }[] = [
   { id: "all", label: "All" },
   { id: "new", label: "New" },
+  // 025: Matched / Phone / Contract hold posts you haven't decided on. Accept → Accepted (email drafted) → ✉ Emailed.
   { id: "matched", label: "Matched" },
   { id: "phone", label: "📞 Phone" }, // 022: fits and has an HR phone (call; email too if there is one)
+  { id: "contract", label: "Contract" }, // 025: fits, but a contract / freelance job
+  { id: "accepted", label: "Accepted" }, // 025: you accepted it; its email is in Drafts
+  { id: "mobile", label: "📱 Mobile" }, // 026: accepted phone-only posts: call them
+  { id: "emailed", label: "✉ Emailed" }, // 024: its email is queued, sent or already done
+  { id: "rejected", label: "Rejected" }, // 025: you rejected the post or its email
   { id: "no_email", label: "Apply manually" },
-  { id: "filtered_out", label: "Filtered out" },
-  { id: "not_job", label: "Not a job" },
+  { id: "applied", label: "✓ Applied" }, // 024: Apply-manually posts you marked applied
+  { id: "filtered_out", label: "Filtered out" }, // 026: every dropped post: pre-filter, blocked, not a job, your rules
   { id: "flagged", label: "Flagged" },
 ];
-const SORT_BY_SCORE = new Set(["matched", "no_email", "phone"]);
+const SORT_BY_SCORE = new Set(["matched", "no_email", "phone", "contract"]);
 /** Statuses whose card shows the extracted job (others were dropped before or without extraction). */
-const SHOWS_JOB = new Set(["matched", "no_email", "phone", "filtered_out"]);
+const SHOWS_JOB = new Set(["matched", "no_email", "phone", "contract", "filtered_out"]);
 /** Statuses that can be re-run through the LLM from the card. */
-const CAN_REEXTRACT = new Set(["matched", "no_email", "phone", "filtered_out", "not_job", "error"]);
+const CAN_REEXTRACT = new Set(["matched", "no_email", "phone", "contract", "filtered_out", "not_job", "error"]);
+/** 025: statuses you can Accept (an email gets drafted) or Reject. Apply-manually posts can only be rejected. */
+const CAN_ACCEPT = new Set(["matched", "phone", "contract"]);
+const CAN_REJECT = new Set(["matched", "phone", "contract", "no_email"]);
+const EMAILED = new Set(["approved", "sending", "sent", "skipped"]);
 const DROPPED = new Set(["blocked", "rejected_prefilter", "not_job", "filtered_out", "error"]);
 const DRAFT_LABEL: Record<string, string> = {
   drafted: "to review", approved: "queued", sending: "sending", sent: "sent", test_sent: "test sent", failed: "failed", rejected: "rejected", skipped: "skipped",
 };
 const STATUS_LABEL: Record<string, string> = {
   phone: "📞 Phone",
+  contract: "Contract",
   filtered_out: "Filtered out",
   not_job: "Not a job",
   rejected_prefilter: "Pre-filtered",
@@ -308,6 +319,75 @@ function findOnLinkedIn(p: Post): string {
   return `https://www.linkedin.com/search/results/content/?keywords=${encodeURIComponent(words)}`;
 }
 
+/**
+ * 025: Accept (drafts the email, 1 LLM call) / Reject, or your decision with Undo. Used in the row and in the card;
+ * clicks don't toggle the row.
+ */
+function DecisionButtons({ post, onChange, compact }: { post: Post; onChange: () => void; compact?: boolean }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
+  const emailed = post.drafts.some((d) => d.kind === "email" && EMAILED.has(d.status));
+  if (emailed) return null;
+  const decide = async (decision: "accepted" | "rejected" | null) => {
+    setBusy(decision ?? "undo");
+    setMsg(null);
+    try {
+      const r = await postsApi.decide(post.id, decision);
+      if (r.note) setMsg({ text: r.note, bad: false });
+      else if (decision === "accepted" && r.draft) setMsg({ text: "Drafted: review it on Drafts.", bad: false });
+      onChange();
+    } catch (err) {
+      setMsg({ text: err instanceof Error ? err.message : String(err), bad: true });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  const canAccept = CAN_ACCEPT.has(post.status);
+  const canReject = CAN_REJECT.has(post.status);
+  let body: React.ReactNode = null;
+  if (post.decision) {
+    body = (
+      <>
+        <span className={`decided ${post.decision}`}>
+          {post.decision === "rejected" ? "✕ Rejected" : post.status === "phone" && post.emails.length === 0 ? "📱 To call" : "✓ Accepted"}
+        </span>
+        <button type="button" className="linkish" disabled={!!busy} onClick={() => decide(null)} title="Back to undecided (drafts stay where they are)">
+          {busy === "undo" ? "…" : "Undo"}
+        </button>
+      </>
+    );
+  } else if (canAccept || canReject) {
+    body = (
+      <>
+        {canAccept && (
+          <button
+            type="button"
+            className="btn small-btn accept"
+            disabled={!!busy}
+            onClick={() => decide("accepted")}
+            title={post.emails.length ? "Draft the email for this post (1 LLM call) and move it to Accepted" : "Mark it accepted (no email in the post to draft)"}
+          >
+            {busy === "accepted" ? "Drafting…" : "Accept"}
+          </button>
+        )}
+        {canReject && (
+          <button type="button" className="btn small-btn reject" disabled={!!busy} onClick={() => decide("rejected")} title="Not interested: move it to Rejected (no LLM call)">
+            {busy === "rejected" ? "…" : "Reject"}
+          </button>
+        )}
+      </>
+    );
+  }
+  if (!body) return null;
+  return (
+    <span className={`decide ${compact ? "compact" : ""}`} onClick={stop} onKeyDown={stop}>
+      {body}
+      {msg && <span className={`tiny ${msg.bad ? "state-bad" : "muted"}`}>{msg.text}</span>}
+    </span>
+  );
+}
+
 function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [events, setEvents] = useState<PostEvent[] | null>(null);
@@ -366,6 +446,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
       )}
 
       <div className="post-foot small">
+        <DecisionButtons post={post} onChange={onChange} />
         <span className={`badge status-${post.status}`}>{STATUS_LABEL[post.status] ?? post.status.replace(/_/g, " ")}</span>
         {post.parse_quality !== "ok" && (
           <span className="badge warn" title="How the text was read from the page">
@@ -422,18 +503,21 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
 /** Short decision text for a compact row: the reason when dropped, the role fit when kept. */
 function decisionNote(p: Post): string {
   if (p.reject_reason) return p.reject_reason.split("; ")[0];
-  if (p.status === "matched") return p.drafts.length ? `Email ${p.drafts[0].replied_at ? "replied" : (p.drafts[0].status === "drafted" ? "to review" : p.drafts[0].status.replace(/_/g, " "))}` : "Email being drafted";
+  const email = p.drafts.find((x) => x.kind === "email");
+  const emailNote = email ? `email ${email.replied_at ? "replied" : email.status === "drafted" ? "to review" : (DRAFT_LABEL[email.status] ?? email.status)}` : null;
+  if (p.decision === "rejected" && !(email && EMAILED.has(email.status))) return email ? `You rejected it · ${emailNote}` : "You rejected it";
+  if (p.status === "contract") return emailNote ? `Contract · ${emailNote}` : p.decision === "accepted" ? "Contract · draft pending" : "Contract job";
+  if (p.status === "matched") return emailNote ? emailNote[0].toUpperCase() + emailNote.slice(1) : p.decision === "accepted" ? "Accepted · draft pending" : "Accept to draft an email";
   if (p.status === "no_email") return p.note?.applied_at ? "You applied" : "No email: apply via link";
   if (p.status === "phone") {
     const call = `Call ${p.phones[0] ?? "HR"}`;
-    const d = p.drafts.find((x) => x.kind === "email");
-    return d ? `${call} · email ${d.replied_at ? "replied" : d.status === "drafted" ? "to review" : d.status.replace(/_/g, " ")}` : p.emails.length ? `${call} · email being drafted` : call;
+    return emailNote ? `${call} · ${emailNote}` : p.emails.length && p.decision === "accepted" ? `${call} · draft pending` : call;
   }
   if (p.status === "new") return "Waiting for Process";
   return "";
 }
 
-const ROW_LABEL: Record<string, string> = { ...STATUS_LABEL, matched: "Matched", no_email: "Apply manually", phone: "📞 Phone", new: "New", rejected_prefilter: "Pre-filtered" };
+const ROW_LABEL: Record<string, string> = { ...STATUS_LABEL, matched: "Matched", contract: "Contract", no_email: "Apply manually", phone: "📞 Phone", new: "New", rejected_prefilter: "Pre-filtered" };
 
 /** Compact row (019): click to expand into the full card with every action. */
 function PostRow({ post, open, onToggle, onChange }: { post: Post; open: boolean; onToggle: () => void; onChange: () => void }) {
@@ -443,7 +527,19 @@ function PostRow({ post, open, onToggle, onChange }: { post: Post; open: boolean
   const old = post.reject_reason?.startsWith("Posted ") ?? false;
   return (
     <>
-      <button type="button" className={`post-row ${open ? "open" : ""}`} aria-expanded={open} onClick={onToggle}>
+      <div
+        role="button"
+        tabIndex={0}
+        className={`post-row ${open ? "open" : ""}`}
+        aria-expanded={open}
+        onClick={onToggle}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            onToggle();
+          }
+        }}
+      >
         <span className="who">
           <span className="avatar" aria-hidden="true">
             {initials}
@@ -458,6 +554,11 @@ function PostRow({ post, open, onToggle, onChange }: { post: Post; open: boolean
         <span className="what">
           <b>{title}</b>
           <span>{post.job?.summary ?? post.text.slice(0, 220)}</span>
+          {DROPPED.has(post.status) && post.reject_reason && (
+            <span className="drop-why" title={post.reject_reason}>
+              <strong>Why:</strong> {post.reject_reason}
+            </span>
+          )}
         </span>
         <span className={`badge age ${old ? "warn" : ""}`}>
           {post.posted_label ?? "–"}
@@ -470,10 +571,11 @@ function PostRow({ post, open, onToggle, onChange }: { post: Post; open: boolean
         </span>
         <span className="decision">
           <span className={`badge status-${post.status}`}>{ROW_LABEL[post.status] ?? post.status.replace(/_/g, " ")}</span>
-          <span title={decisionNote(post)}>{decisionNote(post)}</span>
+          <span className="decision-note" title={decisionNote(post)}>{decisionNote(post)}</span>
+          <DecisionButtons post={post} onChange={onChange} compact />
         </span>
         <span className={`num ${score !== null && score >= 80 ? "hi" : ""}`}>{score ?? "–"}</span>
-      </button>
+      </div>
       {open && (
         <div className="row-detail">
           <PostCard post={post} onChange={onChange} />
@@ -527,11 +629,11 @@ export function PostsPage() {
     .map((s) => ({ id: s, label: STATUS_LABEL[s] ?? s.replace(/_/g, " ") }));
 
   return (
-    <div className="main">
+    <div className="main wide">
       <header className="page-head">
         <div>
           <h1>Posts</h1>
-          <p>Everything the extension captured. Click a row to see the full post and its actions.</p>
+          <p>Everything the extension captured. Accept a match to draft its email; click a row to see the full post.</p>
         </div>
       </header>
       <ProcessBar pending={(counts.new ?? 0) + (counts.error ?? 0)} onChange={load} />

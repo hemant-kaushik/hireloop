@@ -11,6 +11,9 @@ my_experience_years: 1.5
 # With [2, 4]: "1+ yrs" and "0-2 yrs" are dropped, "2-5" and "3+" are kept, "5+" is dropped.
 accept_exp_range: [0, 3]
 
+# Posts that pass every rule but score below this (0–100) go to Filtered out. 0 = off, e.g. 75.
+min_score: 0
+
 # Keep posts in any of these places. Include "remote" if you'd take remote roles.
 locations: [bangalore, remote, gurgaon]
 
@@ -25,7 +28,8 @@ avoid: [unpaid, internship, sales]
 block_authors: []
 
 # Optional: switch off built-in pre-filter rules (all are on by default):
-# f2f, non_india, local_only, internship, job_seeker, low_salary, staffing
+# f2f, non_india, local_only, internship, job_seeker, low_salary, staffing,
+# contract (fitting contract / freelance jobs go to the Contract tab instead of Matched)
 disable_rules: []
 
 # Only consider posts LinkedIn shows as posted less than this many days ago ("6d" passes, "1w" doesn't).

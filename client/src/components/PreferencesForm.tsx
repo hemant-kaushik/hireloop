@@ -13,6 +13,7 @@ const RULES: { id: string; label: string }[] = [
   { id: "job_seeker", label: "Job-seeker posts" },
   { id: "low_salary", label: "Low salary" },
   { id: "staffing", label: "Staffing / recruitment agencies" },
+  { id: "contract", label: "Contract jobs → Contract tab" },
 ];
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
@@ -135,6 +136,7 @@ export function PreferencesForm({ onSaved }: { onSaved?: () => void }) {
               <input type="number" min={0} value={v.accept_exp_range[1]} onChange={(e) => set("accept_exp_range", [v.accept_exp_range[0], Number(e.target.value)])} aria-label="to" />
             </div>
           </div>
+          <Num label="Minimum score (0–100)" hint="fitting posts below it go to Filtered out; 0 = off" value={v.min_score} min={0} max={100} onChange={(x) => set("min_score", x ?? 0)} />
           <Num label="Only posts newer than (days)" hint='"6d" passes 7, "1w" doesn’t; empty = off' value={v.max_post_age_days} min={1} max={365} onChange={(x) => set("max_post_age_days", x)} />
           <ListField label="Block authors" hint="e.g. agency pages that repost the same jobs" value={v.block_authors} onChange={(x) => set("block_authors", x)} />
         </div>

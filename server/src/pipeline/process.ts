@@ -1,5 +1,5 @@
-// Runs posts through: pre-filter → LLM extract → rules + score, then drafts an email for every matched
-// post that has none (012). Started only by the user
+// Runs posts through: pre-filter → LLM extract → rules + score, then drafts an email for every post you
+// accepted that has none (012; 025: only accepted posts). Started only by the user
 // (Process button / POST /api/process). One run at a time; posts are processed one by one and
 // the LLM rate limiter paces them. Every decision is logged to `events`.
 
@@ -34,11 +34,11 @@ const q = {
   post: db.prepare("SELECT id, author, text, raw_text, emails, status, posted_label, phones FROM posts WHERE id = ?"),
   pending: db.prepare("SELECT id FROM posts WHERE status IN ('new', 'error') ORDER BY seen_at ASC, id ASC LIMIT ?"),
   processed: db.prepare(
-    "SELECT id FROM posts WHERE status IN ('blocked','rejected_prefilter','not_job','filtered_out','matched','no_email','phone') ORDER BY id",
+    "SELECT id FROM posts WHERE status IN ('blocked','rejected_prefilter','not_job','filtered_out','matched','no_email','phone','contract') ORDER BY id",
   ),
   legacy: db.prepare(
     `SELECT p.id FROM jobs j JOIN posts p ON p.id = j.post_id
-     WHERE j.extract_version < ${PER_ROLE_VERSION} AND p.status IN ('not_job','filtered_out','matched','no_email','phone') ORDER BY p.id`,
+     WHERE j.extract_version < ${PER_ROLE_VERSION} AND p.status IN ('not_job','filtered_out','matched','no_email','phone','contract') ORDER BY p.id`,
   ),
   setStatus: db.prepare("UPDATE posts SET status = ?, reject_reason = ? WHERE id = ?"),
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
@@ -66,7 +66,7 @@ function loadCtx(): Ctx {
 }
 
 const bodyOf = (p: PostRow) => p.text || p.raw_text;
-const KEEPS_DRAFTS = ["matched", "phone", "error"];
+const KEEPS_DRAFTS = ["matched", "phone", "contract", "error"];
 
 function setStatus(id: number, status: string, reason: string | null, type: string, data: Record<string, unknown>) {
   q.setStatus.run(status, reason, id);
@@ -134,12 +134,12 @@ export async function processPost(id: number, ctx: Ctx): Promise<string> {
 /** Posts extracted before per-role support (010); "Re-extract older posts" re-runs them. */
 export const legacyCount = (): number => q.legacy.all().length;
 
-/** Drafts for matched posts without one (1 LLM call each, none for skipped addresses). Stops when the budget runs out. */
+/** Drafts for accepted posts without one (1 LLM call each, none for skipped addresses). Stops when the budget runs out. */
 async function draftPending(): Promise<void> {
   const settings = checkEmailSettings();
   if (!settings.settings) {
     const n = pendingDraftIds().length;
-    const note = `Drafts skipped for ${n} matched post(s): profile/email.yaml is ${settings.state}${settings.reason ? ` (${settings.reason})` : ""}`;
+    const note = `Drafts skipped for ${n} accepted post(s): profile/email.yaml is ${settings.state}${settings.reason ? ` (${settings.reason})` : ""}`;
     if (n) state.lastError = state.lastError ? `${state.lastError} · ${note}` : note;
     return;
   }

@@ -27,6 +27,7 @@ export type Preferences = {
   roles: string[];
   my_experience_years: number;
   accept_exp_range: [number, number];
+  min_score: number; // optional (025); a fitting role scoring below this is filtered out; 0 = off
   locations: string[];
   must_have_any: string[];
   avoid: string[];
@@ -157,7 +158,7 @@ function range(v: unknown, key: string, issues: Issues, opts: { def?: [number, n
   return [lo, hi];
 }
 
-const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send"];
+const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send"];
 const SEND_KEYS = ["daily_cap", "gap_seconds", "recontact_after_days", "dry_run", "days", "hours", "timezone"];
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -221,6 +222,7 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
     roles: stringList(obj, "roles", issues, { required: true }),
     my_experience_years: num(obj.my_experience_years, "my_experience_years", issues, { min: 0, max: 60 }),
     accept_exp_range: range(obj.accept_exp_range, "accept_exp_range", issues, { min: 0 }),
+    min_score: num(obj.min_score, "min_score", issues, { def: 0, min: 0, max: 100 }),
     locations: stringList(obj, "locations", issues),
     must_have_any: stringList(obj, "must_have_any", issues),
     avoid: stringList(obj, "avoid", issues),

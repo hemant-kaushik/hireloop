@@ -28,6 +28,7 @@ const scoreClass = (n: number) => `score ${n >= 70 ? "hi" : n >= 45 ? "mid" : "l
 
 /** The job this email is for, and a link back to the post. */
 function JobLine({ d }: { d: Draft }) {
+  const [showPost, setShowPost] = useState(false); // 025: the whole post, as captured
   const j = d.job;
   const facts = j ? [j.company, expLabel(j.exp_min, j.exp_max), [j.location, j.work_mode].filter(Boolean).join(" · ") || null].filter(Boolean) : [];
   return (
@@ -74,6 +75,11 @@ function JobLine({ d }: { d: Draft }) {
         {d.post && <span className="muted">Posted by {d.post.author ?? "unknown"}</span>}
         {d.post && <PhoneLinks phones={d.post.phones} />}
         <span className="spacer" />
+        {d.post?.text && (
+          <button type="button" className="linkish" onClick={() => setShowPost(!showPost)} aria-expanded={showPost}>
+            {showPost ? "Hide post" : "Show full post"}
+          </button>
+        )}
         {d.post?.url && (
           <a href={d.post.url} target="_blank" rel="noreferrer">
             Open post
@@ -85,6 +91,7 @@ function JobLine({ d }: { d: Draft }) {
           </a>
         )}
       </div>
+      {showPost && d.post && <div className="post-text full-post small">{d.post.text}</div>}
     </div>
   );
 }
@@ -627,12 +634,12 @@ export function DraftsPage() {
         <div className="process-row">
           {data && data.pending > 0 && (
             <button className="btn primary" onClick={draftAll} disabled={running || !settingsOk}>
-              {running ? `Drafting ${run!.done}/${run!.total}…` : `Draft ${data.pending} matched post${data.pending === 1 ? "" : "s"} (${data.pending} LLM call${data.pending === 1 ? "" : "s"})`}
+              {running ? `Drafting ${run!.done}/${run!.total}…` : `Draft ${data.pending} accepted post${data.pending === 1 ? "" : "s"} (${data.pending} LLM call${data.pending === 1 ? "" : "s"})`}
             </button>
           )}
           <span className="muted small">
-            {data?.pending === 0 ? "Every matched post has a draft. " : ""}
-            Process also drafts new matches automatically. Approved emails join the send queue.
+            {data?.pending === 0 ? "Every accepted post has a draft. " : ""}
+            Accept a match on Posts to draft its email. Approved emails join the send queue.
             {data?.from && (
               <>
                 {" "}

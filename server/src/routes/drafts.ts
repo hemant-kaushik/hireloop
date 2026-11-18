@@ -68,7 +68,7 @@ function withContext(rows: DraftRow[]) {
       replies: replies.filter((r) => r.draft_id === d.id).map(({ draft_id: _d, ...r }) => r),
       parent,
       edited: d.edited === 1,
-      post: p ? { ...withoutEmails(p), text: p.text.length > 1500 ? `${p.text.slice(0, 1500)}…` : p.text, phones: JSON.parse(p.phones ?? "[]") as string[] } : null,
+      post: p ? { ...withoutEmails(p), phones: JSON.parse(p.phones ?? "[]") as string[] } : null,
       job: j
         ? {
             title: role?.title ?? (j.title as string | null), company: role?.company ?? ex?.company ?? null,
