@@ -7,7 +7,7 @@ import { DUMMY_PREFS, cleanup, profileDir, writeProfile } from "./helpers.ts";
 
 writeProfile();
 const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { startProcessing, runState, reapplyRules } = await import("../src/pipeline/process.ts");
+const { startProcessing, runState, reapplyRules, runPool } = await import("../src/pipeline/process.ts");
 const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
 const { ProviderError } = await import("../src/llm/providers.ts");
 const { db } = await import("../src/db/index.ts");
@@ -132,4 +132,27 @@ test("Re-apply rules after editing preferences.yaml: no LLM calls", () => {
 test("Process refuses to start when the profile isn't ready", () => {
   writeFileSync(path.join(profileDir, "preferences.yaml"), "roles: [");
   assert.throws(() => startProcessing(), /Profile not ready/);
+});
+
+test("028: runPool works on n items at once and stops all workers when one returns true", async () => {
+  let active = 0;
+  let peak = 0;
+  const seen: number[] = [];
+  await runPool([1, 2, 3, 4, 5, 6, 7, 8], 3, async (id) => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 20));
+    seen.push(id);
+    active--;
+  });
+  assert.equal(peak, 3);
+  assert.deepEqual([...seen].sort((x, y) => x - y), [1, 2, 3, 4, 5, 6, 7, 8]);
+
+  const done: number[] = [];
+  await runPool([1, 2, 3, 4, 5, 6, 7, 8], 2, async (id) => {
+    await new Promise((r) => setTimeout(r, 10));
+    done.push(id);
+    return id === 3;
+  });
+  assert.ok(done.length < 8 && done.includes(3), `stopped early: ${done}`);
 });

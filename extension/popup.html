@@ -39,6 +39,8 @@
       button:disabled { opacity: 0.6; cursor: default; }
       .switch { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
       .switch input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+      .search { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+      .box.run { border-color: var(--accent); }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -67,6 +69,17 @@
       <div id="tabBox" class="box small" hidden></div>
       <div id="warnBox" class="box warn small" hidden></div>
       <div id="errorBox" class="box bad small" hidden></div>
+
+      <section class="search">
+        <div class="row"><strong>Auto search</strong><span id="searchMeta" class="muted small"></span></div>
+        <div id="searchBox" class="box small"></div>
+        <div class="buttons">
+          <button id="sStart" class="primary" hidden>Start run</button>
+          <button id="sPause" hidden>Pause</button>
+          <button id="sStop" hidden>Stop run</button>
+          <button id="sUnlock" hidden>Unlock</button>
+        </div>
+      </section>
 
       <div class="buttons">
         <button id="flush" class="primary">Send now</button>

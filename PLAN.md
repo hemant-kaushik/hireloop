@@ -49,7 +49,7 @@ Scroll feed → Extension captures → Server filters → Summary + draft → Yo
 
 | Decision | Reason |
 |---|---|
-| **Extension, not a scraper bot** | A headless bot that logs in and scrolls is the fastest way to get your LinkedIn account restricted. The extension only reads what you are already looking at in your real session. It never clicks, scrolls or messages. |
+| **Extension, not a scraper bot** | A headless bot that logs in and scrolls is the fastest way to get your LinkedIn account restricted. The extension runs in your real, logged-in browser. It never clicks, connects or messages. Since 027 it can open your saved searches and scroll them with human-like pacing and strict daily limits (opt-in, owner accepted the risk). |
 | **Local-first** | No hosting cost. Gmail app password, resume and API keys stay on your laptop. The extension talks to `localhost`, so there is no public endpoint to secure. |
 | **Cheap filters before LLM calls** | Most feed posts aren't hiring posts. A regex gate drops about 80% of them for free, and rule filtering is plain code. Only what's left uses LLM quota, so you stay inside free tiers. (Same idea as interview-helper's detector → answer.) |
 | **Human approval before any send** | One bad email (wrong name, invented skill) to an HR inbox costs more than it gains. Nothing leaves without your click. |
@@ -86,7 +86,7 @@ That's about 23 LLM calls per session, well within free quotas. Matching posts w
 | **Stage 2 · Classify + extract** | One LLM call → JSON: `is_job_post, is_job_seeker, company, summary, roles[]`; each role has `title, exp_min, exp_max, location, work_mode, tech_stack[], nice_to_have[], apply_url, email_refs` (job lists have many roles, 010), plus the post's `apply` instructions (023). Zod-validated. | One call instead of two halves quota use. **Safety rule:** emails come only from the server's regex; the LLM sees numbered `[EMAILn]` placeholders and links are kept only if they appear in the post. |
 | **Stage 3 · Filter + score** | Plain code reads `preferences.yaml`: roles, years vs. required range, locations, must-have / avoid keywords. Score = stack overlap with your skills, plus reasons. | Predictable, free, and you can see exactly why a post was dropped. |
 | **Stage 4 · Draft email** | Prompt = `profile.md` + extracted job + style rules (under 150 words, plain text, name 2–3 matching skills, one clear ask, no invented experience). | Runs only on the few posts worth sending, so it can use the better model. |
-| **LLM gateway** | `generateJSON(prompt, schema)`: Gemini → Groq → Ollama fallback, token-bucket rate limiter, one retry on invalid JSON. | Providers are interchangeable, so a quota cut never stops the job search. |
+| **LLM gateway** | `generateJSON(prompt, schema)`: each call goes to the provider whose rate-limit slot is free soonest, then falls back to the others (028); rate limiter and optional daily cap per provider, one retry on invalid JSON. A Process run works on several posts at once (`LLM_CONCURRENCY`). | Providers are interchangeable, so a quota cut never stops the job search. |
 | **Review UI** (React) | Cards: original post + link, summary, match reasons, editable subject/body. Approve / Reject / Regenerate. Tabs: Apply manually, Sent, Rejected. | Where you spend your time. Ten cards should take about 5 minutes. |
 | **Sender queue** | Nodemailer + Gmail SMTP, resume attached, 60–120 s gap with jitter, daily cap of about 25, skips contacts emailed in the last 30 days. Stores message ID / error. | Bursts of near-identical emails land in spam or get your Gmail flagged. |
 | **SQLite + event log** | `data/hireloop.db`. Every decision is logged in `events`. | When a good post gets dropped, you can see which stage dropped it. |
@@ -392,6 +392,11 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 - Accepted 📞 Phone posts with no email (nothing to draft) go to **📱 Mobile** (call them), not Accepted.
 - **Filtered out** lists every dropped post (pre-filtered, blocked, not a job, your rules), each row with its reason. Views only; statuses are unchanged.
 
+**027 — Auto search runner** ✅ built
+- `search:` in preferences.yaml: your search strings plus limits. The extension opens each one as a Posts search (by URL, no clicks), scrolls with human-like pacing until about 150 new posts are captured, waits, then moves to the next.
+- Limits: 6 queries per run, 2 runs a day, 3 h between runs, active hours only. Pauses on any input from you or a hidden tab. Halts and locks for 24 h on a checkpoint or captcha.
+- Start from the popup, or `auto_start: true` to start once you're logged in. Every run, query and halt is logged to `events`.
+
 **Not planned now**
 - Component library / tooltip polish.
 - Server auto-start: emails send only while `npm run dev` runs during send hours.
@@ -414,7 +419,7 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 | Risk | Guard |
 |---|---|
 | LinkedIn changes its HTML | Selectors in one file with backups, stable hooks only (never hashed classes). Popup warns when posts parse without text. `extension/test/parse.test.html` to re-verify. |
-| LinkedIn terms of service | Reading the page you're viewing is low risk but not zero. Never auto-scroll, auto-click, auto-connect or auto-message. Only email leaves the tool. |
+| LinkedIn terms of service | Reading the page you're viewing is low risk but not zero. The 027 auto search runner (auto-scroll) breaks LinkedIn's no-bots rule; the owner accepted that. Guards: real session only, search by URL, random pacing, at most 6 queries per run and 2 runs a day, active hours only, pause on any user input or hidden tab, halt plus a 24 h lock on any checkpoint or captcha. Never auto-click, auto-connect or auto-message. Only email leaves the tool. |
 | Post text cut off at "…more" | Full text is often already in the DOM. Otherwise mark `parse_quality=truncated`; expand it by hand if it looks good. |
 | Email only in an image or comment | Out of scope for v1 → Apply manually list. |
 | LLM invents an email or skill | Emails come only from a regex over the post text (they're masked before the LLM sees the text). The LLM writes only two slots of your template, from `profile.md` alone; stack terms and numbers not in `profile.md` are flagged on the card. You review every draft. |

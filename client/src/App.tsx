@@ -5,6 +5,7 @@ import { HealthCard } from "./components/HealthCard";
 import { PostsPage } from "./components/PostsPage";
 import { PreferencesForm } from "./components/PreferencesForm";
 import { ProfileCard } from "./components/ProfileCard";
+import { SearchCard } from "./components/SearchCard";
 import { TextFileEditor } from "./components/SettingsEditors";
 import { Sidebar, type View } from "./components/Sidebar";
 import { StatsPage } from "./components/StatsPage";
@@ -87,6 +88,7 @@ export function App() {
               <>
                 <TextFileEditor name="profile" title="Profile" help="Plain Markdown. Drafts may only claim what's written here." />
                 <PreferencesForm />
+                <SearchCard />
                 <TextFileEditor name="email" title="Email template & resumes" />
               </>
             )}

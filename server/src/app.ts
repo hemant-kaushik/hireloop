@@ -7,6 +7,7 @@ import { postsRouter } from "./routes/posts.js";
 import { processRouter } from "./routes/process.js";
 import { profileRouter } from "./routes/profile.js";
 import { repliesRouter } from "./routes/replies.js";
+import { searchRouter } from "./routes/search.js";
 import { sendRouter } from "./routes/send.js";
 import { settingsRouter } from "./routes/settings.js";
 import { statsRouter } from "./routes/stats.js";
@@ -45,6 +46,7 @@ export function createApp() {
   app.use("/api/drafts", draftsRouter);
   app.use("/api/send", sendRouter);
   app.use("/api/replies", repliesRouter);
+  app.use("/api/search", searchRouter);
   app.use("/api/stats", statsRouter);
   app.use("/api/settings", settingsRouter);
   app.use("/api/today", todayRouter);

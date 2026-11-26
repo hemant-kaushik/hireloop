@@ -21,6 +21,8 @@ export interface Provider {
   name: string;
   model: string;
   rpm: number;
+  /** Max calls per day for this provider (028); 0 or missing = no cap. */
+  rpd?: number;
   configured(): boolean;
   call(input: CallInput): Promise<string>;
   /** Model ids this key can use (for `llm:check`). */
@@ -70,6 +72,9 @@ export const gemini: Provider = {
   get rpm() {
     return config.llm.gemini.rpm;
   },
+  get rpd() {
+    return config.llm.gemini.rpd;
+  },
   configured: () => !!config.llm.gemini.apiKey,
   async call({ system, prompt }) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.llm.gemini.model)}:generateContent`;
@@ -103,6 +108,9 @@ export const groq: Provider = {
   },
   get rpm() {
     return config.llm.groq.rpm;
+  },
+  get rpd() {
+    return config.llm.groq.rpd;
   },
   configured: () => !!config.llm.groq.apiKey,
   async call({ system, prompt }) {
@@ -138,6 +146,9 @@ export const ollama: Provider = {
   },
   get rpm() {
     return config.llm.ollama.rpm;
+  },
+  get rpd() {
+    return config.llm.ollama.rpd;
   },
   configured: () => !!config.llm.ollama.model,
   async call({ system, prompt }) {
