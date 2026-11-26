@@ -34,20 +34,24 @@ export const config = {
     order: (process.env.LLM_ORDER ?? "gemini,groq,ollama").split(",").map((s) => s.trim()).filter(Boolean),
     dailyBudget: num("LLM_DAILY_BUDGET", 300), // max LLM calls per day, all providers together
     timeoutMs: num("LLM_TIMEOUT_MS", 30_000),
+    concurrency: Math.min(num("LLM_CONCURRENCY", 4), 16), // posts processed at once (028); the rate limiter still paces calls
     gemini: {
       apiKey: process.env.GEMINI_API_KEY ?? "",
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite", // 2.5-flash-lite is listed but refused for new keys (009)
       rpm: num("GEMINI_RPM", 10),
+      rpd: num("GEMINI_RPD", 0), // per-provider calls per day (028); 0 = no cap
     },
     groq: {
       apiKey: process.env.GROQ_API_KEY ?? "",
       model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
       rpm: num("GROQ_RPM", 20),
+      rpd: num("GROQ_RPD", 0),
     },
     ollama: {
       url: process.env.OLLAMA_URL || "http://127.0.0.1:11434",
       model: process.env.OLLAMA_MODEL ?? "", // empty = Ollama off
       rpm: num("OLLAMA_RPM", 60),
+      rpd: 0,
     },
   },
 } as const;

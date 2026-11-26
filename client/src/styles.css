@@ -367,3 +367,9 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
 .guide-step.current .guide-num { background: var(--accent); color: var(--accent-ink); }
 .guide-body ol { margin: 0 0 8px; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .guide-body p { margin: 0; }
+
+/* 027 auto search card */
+.field textarea.search-queries, .field select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+.field textarea.search-queries { resize: vertical; line-height: 1.45; }
+.search-runs { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.search-runs ul { margin: 2px 0 0; padding-left: 18px; }

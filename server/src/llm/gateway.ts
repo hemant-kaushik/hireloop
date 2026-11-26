@@ -1,7 +1,9 @@
 // generateJSON(): the only way the app talks to an LLM.
-// Providers in config order (skipping ones without a key), a rate limiter per provider,
-// cooldown after 429/5xx/network errors, one retry on invalid JSON, a daily call budget,
-// and every call logged to llm_calls (no prompts or replies are stored).
+// Providers without a key are skipped; each call goes to the usable provider whose rate-limit slot
+// comes soonest (028: so concurrent posts use every provider's quota at once), then falls back to the
+// others. A rate limiter per provider, cooldown after 429/5xx/network errors, one retry on invalid JSON,
+// a daily call budget (all providers) plus optional per-provider daily caps, and every call logged to
+// llm_calls (no prompts or replies are stored).
 
 import type { z } from "zod";
 import { config } from "../config.js";
@@ -14,8 +16,8 @@ export class LlmUnavailableError extends Error {
   }
 }
 export class LlmBudgetError extends Error {
-  constructor(readonly used: number, readonly budget: number) {
-    super(`Daily LLM budget reached (${used}/${budget} calls). Raise LLM_DAILY_BUDGET or try tomorrow.`);
+  constructor(readonly used: number, readonly budget: number, message?: string) {
+    super(message ?? `Daily LLM budget reached (${used}/${budget} calls). Raise LLM_DAILY_BUDGET or try tomorrow.`);
   }
 }
 
@@ -63,6 +65,25 @@ export function activeProviders(): Provider[] {
 // ---- budget + log ----
 const startOfToday = () => new Date().setHours(0, 0, 0, 0);
 const countToday = db.prepare("SELECT COUNT(*) AS n FROM llm_calls WHERE at >= ?");
+const countTodayFor = db.prepare("SELECT COUNT(*) AS n FROM llm_calls WHERE at >= ? AND provider = ?");
+
+/** Calls made today by this provider (failed ones too: the provider may count them). */
+const usedTodayBy = (p: Provider): number => (countTodayFor.get(startOfToday(), p.name) as { n: number }).n;
+const atDailyCap = (p: Provider): boolean => !!p.rpd && usedTodayBy(p) >= p.rpd;
+
+/**
+ * 028: providers to try for one call, best first. Drops the ones at their daily cap; the soonest free
+ * rate-limit slot goes first (config order breaks ties), so Gemini and Groq both work during a run.
+ */
+function pickOrder(providers: Provider[]): Provider[] {
+  const now = Date.now();
+  const slot = (p: Provider) => Math.max(now, nextSlot.get(p.name) ?? 0);
+  return providers
+    .map((p, i) => ({ p, i }))
+    .filter(({ p }) => !atDailyCap(p))
+    .sort((a, b) => slot(a.p) - slot(b.p) || a.i - b.i)
+    .map(({ p }) => p);
+}
 const logCall = db.prepare(
   "INSERT INTO llm_calls (at, provider, model, task, ok, latency_ms, error, post_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 );
@@ -95,13 +116,22 @@ export type GenerateResult<T> = { data: T; provider: string; model: string };
 
 export async function generateJSON<S extends z.ZodTypeAny>(input: GenerateInput<S>): Promise<GenerateResult<z.infer<S>>> {
   const attempts: string[] = [];
-  const providers = activeProviders();
-  if (!providers.length) throw new LlmUnavailableError(["no provider configured (set GEMINI_API_KEY / GROQ_API_KEY in server/.env)"]);
+  const configured = activeProviders();
+  if (!configured.length) throw new LlmUnavailableError(["no provider configured (set GEMINI_API_KEY / GROQ_API_KEY in server/.env)"]);
+  let providers = pickOrder(configured);
+  if (!providers.length) {
+    const { usedToday, budget } = llmUsage();
+    const caps = configured.map((p) => `${p.name} ${usedTodayBy(p)}/${p.rpd}`).join(", ");
+    throw new LlmBudgetError(usedToday, budget, `Every LLM provider reached its daily cap (${caps}). Raise *_RPD in server/.env or try tomorrow.`);
+  }
 
   // Every provider is cooling down (e.g. one free-tier 429): wait it out if it's short, instead of
   // failing every remaining post in the run.
   const soonest = Math.min(...providers.map((p) => (coolUntil.get(p.name) ?? 0) - Date.now()));
-  if (soonest > 0 && soonest <= MAX_COOLDOWN_WAIT_MS) await new Promise((r) => setTimeout(r, soonest + 50));
+  if (soonest > 0 && soonest <= MAX_COOLDOWN_WAIT_MS) {
+    await new Promise((r) => setTimeout(r, soonest + 50));
+    providers = pickOrder(configured);
+  }
 
   for (const p of providers) {
     const cooling = (coolUntil.get(p.name) ?? 0) - Date.now();
@@ -111,9 +141,15 @@ export async function generateJSON<S extends z.ZodTypeAny>(input: GenerateInput<
     }
     let prompt = input.prompt;
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (llmUsage().usedToday >= config.llm.dailyBudget) throw new LlmBudgetError(llmUsage().usedToday, config.llm.dailyBudget);
+      await acquire(p);
+      // Checked again after the wait: other posts running at the same time may have used the last calls (028).
       const { usedToday, budget } = llmUsage();
       if (usedToday >= budget) throw new LlmBudgetError(usedToday, budget);
-      await acquire(p);
+      if (atDailyCap(p)) {
+        attempts.push(`${p.name}: daily cap reached (${p.rpd})`);
+        break;
+      }
 
       const t0 = Date.now();
       let text: string;

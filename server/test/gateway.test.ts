@@ -115,3 +115,32 @@ test("out of credits → that provider pauses for an hour, the next one answers"
   assert.equal((await ask()).provider, "b");
   assert.equal(a.calls.length, 1, "no retry while out of credits");
 });
+
+test("028: concurrent calls go to whichever provider's slot comes first, so both work at once", async () => {
+  const a = fake("a", Array(10).fill('{"ok":true,"n":1}'));
+  const b = fake("b", Array(10).fill('{"ok":true,"n":2}'));
+  a.rpm = 600; // a slot every 100 ms
+  b.rpm = 300; // every 200 ms
+  setProvidersForTest([a, b]);
+  const t0 = Date.now();
+  const res = await Promise.all(Array.from({ length: 6 }, ask));
+  const used = res.map((r) => r.provider);
+  assert.ok(used.includes("a") && used.includes("b"), `both used: ${used}`);
+  assert.equal(a.calls.length + b.calls.length, 6);
+  assert.ok(Date.now() - t0 < 500, "faster than 6 calls on a alone (≥ 500 ms)");
+});
+
+test("028: a provider at its daily cap is skipped; all capped → LlmBudgetError", async () => {
+  const a = fake("a", ['{"ok":true,"n":1}']);
+  const b = fake("b", ['{"ok":true,"n":2}', '{"ok":true,"n":3}']);
+  a.rpd = 2;
+  b.rpd = 2;
+  const ins = db.prepare("INSERT INTO llm_calls (at, provider, model, task, ok) VALUES (?, ?, 'x', 'x', 1)");
+  ins.run(Date.now(), "a");
+  ins.run(Date.now(), "a");
+  setProvidersForTest([a, b]);
+  assert.equal((await ask()).provider, "b");
+  assert.equal((await ask()).provider, "b");
+  assert.equal(a.calls.length, 0);
+  await assert.rejects(ask(), (err: unknown) => err instanceof LlmBudgetError && /daily cap \(a 2\/2, b 2\/2\)/.test((err as Error).message));
+});

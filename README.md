@@ -49,6 +49,7 @@ npm run llm:check -w server             # lists the models your keys can use; se
 npm run llm:check -w server -- --call   # + one real test call per provider on a dummy post
 ```
 Order and models: `LLM_ORDER` (default `gemini,groq,ollama`), `GEMINI_MODEL`, `GROQ_MODEL`, `OLLAMA_MODEL` in `server/.env` (see `.env.example`).
+Speed (028): a run processes `LLM_CONCURRENCY` posts at once (default 4) and sends each call to whichever provider's rate-limit slot is free first, so Gemini and Groq work together. Set `GEMINI_RPM` / `GROQ_RPM` and the daily caps `GEMINI_RPD` / `GROQ_RPD` to your free-tier limits (on Groq the 8K tokens/min limit means `GROQ_RPM=3`). On free tiers that's ~17 LLM calls/min, about 12 min for 300 posts.
 Processing is manual: click **Process** on the Posts page. Only post text is sent to the LLM, with emails (`[EMAIL1]`, `[EMAIL2]`…) and phone numbers masked.
 
 ## Post age (015)
@@ -123,6 +124,7 @@ It's computed from your local database; nothing is sent anywhere.
 1. `chrome://extensions` → turn on **Developer mode** → **Load unpacked** → pick the `extension/` folder.
 2. Reload any open LinkedIn tab, then scroll your feed or a search for posts.
 3. Captured posts appear in the UI's **Posts** view within a few seconds. The extension popup shows counts and a pause switch.
+4. Optional, **auto search** (027): add your search strings in Setup → Auto search, open LinkedIn, then press **Start run** in the popup. It opens each search as a Posts search and scrolls it for you within daily limits. This breaks LinkedIn's no-bots rule; see `docs/027-auto-search-runner.md` for the risks and guards.
 
 Details and troubleshooting: [extension/README.md](extension/README.md).
 
@@ -166,6 +168,7 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email`: read (or the example), save (checked, backed up), check without saving |
 | `GET/PUT /api/settings/preferences` | Preferences as form values; only changed lines are rewritten |
 | `GET /api/settings/secrets` · `POST /api/settings/test/llm` · `/test/gmail` | Which keys are set (never their values); free key test (lists models); Gmail login test |
+| `GET /api/search/status` · `POST /api/search/start` · `/event` · `/unlock` · `PUT /api/search/settings` | Auto search runner (027): limits and why a run can't start, start a run (rotating queries), progress from the extension, unlock 24 h after a halt, edit the `search:` block |
 | `GET /api/today` | Today page + side-menu counts: what needs you, 7-day funnel, up next, recent activity, send status |
 | `PUT /api/drafts/:id/outcome` | `{ outcome: interview\|rejected\|other\|bounced\|null }` |
 | `POST /api/posts/:id/applied` | `{ applied: true\|false }` mark that you applied |

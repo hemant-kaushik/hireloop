@@ -1,8 +1,9 @@
 // Runs posts through: pre-filter → LLM extract → rules + score, then drafts an email for every post you
 // accepted that has none (012; 025: only accepted posts). Started only by the user
-// (Process button / POST /api/process). One run at a time; posts are processed one by one and
-// the LLM rate limiter paces them. Every decision is logged to `events`.
+// (Process button / POST /api/process). One run at a time; LLM_CONCURRENCY posts are processed at
+// once (028) and the LLM rate limiter paces the calls per provider. Every decision is logged to `events`.
 
+import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
 import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile.js";
@@ -131,6 +132,21 @@ export async function processPost(id: number, ctx: Ctx): Promise<string> {
   return runRules(post, e, ctx);
 }
 
+/**
+ * 028: runs `fn` over `ids` with `n` workers sharing one queue. `fn` returns true to stop the whole pool
+ * (e.g. the daily budget ran out); workers then finish their current item and take no new one.
+ */
+export async function runPool<T>(ids: T[], n: number, fn: (id: T) => Promise<boolean | void>): Promise<void> {
+  let next = 0;
+  let stop = false;
+  const worker = async () => {
+    while (!stop && next < ids.length) {
+      if ((await fn(ids[next++])) === true) stop = true;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, ids.length)) }, worker));
+}
+
 /** Posts extracted before per-role support (010); "Re-extract older posts" re-runs them. */
 export const legacyCount = (): number => q.legacy.all().length;
 
@@ -145,7 +161,8 @@ async function draftPending(): Promise<void> {
   }
   const ids = pendingDraftIds();
   state.total += ids.length;
-  for (const id of ids) {
+  await runPool(ids, config.llm.concurrency, async (id) => {
+    if (state.stoppedReason) return true;
     try {
       await refreshForDraft(id); // 023: older extractions don't have the post's good-to-have skills / instructions
       const d = await createDraft(id);
@@ -154,7 +171,7 @@ async function draftPending(): Promise<void> {
     } catch (err) {
       if (err instanceof LlmBudgetError) {
         state.stoppedReason = err.message;
-        return;
+        return true;
       }
       const msg = err instanceof Error ? err.message : String(err);
       state.counts.draft_error = (state.counts.draft_error ?? 0) + 1;
@@ -162,7 +179,7 @@ async function draftPending(): Promise<void> {
       if (!(err instanceof DraftError)) logEvent(id, "draft_error", { error: msg.slice(0, 1000) });
     }
     state.done++;
-  }
+  });
 }
 
 /**
@@ -180,20 +197,20 @@ export function startProcessing(limit = 500, opts: { reextractLegacy?: boolean; 
 
   void (async () => {
     try {
-      for (const id of ids) {
+      await runPool(ids, config.llm.concurrency, async (id) => {
         try {
           const status = await processPost(id, ctx);
           state.counts[status] = (state.counts[status] ?? 0) + 1;
         } catch (err) {
           if (err instanceof LlmBudgetError) {
             state.stoppedReason = err.message;
-            break;
+            return true; // the post stays as it was
           }
           state.lastError = err instanceof Error ? err.message : String(err);
           console.error("[process] post", id, err);
         }
         state.done++;
-      }
+      });
       if (!state.stoppedReason) await draftPending();
     } finally {
       state.running = false;

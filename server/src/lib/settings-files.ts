@@ -73,7 +73,7 @@ export function saveSettings(name: SettingsName, content: unknown): FileStatus {
 
 // ---------- preferences form ----------
 
-export type PrefsForm = Omit<Preferences, "send"> & { send: Preferences["send"] };
+export type PrefsForm = Omit<Preferences, "send" | "search"> & { send: Preferences["send"] }; // search: has its own card (027)
 
 const strList = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x)) : []);
 const numOr = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);

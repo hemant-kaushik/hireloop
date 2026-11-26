@@ -75,12 +75,125 @@ $("reset").addEventListener("click", async () => {
   await renderStats();
 });
 
-chrome.storage.onChanged.addListener((_c, area) => area === "local" && renderStats());
+// ---------- auto search runner (027) ----------
+
+const ask = (msg) => chrome.runtime.sendMessage(msg).catch((err) => ({ ok: false, error: err.message }));
+const mins = (ms) => `${(ms / 60_000).toFixed(1)} min`;
+let searchStatus = null;
+let searchError = "";
+
+async function activeTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
+
+async function loadSearchStatus() {
+  const r = await ask({ type: "hl:search:status" });
+  searchStatus = r && r.ok ? r : null;
+  if (!searchStatus && r && r.error && !/fetch|reach/i.test(r.error)) searchError = r.error;
+  renderSearch();
+}
+
+async function renderSearch() {
+  const { searchRun: run, searchLast: last } = await chrome.storage.local.get(["searchRun", "searchLast"]);
+  const btn = (id, show, text) => {
+    $(id).hidden = !show;
+    if (text) $(id).textContent = text;
+  };
+  const box = $("searchBox");
+  box.className = "box small";
+
+  if (run) {
+    const q = run.queries[run.index];
+    let text = `Search ${run.index + 1}/${run.queries.length}: “${q}”`;
+    if (run.phase === "loading") text += " · opening…";
+    else if (run.phase === "waiting") text += ` done · next search in ${Math.max(0, Math.round((run.waitUntil - Date.now()) / 1000))} s`;
+    else text += ` · ${run.captured || 0}/${run.postsPerQuery} posts · ${mins(run.activeMs || 0)} of ${run.maxMinutesPerQuery}`;
+    if (!run.autoScroll) text += " · you scroll (auto_scroll is off)";
+    if (run.note && run.status !== "paused") text += `\nNow: ${run.note}`;
+    if (run.status === "paused") text += `\nPaused: ${run.pauseReason || "by you"}`;
+    box.textContent = text;
+    box.style.whiteSpace = "pre-line";
+    box.classList.add(run.status === "paused" ? "warn" : "run");
+    btn("sStart", false);
+    btn("sPause", true, run.status === "paused" ? "Resume" : "Pause");
+    btn("sStop", true);
+    btn("sUnlock", false);
+    $("searchMeta").textContent = run.trigger === "auto" ? "auto-started" : "";
+    return;
+  }
+
+  btn("sPause", false);
+  btn("sStop", false);
+  const st = searchStatus;
+  if (!st) {
+    box.textContent = searchError || "Start the HireLoop server to use auto search.";
+    btn("sStart", false);
+    btn("sUnlock", false);
+    $("searchMeta").textContent = "";
+    return;
+  }
+  const s = st.settings;
+  $("searchMeta").textContent = `${st.runsToday}/${s.max_runs_per_day} runs today · ${s.queries.length} searches`;
+  const lines = [];
+  if (st.canStart) lines.push(`Ready: ${Math.min(s.max_queries_per_run, s.queries.length)} searches, up to ${s.posts_per_query} posts each.`);
+  else lines.push(st.reason + (st.nextAllowedLabel ? ` Next run: ${st.nextAllowedLabel}.` : ""));
+  if (last) {
+    const what = last.kind === "halted" ? `halted (${last.reason})` : last.kind === "stopped" ? `stopped (${last.reason})` : "finished";
+    lines.push(`Last run ${what}, ${new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`);
+  }
+  if (searchError) lines.push(searchError);
+  box.textContent = lines.join("\n");
+  box.style.whiteSpace = "pre-line";
+  if (st.locked) box.classList.add("bad");
+  // Tab addresses aren't readable without the "tabs" permission: ask the tab instead (only LinkedIn runs content.js).
+  const tab = await activeTab().catch(() => null);
+  const page = tab ? await chrome.tabs.sendMessage(tab.id, { type: "hl:pageStats" }).catch(() => null) : null;
+  const onLinkedIn = !!(page && /^https:\/\/www\.linkedin\.com\//.test(page.url || ""));
+  btn("sStart", st.canStart);
+  $("sStart").disabled = !onLinkedIn;
+  $("sStart").title = onLinkedIn ? "Runs in this tab. Don't use the tab while it runs (that pauses it)." : "Open your LinkedIn tab first";
+  btn("sUnlock", !!st.locked);
+  $("sUnlock").disabled = !!st.locked && Date.now() < st.locked.unlockableAt;
+}
+
+$("sStart").addEventListener("click", async () => {
+  searchError = "";
+  const tab = await activeTab();
+  const r = await ask({ type: "hl:search:start", tabId: tab.id });
+  if (!r || !r.ok) searchError = (r && r.error) || "Could not start.";
+  await loadSearchStatus();
+});
+$("sPause").addEventListener("click", async () => {
+  const { searchRun: run } = await chrome.storage.local.get("searchRun");
+  if (!run) return;
+  const paused = run.status === "paused";
+  await chrome.storage.local.set({ searchRun: { ...run, status: paused ? "running" : "paused", pauseReason: paused ? null : "paused from the popup" } });
+});
+$("sStop").addEventListener("click", async () => {
+  await ask({ type: "hl:search:stop" });
+  await loadSearchStatus();
+});
+$("sUnlock").addEventListener("click", async () => {
+  if (!confirm("Unlock auto search? Check your LinkedIn account by hand first: no warnings, no restrictions.")) return;
+  const r = await ask({ type: "hl:search:unlock" });
+  searchError = r && r.ok ? "" : (r && r.error) || "Could not unlock.";
+  await loadSearchStatus();
+});
+
+chrome.storage.onChanged.addListener((_c, area) => {
+  if (area !== "local") return;
+  renderStats();
+  renderSearch();
+});
 
 checkServer();
 renderStats();
 renderTab();
+loadSearchStatus();
 setInterval(() => {
   checkServer();
   renderTab();
+  renderSearch();
 }, 3000);
+setInterval(loadSearchStatus, 15000);

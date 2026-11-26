@@ -68,7 +68,7 @@ function group(reasons: string[]): { reason: string; count: number }[] {
   return [...m].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
 }
 
-export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<Preferences, "send">; skills?: string[] } = {}): Report {
+export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<Preferences, "send" | "search">; skills?: string[] } = {}): Report {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const posts = db.prepare("SELECT id, status, reject_reason, author, text, raw_text, emails, posted_label, phones FROM posts ORDER BY id").all() as PostRow[];
