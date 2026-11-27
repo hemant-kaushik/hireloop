@@ -373,3 +373,11 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
 .field textarea.search-queries { resize: vertical; line-height: 1.45; }
 .search-runs { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .search-runs ul { margin: 2px 0 0; padding-left: 18px; }
+
+/* 030: profiles */
+.profile-switch { display: flex; flex-direction: column; gap: 4px; padding: 0 8px; }
+.profile-switch select { width: 100%; min-width: 0; text-overflow: ellipsis; min-height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 4px 8px; font: inherit; }
+.profile-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.profile-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.profile-add { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.profile-add input { display: block; margin-top: 4px; min-height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 4px 10px; font: inherit; }

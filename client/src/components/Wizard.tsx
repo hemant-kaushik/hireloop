@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, sendApi, settingsApi, type Health, type Secrets } from "../lib/api";
+import { envVar, currentProfile, api, sendApi, settingsApi, type Health, type Secrets } from "../lib/api";
 import { PreferencesForm } from "./PreferencesForm";
 import { TextFileEditor } from "./SettingsEditors";
 
 // First-run wizard (018). Keys and the Gmail app password are never typed here: the steps show what's set,
 // the exact server/.env lines, and Test buttons (CLAUDE.md: secrets only in server/.env).
 
-export const WIZARD_KEY = "hireloop.wizard"; // "done" | "skipped", per browser
+// "done" | "skipped", per browser and per profile (030: a new profile gets its own first-run wizard)
+const wizardKey = () => (currentProfile() === "default" ? "hireloop.wizard" : `hireloop.wizard.${currentProfile()}`);
 export function wizardSeen(): boolean {
   try {
-    return !!localStorage.getItem(WIZARD_KEY);
+    return !!localStorage.getItem(wizardKey());
   } catch {
     return true; // storage blocked: don't keep redirecting
   }
 }
 function markWizard(v: "done" | "skipped") {
   try {
-    localStorage.setItem(WIZARD_KEY, v);
+    localStorage.setItem(wizardKey(), v);
   } catch {
     /* fine: it just may show again */
   }
@@ -117,10 +118,10 @@ function GmailStep({ secrets, reload }: { secrets: Secrets | null; reload: () =>
       <p className="small">Approved emails go out from your own Gmail, with an app password (not your normal password).</p>
       <ul className="small status-list">
         <li>
-          <span className={g?.user ? "state-ok" : "muted"}>{g?.user ? "✓" : "○"}</span> GMAIL_USER: <span className="mono">{g?.user ?? "not set"}</span>
+          <span className={g?.user ? "state-ok" : "muted"}>{g?.user ? "✓" : "○"}</span> {envVar("GMAIL_USER")}: <span className="mono">{g?.user ?? "not set"}</span>
         </li>
         <li>
-          <span className={g?.passwordSet ? "state-ok" : "muted"}>{g?.passwordSet ? "✓" : "○"}</span> GMAIL_APP_PASSWORD: {g?.passwordSet ? "set" : "not set"}
+          <span className={g?.passwordSet ? "state-ok" : "muted"}>{g?.passwordSet ? "✓" : "○"}</span> {envVar("GMAIL_APP_PASSWORD")}: {g?.passwordSet ? "set" : "not set"}
         </li>
         <li>
           <span className={g?.fromOk ? "state-ok" : "state-warn"}>{g?.fromOk ? "✓" : "!"}</span> Same address as the Email in profile.md
@@ -135,7 +136,7 @@ function GmailStep({ secrets, reload }: { secrets: Secrets | null; reload: () =>
         </li>
         <li>
           Add to <span className="mono">server/.env</span>, save, then <strong>restart</strong> <span className="mono">npm run dev</span>:
-          <Env lines={[`GMAIL_USER=${email}`, "GMAIL_APP_PASSWORD=abcdefghijklmnop"]} />
+          <Env lines={[`${envVar("GMAIL_USER")}=${email}`, `${envVar("GMAIL_APP_PASSWORD")}=abcdefghijklmnop`]} />
         </li>
       </ol>
       <p className="tiny muted">Dry run is on by default (Preferences → Sending): approved emails go to you until you switch it off.</p>

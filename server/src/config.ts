@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { currentProfileId, profileDirFor, profileEnv } from "./profiles/index.js";
 
 // server/src/config.ts → project root is two levels up (works from dist/ too).
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -22,12 +23,19 @@ function resolveFromRoot(p: string): string {
 
 export const config = {
   port: Number(process.env.PORT ?? 3001),
-  dbPath: resolveFromRoot(process.env.DB_PATH ?? "data/hireloop.db"),
-  profileDir: resolveFromRoot(process.env.PROFILE_DIR ?? "profile"), // tests point this at dummy files
+  dbPath: resolveFromRoot(process.env.DB_PATH ?? "data/hireloop.db"), // the `default` profile's DB (030)
+  profileRoot: resolveFromRoot(process.env.PROFILE_DIR ?? "profile"), // tests point this at dummy files
+  /** The current profile's folder (030): profile/ for `default`, profile/<id>/ otherwise. */
+  get profileDir(): string {
+    return profileDirFor(currentProfileId());
+  },
   envFileLoaded: existsSync(envFile),
-  gmail: {
-    user: (process.env.GMAIL_USER ?? "").trim(),
-    appPassword: (process.env.GMAIL_APP_PASSWORD ?? "").replace(/\s+/g, ""), // Google shows it in groups of 4
+  /** The current profile's Gmail (030): GMAIL_USER, or GMAIL_USER__<ID> for profile <id>. Never another profile's. */
+  get gmail(): { user: string; appPassword: string } {
+    return {
+      user: profileEnv("GMAIL_USER").trim(),
+      appPassword: profileEnv("GMAIL_APP_PASSWORD").replace(/\s+/g, ""), // Google shows it in groups of 4
+    };
   },
   llm: {
     // Providers are tried in this order; one without a key/model is skipped.

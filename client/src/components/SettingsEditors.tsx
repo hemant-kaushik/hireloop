@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { settingsApi, type FileStatus, type SettingsName } from "../lib/api";
+import { profileFolder, settingsApi, type FileStatus, type SettingsName } from "../lib/api";
 
 const STATE_TEXT: Record<string, string> = { ok: "ready", missing: "missing", template: "not filled in yet", invalid: "needs fixing" };
 const stateClass = (s: string) => (s === "ok" ? "state-ok" : s === "template" ? "state-warn" : "state-bad");
@@ -76,7 +76,7 @@ export function TextFileEditor({ name, title, help, rows = 22, onSaved }: { name
     <section className="card editor">
       <div className="card-head">
         <h3>{title}</h3>
-        <span className="mono small muted">profile/{name === "profile" ? "profile.md" : `${name}.yaml`}</span>
+        <span className="mono small muted">{profileFolder()}/{name === "profile" ? "profile.md" : `${name}.yaml`}</span>
       </div>
       {help && <div className="small muted">{help}</div>}
       {fromExample && <div className="small state-warn">This file doesn't exist yet: you're editing the example. Save to create it.</div>}
@@ -91,7 +91,7 @@ export function TextFileEditor({ name, title, help, rows = 22, onSaved }: { name
             Revert
           </button>
         )}
-        <span className="muted">The previous version is kept in profile/.backups/.</span>
+        <span className="muted">The previous version is kept in {profileFolder()}/.backups/.</span>
       </div>
       {msg && <div className={`small ${msg.startsWith("Saved") ? "state-ok" : "state-bad"}`}>{msg}</div>}
     </section>

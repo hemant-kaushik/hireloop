@@ -5,6 +5,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { config } from "../config.js";
+import { relProfileDir } from "../profiles/index.js";
 import { RULE_IDS } from "../pipeline/prefilter.js";
 import { checkEmailSettings } from "./email-settings.js";
 
@@ -80,14 +81,23 @@ export type Profile = { profileMd: string; preferences: Preferences; resumePath:
 const MIN_PROFILE_CHARS = 200;
 const MAX_RESUME_BYTES = 10 * 1024 * 1024;
 
+// Resolved on every call (030): the current profile's folder. Example templates are shared, in the root profile/ folder.
 const paths = {
-  profile: path.join(config.profileDir, "profile.md"),
-  profileExample: path.join(config.profileDir, "profile.example.md"),
-  preferences: path.join(config.profileDir, "preferences.yaml"),
-  resume: path.join(config.profileDir, "resume.pdf"),
+  get profile() {
+    return path.join(config.profileDir, "profile.md");
+  },
+  get profileExample() {
+    return path.join(config.profileRoot, "profile.example.md");
+  },
+  get preferences() {
+    return path.join(config.profileDir, "preferences.yaml");
+  },
+  get resume() {
+    return path.join(config.profileDir, "resume.pdf");
+  },
 };
 
-const rel = (p: string) => `profile/${path.basename(p)}`;
+const rel = (p: string) => `${relProfileDir()}/${path.basename(p)}`;
 
 // ---------- profile.md ----------
 
@@ -109,7 +119,7 @@ export function findPlaceholders(md: string): string[] {
 
 function checkProfileMd(): FileStatus & { content?: string } {
   if (!existsSync(paths.profile)) {
-    return { path: rel(paths.profile), state: "missing", reason: "File not found.", fix: "cp profile/profile.example.md profile/profile.md" };
+    return { path: rel(paths.profile), state: "missing", reason: "File not found.", fix: `cp profile/profile.example.md ${relProfileDir()}/profile.md` };
   }
   return profileContentStatus(readFileSync(paths.profile, "utf8"));
 }
@@ -118,7 +128,7 @@ function checkProfileMd(): FileStatus & { content?: string } {
 export function profileContentStatus(content: string): FileStatus & { content?: string } {
   const base = { path: rel(paths.profile) };
   const example = existsSync(paths.profileExample) ? readFileSync(paths.profileExample, "utf8") : null;
-  const editFix = "Open profile/profile.md and replace every <…> placeholder with your details.";
+  const editFix = `Open ${relProfileDir()}/profile.md and replace every <…> placeholder with your details.`;
 
   if (example !== null && content.trim() === example.trim()) {
     return { ...base, state: "template", reason: "Still the unedited template.", fix: editFix };
@@ -347,7 +357,7 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
 
 function checkPreferences(): FileStatus & { prefs?: Preferences } {
   if (!existsSync(paths.preferences)) {
-    return { path: rel(paths.preferences), state: "missing", reason: "File not found.", fix: "cp profile/preferences.example.yaml profile/preferences.yaml" };
+    return { path: rel(paths.preferences), state: "missing", reason: "File not found.", fix: `cp profile/preferences.example.yaml ${relProfileDir()}/preferences.yaml` };
   }
   return preferencesContentStatus(readFileSync(paths.preferences, "utf8"));
 }
@@ -361,12 +371,12 @@ export function preferencesContentStatus(text: string): FileStatus & { prefs?: P
   } catch (err) {
     const where = err instanceof YAMLParseError && err.linePos ? ` (line ${err.linePos[0].line})` : "";
     const msg = err instanceof Error ? err.message.split("\n")[0] : String(err);
-    return { ...base, state: "invalid", reason: `YAML syntax error${where}: ${msg}`, fix: "Fix the syntax in profile/preferences.yaml." };
+    return { ...base, state: "invalid", reason: `YAML syntax error${where}: ${msg}`, fix: `Fix the syntax in ${relProfileDir()}/preferences.yaml.` };
   }
   const { prefs, errors, warnings } = validatePreferences(raw);
   const w = warnings.length ? { warnings } : {};
   if (!prefs) {
-    return { ...base, ...w, state: "invalid", reason: errors.join(" "), fix: "Edit profile/preferences.yaml (see preferences.example.yaml)." };
+    return { ...base, ...w, state: "invalid", reason: errors.join(" "), fix: `Edit ${relProfileDir()}/preferences.yaml (see profile/preferences.example.yaml).` };
   }
   if (!prefs.send.dry_run) (w.warnings ??= []).push("dry_run is off: approved emails go to real HR addresses.");
   return { ...base, ...w, state: "ok", prefs };
@@ -376,7 +386,7 @@ export function preferencesContentStatus(text: string): FileStatus & { prefs?: P
 
 function checkResume(): FileStatus {
   const base = { path: rel(paths.resume) };
-  const fix = "Copy your resume to profile/resume.pdf";
+  const fix = `Copy your resume to ${relProfileDir()}/resume.pdf`;
   if (!existsSync(paths.resume)) return { ...base, state: "ok", reason: "Not added (optional: emails link your Drive resumes from email.yaml)." };
   const size = statSync(paths.resume).size;
   if (size === 0) return { ...base, state: "invalid", reason: "File is empty.", fix };

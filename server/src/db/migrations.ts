@@ -256,3 +256,19 @@ export const MIGRATIONS: string[] = [
    WHERE decision IS NULL AND EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = posts.id AND d.kind = 'email');
   `,
 ];
+
+// 030: data/shared.db, for work that doesn't depend on the person and is reused by every profile.
+// Same rules: APPEND only.
+export const SHARED_MIGRATIONS: string[] = [
+  // v1 — LLM extraction cache. The extract call sees only the (masked) post text, so its answer is the same for
+  // every profile: key = sha256 of the model input + extract version.
+  `
+  CREATE TABLE extract_cache (
+    key         TEXT PRIMARY KEY,
+    data        TEXT NOT NULL,                   -- JSON: the validated LLM output, before sanitizeExtraction
+    provider    TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  `,
+];

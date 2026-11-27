@@ -1,3 +1,4 @@
+import { profileFolder } from "../lib/api";
 import type { FileState, FileStatus, ProfileStatus } from "../lib/api";
 
 const LABELS: Record<keyof ProfileStatus["files"], { name: string; purpose: string }> = {
@@ -72,7 +73,7 @@ export function ProfileCard({ profile }: { profile: ProfileStatus | null }) {
           </ul>
           {!profile.ready && (
             <p className="muted small">
-              Edit the files in the <span className="mono">profile/</span> folder. This card updates within a few seconds,
+              Edit the files in the <span className="mono">{profileFolder()}/</span> folder. This card updates within a few seconds,
               no restart needed.
             </p>
           )}

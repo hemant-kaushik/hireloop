@@ -1,7 +1,9 @@
 // Gmail SMTP through Nodemailer (013). Tests swap in a fake transport; nothing here is called at import time.
 
+import { createHash } from "node:crypto";
 import nodemailer from "nodemailer";
 import { config } from "../config.js";
+import { envName } from "../profiles/index.js";
 
 /** `html` (021): the same message with **bold** and links formatted; `text` is the plain-text part. */
 export type OutMail = { from: string; to: string; subject: string; text: string; html?: string; inReplyTo?: string; references?: string };
@@ -22,35 +24,37 @@ export function setTransportForTest(t: Transport | null): void {
 
 export const gmailConfigured = (): boolean => !!override || (!!config.gmail.user && !!config.gmail.appPassword);
 
-let cached: { key: string; t: Transport } | null = null;
+// One transport per Gmail login (030: each profile sends from its own account). Keyed by a hash, so a changed
+// password gets a new transport and the password itself isn't kept as a map key.
+const cache = new Map<string, Transport>();
 export function transport(): Transport {
   if (override) return override;
-  const key = `${config.gmail.user}:${config.gmail.appPassword.length}`;
-  if (!cached || cached.key !== key) {
+  const { user, appPassword } = config.gmail;
+  const key = createHash("sha256").update(`${user}\n${appPassword}`).digest("hex");
+  let t = cache.get(key);
+  if (!t) {
     const smtp = nodemailer.createTransport({
       host: "smtp.gmail.com",
       port: 465,
       secure: true,
-      auth: { user: config.gmail.user, pass: config.gmail.appPassword },
+      auth: { user, pass: appPassword },
       connectionTimeout: 20_000,
       greetingTimeout: 20_000,
       socketTimeout: 30_000,
     });
-    cached = {
-      key,
-      t: {
-        async send(m) {
-          const info = await smtp.sendMail({
-            from: m.from, to: m.to, subject: m.subject, text: m.text,
-            ...(m.html ? { html: m.html } : {}),
-            ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.references ?? m.inReplyTo } : {}), // 016: same Gmail thread
-          });
-          return { messageId: String(info.messageId ?? "") };
-        },
+    t = {
+      async send(m) {
+        const info = await smtp.sendMail({
+          from: m.from, to: m.to, subject: m.subject, text: m.text,
+          ...(m.html ? { html: m.html } : {}),
+          ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.references ?? m.inReplyTo } : {}), // 016: same Gmail thread
+        });
+        return { messageId: String(info.messageId ?? "") };
       },
     };
+    cache.set(key, t);
   }
-  return cached.t;
+  return t;
 }
 
 /** Nodemailer/SMTP error → what the sender should do about it. */
@@ -59,7 +63,7 @@ export function classify(err: unknown): SendError {
   const e = err as { code?: string; responseCode?: number; message?: string; response?: string };
   const msg = String(e?.response || e?.message || err).replace(/\s+/g, " ").slice(0, 300);
   if (e?.code === "EAUTH" || e?.responseCode === 535 || e?.responseCode === 534) {
-    return new SendError("auth", `Gmail rejected the login: check GMAIL_USER and GMAIL_APP_PASSWORD in server/.env (${msg})`);
+    return new SendError("auth", `Gmail rejected the login: check ${envName("GMAIL_USER")} and ${envName("GMAIL_APP_PASSWORD")} in server/.env (${msg})`);
   }
   if (/5\.4\.5|sending limit|quota/i.test(msg)) return new SendError("quota", `Gmail's daily sending limit was reached (${msg})`);
   if (typeof e?.responseCode === "number" && e.responseCode >= 500) return new SendError("permanent", msg);

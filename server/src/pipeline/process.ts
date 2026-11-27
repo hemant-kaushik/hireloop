@@ -6,6 +6,7 @@
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
+import { perProfile } from "../profiles/index.js";
 import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile.js";
 import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import { extractJob, type Extraction } from "./extract.js";
@@ -28,8 +29,12 @@ export type RunState = {
   stoppedReason: string | null;
 };
 
-const state: RunState = { running: false, startedAt: null, finishedAt: null, total: 0, done: 0, counts: {}, lastError: null, stoppedReason: null };
-export const runState = (): RunState => ({ ...state, counts: { ...state.counts } });
+// One run per profile at a time (030): each profile has its own run state.
+const stateOf = perProfile<RunState>(() => ({ running: false, startedAt: null, finishedAt: null, total: 0, done: 0, counts: {}, lastError: null, stoppedReason: null }));
+export const runState = (): RunState => {
+  const state = stateOf();
+  return { ...state, counts: { ...state.counts } };
+};
 
 const q = {
   post: db.prepare("SELECT id, author, text, raw_text, emails, status, posted_label, phones FROM posts WHERE id = ?"),
@@ -106,14 +111,15 @@ function runRules(post: PostRow, extraction: Extraction, ctx: Ctx): string {
 }
 
 /** Full pipeline for one post. Throws LlmBudgetError (the run stops; the post stays as it was). */
-export async function processPost(id: number, ctx: Ctx): Promise<string> {
+export async function processPost(id: number, ctx: Ctx, opts: { fresh?: boolean } = {}): Promise<string> {
+  const state = stateOf();
   const post = q.post.get(id) as PostRow | undefined;
   if (!post) return "missing";
   if (!runPrefilter(post, ctx)) return (q.post.get(id) as PostRow).status;
 
   let res;
   try {
-    res = await extractJob({ id, text: bodyOf(post) });
+    res = await extractJob({ id, text: bodyOf(post) }, opts);
   } catch (err) {
     if (err instanceof LlmBudgetError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
@@ -128,6 +134,7 @@ export async function processPost(id: number, ctx: Ctx): Promise<string> {
   );
   logEvent(id, "llm_extract", {
     provider: res.provider, model: res.model, is_job_post: e.is_job_post, roles: e.roles.length, title: e.roles[0]?.title ?? null,
+    ...(res.cached ? { cached: true } : {}), // 030: answer reused from another profile's run, no LLM call
   });
   return runRules(post, e, ctx);
 }
@@ -152,6 +159,7 @@ export const legacyCount = (): number => q.legacy.all().length;
 
 /** Drafts for accepted posts without one (1 LLM call each, none for skipped addresses). Stops when the budget runs out. */
 async function draftPending(): Promise<void> {
+  const state = stateOf();
   const settings = checkEmailSettings();
   if (!settings.settings) {
     const n = pendingDraftIds().length;
@@ -188,6 +196,7 @@ async function draftPending(): Promise<void> {
  * Throws if the profile isn't ready.
  */
 export function startProcessing(limit = 500, opts: { reextractLegacy?: boolean; draftsOnly?: boolean } = {}): RunState {
+  const state = stateOf();
   if (state.running) return runState();
   const ctx = loadCtx();
   const pending = opts.draftsOnly ? [] : (q.pending.all(limit) as { id: number }[]).map((r) => r.id);
@@ -243,8 +252,8 @@ export async function refreshForDraft(postId: number): Promise<void> {
 
 /** Re-extract button: the whole pipeline on one post (pre-filter → LLM → rules). Throws LlmBudgetError / profile errors. */
 export async function reprocessOne(id: number): Promise<string> {
-  if (state.running) throw new Error("Wait for the current run to finish");
-  return processPost(id, loadCtx());
+  if (stateOf().running) throw new Error("Wait for the current run to finish");
+  return processPost(id, loadCtx(), { fresh: true }); // 030: a fresh LLM answer, not the shared cache
 }
 
 /** Re-runs the pre-filter and rules on processed posts, without the LLM. Synchronous. */

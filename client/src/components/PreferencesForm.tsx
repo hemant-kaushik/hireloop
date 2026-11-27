@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { settingsApi, type FileStatus, type PrefsValues } from "../lib/api";
+import { profileFolder, settingsApi, type FileStatus, type PrefsValues } from "../lib/api";
 import { CheckLine, TextFileEditor } from "./SettingsEditors";
 
 // preferences.yaml as a form (018). Saved back into the YAML: only the changed lines are rewritten, so your
@@ -199,7 +199,7 @@ export function PreferencesForm({ onSaved }: { onSaved?: () => void }) {
         <button className="btn primary" onClick={save} disabled={busy}>
           {busy ? "Saving…" : "Save preferences"}
         </button>
-        <span className="muted">Only the lines you changed are rewritten; comments stay. A backup is kept in profile/.backups/.</span>
+        <span className="muted">Only the lines you changed are rewritten; comments stay. A backup is kept in {profileFolder()}/.backups/.</span>
       </div>
       {msg && <div className={`small ${msg.startsWith("Saved") ? "state-ok" : "state-bad"}`}>{msg}</div>}
     </section>

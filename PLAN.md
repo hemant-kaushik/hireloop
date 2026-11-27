@@ -90,6 +90,7 @@ That's about 23 LLM calls per session, well within free quotas. Matching posts w
 | **Review UI** (React) | Cards: original post + link, summary, match reasons, editable subject/body. Approve / Reject / Regenerate. Tabs: Apply manually, Sent, Rejected. | Where you spend your time. Ten cards should take about 5 minutes. |
 | **Sender queue** | Nodemailer + Gmail SMTP, resume attached, 60–120 s gap with jitter, daily cap of about 25, skips contacts emailed in the last 30 days. Stores message ID / error. | Bursts of near-identical emails land in spam or get your Gmail flagged. |
 | **SQLite + event log** | `data/hireloop.db`. Every decision is logged in `events`. | When a good post gets dropped, you can see which stage dropped it. |
+| **Profiles** (030) | More than one job seeker: `profile/` is the `default` profile, `profile/<id>/` the others. One SQLite file per profile (`data/profiles/<id>.db`) plus `data/shared.db` (the LLM extraction cache). The UI sends `X-Profile`; the extension sends none, so captures go to every profile. Gmail per profile (`GMAIL_USER__<ID>`). | Two people share one laptop and one LinkedIn capture, but never each other's filters, drafts, contacts or Gmail. |
 | **Profile files** | `profile.md`, `preferences.yaml`, `resume.pdf`. | LLMs read Markdown better than a PDF dump, and you can edit it in seconds. |
 
 ### LinkedIn's two DOM generations (found in 004)
@@ -145,12 +146,17 @@ hireloop/
 │   ├── popup.html · popup.js
 │   └── test/parse.test.html
 ├── profile/                 ← YOUR data (real files gitignored, *.example committed)
-└── data/                    ← hireloop.db (gitignored)
+├── profile/<id>/            ← another job seeker's files (030), same names
+└── data/                    ← hireloop.db, profiles/<id>.db, shared.db (gitignored)
 ```
 
 ---
 
 ## 6. Data model
+
+Since 030 every profile has its own copy of the tables below (`data/hireloop.db` for `default`,
+`data/profiles/<id>.db` for the others), with the same migrations. `data/shared.db` holds only what doesn't depend
+on the person: `extract_cache (key, data, provider, model, created_at)`, the extraction of a post's text.
 
 ```
 posts     id, urn UNIQUE (URN | ck:<hash> | tx:<hash>), text_hash, author,
@@ -403,6 +409,16 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 - Already done earlier: capture from LinkedIn search result pages.
 
 **Done when:** a reply shows up as Replied with your outcome tag, and an unanswered email gets one follow-up in the same thread.
+
+### Phases 5–9 — Profiles, more sources, tailored resume, referrals, Japan (planned, `docs/029`)
+These are the five phases of the 029 plan, numbered after the four phases above.
+- **Phase 5 · Profiles + approve list:** 030 more than one job seeker (owner + friend) in one HireLoop: jobs and research shared; approvals, resumes, drafts and sends per profile; a single-profile copy works as before. 031 one **Jobs to approve** list across sources, bulk approve.
+- **Phase 6 · More sources:** 032 server sources (Greenhouse / Lever / Ashby company watchlist, optional SerpApi Google Jobs, cross-source dedupe, Fetch all + daily schedule). 033 extension capture of Naukri, Instahyre, Wellfound, only on pages you open (no auto-scroll, no server fetching).
+- **Phase 7 · Claude + resume:** 034 the server runs `claude -p` (each profile's own Pro login, WebSearch / WebFetch only) through a prepare queue with daily caps and a Gemini fallback. 035 `resume.yaml` source of truth → reorder / cut / reword only + claim check → one-page PDF (Playwright), attached to the email.
+- **Phase 8 · Referrals + skills:** 036 company research + 3–5 referral people per approved job (LinkedIn links, copy-paste messages). 037 Claude Code skills `/apply-help`, `/reply`, `/skill-gaps` (`/research` and `/tailor` are built into the pipeline instead).
+- **Phase 9 · Japan:** 038 Japan Dev + TokyoDev sources. 039 Japan filters (Japanese level, visa, apply from abroad, JPY salary) and Japan-first ranking. 040 Japanese-format resume for both profiles (職務経歴書 tailored per job + 履歴書 with photo, birth date and address filled from local profile files, never sent to an LLM).
+- **Later:** 041 Hunter.io work emails for referral people; referral emails go through Drafts → approve → send.
+- Still never: automatic LinkedIn actions (connect, message, open profiles by script) or auto-applying on portals.
 
 ---
 

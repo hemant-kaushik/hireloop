@@ -5,6 +5,7 @@
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
+import { perProfile } from "../profiles/index.js";
 import { openInbox, type Inbox, type InboxMessage } from "./inbox.js";
 
 const LOOKBACK_MS = 90 * 86_400_000;
@@ -114,12 +115,14 @@ export async function scanOne(draftId: number): Promise<{ found: Record<ReplyKin
   return result;
 }
 
-let running = false;
-export const checkRunning = () => running;
+// One check at a time per profile (030): each person's Gmail is checked separately.
+const runningOf = perProfile(() => ({ on: false }));
+export const checkRunning = () => runningOf().on;
 
 export async function checkReplies(now = Date.now()): Promise<CheckResult> {
-  if (running) throw Object.assign(new Error("A check is already running"), { status: 409 });
-  running = true;
+  const running = runningOf();
+  if (running.on) throw Object.assign(new Error("A check is already running"), { status: 409 });
+  running.on = true;
   const t0 = Date.now();
   const result: CheckResult = { at: now, checked: 0, found: { reply: 0, auto: 0, bounce: 0 }, ms: 0, error: null };
   try {
@@ -152,7 +155,7 @@ export async function checkReplies(now = Date.now()): Promise<CheckResult> {
     result.ms = Date.now() - t0;
     q.setState.run(JSON.stringify(result));
     logEvent(null, "reply_check", { checked: result.checked, ...result.found, ms: result.ms, ...(result.error ? { error: result.error.slice(0, 300) } : {}) });
-    running = false;
+    running.on = false;
   }
 }
 

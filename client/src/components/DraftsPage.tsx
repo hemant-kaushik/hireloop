@@ -1,6 +1,6 @@
 import { EmailPreview, PhoneLinks } from "../lib/format";
 import { useCallback, useEffect, useState } from "react";
-import { draftsApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
+import { profileFolder, envVar, draftsApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
 
 const POLL_MS = 5000;
 const TABS = [
@@ -495,7 +495,7 @@ function SendPanel() {
         <span className={`dot ${state}`} aria-hidden />
         <strong>Sending</strong>
         <span className="small">
-          {st.dryRun ? <span className="state-warn">Dry run: emails go to you ({st.gmailUser ?? "GMAIL_USER"}), not HR</span> : <span className="state-ok">Live: emails go to HR</span>}
+          {st.dryRun ? <span className="state-warn">Dry run: emails go to you ({st.gmailUser ?? envVar("GMAIL_USER")}), not HR</span> : <span className="state-ok">Live: emails go to HR</span>}
           <span className="muted">
             {" "}
             · {st.sentToday}/{st.cap} today · {st.queued} queued
@@ -515,11 +515,11 @@ function SendPanel() {
         )}
       </div>
       {!st.configured && !st.blocker && (
-        <div className="small state-warn">Gmail isn't set up: add GMAIL_USER and GMAIL_APP_PASSWORD to server/.env, then restart npm run dev.</div>
+        <div className="small state-warn">Gmail isn't set up: add {envVar("GMAIL_USER")} and {envVar("GMAIL_APP_PASSWORD")} to server/.env, then restart npm run dev.</div>
       )}
       {st.configured && !st.fromOk && !st.blocker && (
         <div className="small state-warn">
-          GMAIL_USER ({st.gmailUser}) must be the Email in profile.md ({st.profileEmail ?? "none"}).
+          {envVar("GMAIL_USER")} ({st.gmailUser}) must be the Email in profile.md ({st.profileEmail ?? "none"}).
         </div>
       )}
       {st.blocker && <div className="small state-warn">{st.blocker}</div>}
@@ -650,7 +650,7 @@ export function DraftsPage() {
         </div>
         {data && !settingsOk && (
           <div className="small state-warn">
-            ⚠ <span className="mono">profile/email.yaml</span> is {data.settings.state}
+            ⚠ <span className="mono">{profileFolder()}/email.yaml</span> is {data.settings.state}
             {data.settings.reason ? `: ${data.settings.reason}` : ""} <a href="#/setup">Open Setup</a>
           </div>
         )}

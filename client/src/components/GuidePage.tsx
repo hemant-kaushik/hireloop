@@ -1,3 +1,4 @@
+import { envVar } from "../lib/api";
 import type { ReactNode } from "react";
 import type { Health, Today } from "../lib/api";
 
@@ -46,7 +47,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       doing: (
         <ol>
           <li>
-            Put <span className="mono">GMAIL_USER</span> (the same address as in your profile) and <span className="mono">GMAIL_APP_PASSWORD</span> in{" "}
+            Put <span className="mono">{envVar("GMAIL_USER")}</span> (the same address as in your profile) and <span className="mono">{envVar("GMAIL_APP_PASSWORD")}</span> in{" "}
             <span className="mono">server/.env</span>, then restart <span className="mono">npm run dev</span>.
           </li>
           <li>
