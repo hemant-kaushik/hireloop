@@ -412,7 +412,7 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 
 ### Phases 5–9 — Profiles, more sources, tailored resume, referrals, Japan (planned, `docs/029`)
 These are the five phases of the 029 plan, numbered after the four phases above.
-- **Phase 5 · Profiles + approve list:** 030 more than one job seeker (owner + friend) in one HireLoop: jobs and research shared; approvals, resumes, drafts and sends per profile; a single-profile copy works as before. 031 one **Jobs to approve** list across sources, bulk approve.
+- **Phase 5 · Profiles + approve list:** 030 more than one job seeker (owner + friend) in one HireLoop: jobs and research shared; approvals, resumes, drafts and sends per profile; a single-profile copy works as before. 031 one **Jobs to approve** list across sources, bulk approve, "fits you / friend" chips and "Also approve for …". ✅ built (docs 030–031)
 - **Phase 6 · More sources:** 032 server sources (Greenhouse / Lever / Ashby company watchlist, optional SerpApi Google Jobs, cross-source dedupe, Fetch all + daily schedule). 033 extension capture of Naukri, Instahyre, Wellfound, only on pages you open (no auto-scroll, no server fetching).
 - **Phase 7 · Claude + resume:** 034 the server runs `claude -p` (each profile's own Pro login, WebSearch / WebFetch only) through a prepare queue with daily caps and a Gemini fallback. 035 `resume.yaml` source of truth → reorder / cut / reword only + claim check → one-page PDF (Playwright), attached to the email.
 - **Phase 8 · Referrals + skills:** 036 company research + 3–5 referral people per approved job (LinkedIn links, copy-paste messages). 037 Claude Code skills `/apply-help`, `/reply`, `/skill-gaps` (`/research` and `/tailor` are built into the pipeline instead).

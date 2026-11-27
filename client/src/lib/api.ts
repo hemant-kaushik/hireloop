@@ -114,7 +114,14 @@ export type Post = {
   note: Note | null;
   decision: "accepted" | "rejected" | null; // 025: your Accept / Reject (only accepted posts get an email drafted)
   decided_at: number | null;
+  others: OtherFit[]; // 031: how this post did in each other profile
 };
+
+/** 031: the same post in another profile. status null = that profile doesn't have it; fits = it suits them too. */
+export type OtherFit = { profile: string; name: string; status: string | null; decision: "accepted" | "rejected" | null; fits: boolean };
+
+/** 031: what one bulk decision did in one profile. */
+export type BulkResult = { profile: string; name: string; done: number; skipped: { id: number; reason: string }[]; drafting: boolean; note: string | null };
 
 /** "Wrong?" flag: the owner says this decision is wrong (010). */
 export type Flag = { note: string; status: string; reason: string | null; created_at: number };
@@ -126,6 +133,7 @@ export type PostList = {
   limit: number;
   offset: number;
   counts: Record<string, number>;
+  views?: Record<string, number>; // 031: counts of views that overlap the tabs (to_approve); not part of All
   flagged: number;
 };
 
@@ -150,6 +158,9 @@ export const postsApi = {
       `/api/posts/${id}/decision`,
       { decision },
     ),
+  /** 031: one decision for many posts; also_for = the same in other profiles where the job fits them. Drafts run in the background. */
+  decideMany: (ids: number[], decision: "accepted" | "rejected" | null, alsoFor: string[] = []) =>
+    postJSON<{ ok: boolean; decision: string | null; results: BulkResult[] }>("/api/posts/decisions", { ids, decision, also_for: alsoFor }),
 };
 
 /** One role in a post (job lists have many), merged with how your rules judged it. */

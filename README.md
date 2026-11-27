@@ -36,6 +36,7 @@ On first run, the UI opens a **setup wizard**: LLM keys → profile → preferen
 - The auto search runner is one per browser: its limits come from the default profile, and each run searches every profile's queries.
 - Scripts: `npm run replay -- --profile <id>` and `npm run db:reset -- --profile <id>`.
 - Separate copies on separate laptops also work: a copy with only the default profile behaves exactly as before.
+- **Posts → To approve** (031): every job you can still approve, best score first. Tick several and Approve / Reject them at once (emails are drafted in the background). Each row shows whether the job also fits the other profile; tick "Also approve for …" to accept it in their profile too (only where it fits them and they haven't decided; rejections are never copied).
 
 ## Set up your profile (by hand)
 ```bash
@@ -156,6 +157,7 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/profile/status` | Profile files: ok / missing / template / invalid, with fixes |
 | `POST /api/ingest` | `{ posts: [...] }` from the extension (max 100). Dedupes by key and text hash. Without `X-Profile` it's stored for every profile |
 | `GET /api/posts` | `?status=all\|new\|duplicate…&q=&flagged=1&sort=recent\|score&limit=&offset=` with counts per status |
+| `POST /api/posts/decisions` | 031: `{ ids, decision: accepted\|rejected\|null, also_for?: [profile] }`: one decision for up to 200 posts; drafts are written by a background run |
 | `GET /api/posts/:id` | One post with its extracted job (roles included), flag and event log |
 | `POST /api/posts/:id/reextract` | Pre-filter → LLM → rules on one post (1 LLM call) |
 | `PUT /api/posts/:id/flag` / `DELETE` | `{ note }`: mark a decision as wrong / remove the flag |
