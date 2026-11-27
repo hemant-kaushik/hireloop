@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { postsApi, type BulkResult, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
 import { PhoneLinks } from "../lib/format";
 import { ProcessBar } from "./ProcessBar";
+import { FetchJobsButton } from "./SourcesCard";
 
 const POLL_MS = 5000;
 const PAGE = 50;
@@ -28,8 +29,20 @@ const TABS: { id: string; label: string }[] = [
 const SORT_BY_SCORE = new Set(["matched", "no_email", "phone", "contract", "to_approve"]);
 /** 031: tabs whose rows have a checkbox for bulk Approve / Reject. */
 const SELECTABLE = new Set(["to_approve", "matched", "phone", "contract"]);
-/** 031: where a post came from. Every capture is LinkedIn for now; job boards join in 032. */
-const SOURCE_LABEL: Record<string, string> = { feed: "LinkedIn", search: "LinkedIn", profile: "LinkedIn", other: "LinkedIn" };
+/** 031: where a post came from. LinkedIn captures (feed / search / profile / other) and, since 032, job boards. */
+const SOURCE_LABEL: Record<string, string> = {
+  feed: "LinkedIn", search: "LinkedIn", profile: "LinkedIn", other: "LinkedIn",
+  greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", serpapi: "Google Jobs",
+};
+/** 032: fetched by the server from a job board (not a LinkedIn post). */
+const JOB_BOARD = new Set(["greenhouse", "lever", "ashby", "serpapi"]);
+const linksOf = (p: Post): { source: string; url: string | null }[] => {
+  try {
+    return JSON.parse(p.source_links ?? "[]");
+  } catch {
+    return [];
+  }
+};
 const firstName = (name: string) => name.split(/\s+/)[0] || name;
 
 /** 031: the source, and whether this job also suits the other profile(s). */
@@ -455,7 +468,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
           {post.author_headline && <div className="muted small clamp1">{post.author_headline}</div>}
         </div>
         <div className="post-meta small muted">
-          {post.posted_label && <span>{post.posted_label} on LinkedIn · </span>}
+          {post.posted_label && <span>{post.posted_label} on {SOURCE_LABEL[post.source ?? "other"] ?? "LinkedIn"} · </span>}
           <span title={new Date(post.seen_at).toLocaleString()}>captured {timeAgo(post.seen_at)}</span>
         </div>
       </div>
@@ -479,7 +492,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
             {post.parse_quality}
           </span>
         )}
-        {post.source && <span className="badge">{post.source}</span>}
+        {post.source && <span className="badge">{SOURCE_LABEL[post.source] ?? post.source}</span>}
         {post.emails.map((e) => (
           <span key={e} className="badge email mono">
             {e}
@@ -492,14 +505,39 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
           </a>
         ))}
         <span className="spacer" />
-        {post.job_url && (
-          <a href={post.job_url} target="_blank" rel="noreferrer">
-            Job
-          </a>
+        {JOB_BOARD.has(post.source ?? "") ? (
+          <>
+            {/* 032: a job-board posting: its page, the apply link, and every other place it was seen */}
+            {post.url && (
+              <a href={post.url} target="_blank" rel="noreferrer">
+                Open job posting
+              </a>
+            )}
+            {post.job_url && post.job_url !== post.url && (
+              <a href={post.job_url} target="_blank" rel="noreferrer">
+                Apply
+              </a>
+            )}
+            {linksOf(post)
+              .filter((l) => l.url && l.url !== post.url && l.url !== post.job_url)
+              .map((l) => (
+                <a key={l.url} href={l.url!} target="_blank" rel="noreferrer" title="The same job, seen in another source">
+                  Also on {SOURCE_LABEL[l.source] ?? l.source}
+                </a>
+              ))}
+          </>
+        ) : (
+          <>
+            {post.job_url && (
+              <a href={post.job_url} target="_blank" rel="noreferrer">
+                Job
+              </a>
+            )}
+            <a href={findOnLinkedIn(post)} target="_blank" rel="noreferrer" title={post.url ? "Open the post" : "No permalink; searches LinkedIn for the post"}>
+              {post.url ? "Open post" : "Find post"}
+            </a>
+          </>
         )}
-        <a href={findOnLinkedIn(post)} target="_blank" rel="noreferrer" title={post.url ? "Open the post" : "No permalink; searches LinkedIn for the post"}>
-          {post.url ? "Open post" : "Find post"}
-        </a>
         {CAN_REEXTRACT.has(post.status) && (
           <button className="linkish" onClick={reextract} disabled={reextracting} title="Run this post through the LLM again (1 call)">
             {reextracting ? "Re-extracting…" : "Re-extract"}
@@ -751,6 +789,7 @@ export function PostsPage() {
           <p>Everything the extension captured. Accept a match to draft its email; click a row to see the full post.</p>
         </div>
       </header>
+      <FetchJobsButton onDone={load} />
       <ProcessBar pending={(counts.new ?? 0) + (counts.error ?? 0)} onChange={load} />
       <div className="toolbar">
         <div className="tabs" role="tablist">

@@ -11,6 +11,7 @@ import { repliesRouter } from "./routes/replies.js";
 import { searchRouter } from "./routes/search.js";
 import { sendRouter } from "./routes/send.js";
 import { settingsRouter } from "./routes/settings.js";
+import { sourcesRouter } from "./routes/sources.js";
 import { statsRouter } from "./routes/stats.js";
 import { todayRouter } from "./routes/today.js";
 
@@ -52,6 +53,7 @@ export function createApp() {
   app.use("/api/search", searchRouter);
   app.use("/api/stats", statsRouter);
   app.use("/api/settings", settingsRouter);
+  app.use("/api/sources", sourcesRouter); // 032
   app.use("/api/today", todayRouter);
 
   // Unknown API route → JSON 404 (not Express's HTML page)

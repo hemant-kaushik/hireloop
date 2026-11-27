@@ -16,7 +16,7 @@ import { createDraft, DraftError, EMAILABLE, pendingDraftIds, retireDrafts } fro
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { applyRules } from "./rules.js";
 
-type PostRow = { id: number; author: string | null; text: string; raw_text: string; emails: string; status: string; posted_label: string | null; phones: string | null };
+type PostRow = { id: number; author: string | null; text: string; raw_text: string; emails: string; status: string; posted_label: string | null; phones: string | null; source: string | null };
 
 export type RunState = {
   running: boolean;
@@ -37,7 +37,7 @@ export const runState = (): RunState => {
 };
 
 const q = {
-  post: db.prepare("SELECT id, author, text, raw_text, emails, status, posted_label, phones FROM posts WHERE id = ?"),
+  post: db.prepare("SELECT id, author, text, raw_text, emails, status, posted_label, phones, source FROM posts WHERE id = ?"),
   pending: db.prepare("SELECT id FROM posts WHERE status IN ('new', 'error') ORDER BY seen_at ASC, id ASC LIMIT ?"),
   processed: db.prepare(
     "SELECT id FROM posts WHERE status IN ('blocked','rejected_prefilter','not_job','filtered_out','matched','no_email','phone','contract') ORDER BY id",
@@ -82,7 +82,7 @@ function setStatus(id: number, status: string, reason: string | null, type: stri
 
 /** Stage 1. Returns true if the post continues to the LLM. */
 function runPrefilter(post: PostRow, ctx: Ctx): boolean {
-  const pre = prefilter({ author: post.author, text: bodyOf(post), posted_label: post.posted_label }, ctx.prefs);
+  const pre = prefilter({ author: post.author, text: bodyOf(post), posted_label: post.posted_label, source: post.source }, ctx.prefs);
   if (pre.pass) return true;
   setStatus(post.id, pre.status, pre.reason, pre.status === "blocked" ? "blocked" : "prefilter_reject", { rule: pre.rule, reason: pre.reason });
   return false;

@@ -115,6 +115,7 @@ export type Post = {
   decision: "accepted" | "rejected" | null; // 025: your Accept / Reject (only accepted posts get an email drafted)
   decided_at: number | null;
   others: OtherFit[]; // 031: how this post did in each other profile
+  source_links?: string | null; // 032: JSON [{source, url}]: every place a fetched job was seen
 };
 
 /** 031: the same post in another profile. status null = that profile doesn't have it; fits = it suits them too. */
@@ -434,6 +435,31 @@ export type SearchStatus = {
   nextAllowedLabel: string | null;
   lastRuns: { run: string; at: number; trigger: string; queries: string[]; done: { query: string; captured: number; minutes: number; stop: string }[]; end: string | null }[];
 };
+// ---------- job sources (032) ----------
+
+export type SourcesSettings = { watchlist: string[]; serpapi_queries: string[]; title_keywords: string[]; fetch_at: string };
+export type SourceRun = { run: string; at: number; trigger: string; source: string; target: string; found: number; kept: number; new_jobs: number; calls: number; error: string | null };
+export type SourcesStatus = {
+  ok: boolean;
+  error?: string;
+  running: boolean;
+  startedAt: number | null;
+  lastRun: { run: string; at: number; trigger: string; results: SourceRun[] } | null;
+  targets: { source: string; target: string }[]; // every profile's, merged
+  keywords: string[]; // the title gate
+  fetchAt: string;
+  timezone: string;
+  problems: string[];
+  serpapi: { configured: boolean; usedThisMonth: number; cap: number };
+  mine: SourcesSettings | null; // this profile's own block
+};
+
+export const sourcesApi = {
+  status: () => getJSON<SourcesStatus>("/api/sources/status"),
+  fetch: () => postJSON<{ ok: boolean; started: boolean; targets: number }>("/api/sources/fetch"),
+  save: (sources: SourcesSettings) => sendJSON<{ ok: boolean; check: FileStatus }>("PUT", "/api/sources/settings", { sources }),
+};
+
 export const searchApi = {
   status: () => getJSON<SearchStatus>("/api/search/status"),
   save: (search: SearchSettings) => sendJSON<{ ok: boolean; check: FileStatus }>("PUT", "/api/search/settings", { search }),
