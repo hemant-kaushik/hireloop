@@ -37,6 +37,11 @@ export const config = {
       appPassword: profileEnv("GMAIL_APP_PASSWORD").replace(/\s+/g, ""), // Google shows it in groups of 4
     };
   },
+  // 032: Google Jobs through SerpApi (optional). Shared by every profile. The free plan has 250 searches a month.
+  sources: {
+    serpapiKey: (process.env.SERPAPI_KEY ?? "").trim(),
+    serpapiMonthlyCap: num("SERPAPI_MONTHLY_CAP", 200),
+  },
   llm: {
     // Providers are tried in this order; one without a key/model is skipped.
     order: (process.env.LLM_ORDER ?? "gemini,groq,ollama").split(",").map((s) => s.trim()).filter(Boolean),

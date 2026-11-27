@@ -59,3 +59,17 @@ search:
   active_hours: ["09:00", "22:00"]   # never runs outside these, in send.timezone
   auto_scroll: true             # false = it opens the searches, you scroll
   auto_start: false             # true = a run starts by itself once you're on LinkedIn (limits still apply)
+
+# Job sources (032): jobs the server fetches without a browser. Press "Fetch jobs now" on Posts (or set fetch_at),
+# then Process as usual. With more than one profile, everyone's lists are fetched together and each profile filters
+# the jobs with its own rules above.
+sources:
+  # Company job boards, as board:slug. The slug is in the careers page URL:
+  # boards.greenhouse.io/acme → greenhouse:acme · jobs.lever.co/globex → lever:globex · jobs.ashbyhq.com/initech → ashby:initech
+  watchlist: []
+  # Google Jobs searches (needs SERPAPI_KEY in server/.env). Optional location after "|".
+  serpapi_queries: []      # e.g. ["node developer | Bengaluru, India", "backend engineer remote india"]
+  # Keep a job only if its title has one of these words. Empty = use `roles` above.
+  title_keywords: []
+  # Daily fetch time in send.timezone (default profile only). "" = only when you press Fetch.
+  fetch_at: ""

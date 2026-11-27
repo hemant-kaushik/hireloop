@@ -45,7 +45,19 @@ export type Preferences = {
     timezone: string; // IANA, e.g. Asia/Kolkata
   };
   search: SearchPrefs; // 027: auto search runner (optional block; defaults fill every gap)
+  sources: SourcesPrefs; // 032: job boards + Google Jobs fetched by the server (optional block)
 };
+
+/** 032: server-fetched job sources. Merged across profiles (each profile then filters the jobs its own way). */
+export type SourcesPrefs = {
+  watchlist: string[]; // "greenhouse:acme" | "lever:globex" | "ashby:initech"
+  serpapi_queries: string[]; // Google Jobs searches; "query | location" sets a location
+  title_keywords: string[]; // keep a job only if its title has one; empty = use `roles`
+  fetch_at: string; // "HH:MM" daily fetch in send.timezone (default profile only); "" = button only
+};
+export const SOURCES_DEFAULTS: SourcesPrefs = { watchlist: [], serpapi_queries: [], title_keywords: [], fetch_at: "" };
+export const BOARDS = ["greenhouse", "lever", "ashby"] as const;
+export const WATCH_RE = /^(greenhouse|lever|ashby):([A-Za-z0-9][A-Za-z0-9._-]{0,79})$/;
 
 export type SearchPrefs = {
   queries: string[];
@@ -198,7 +210,7 @@ function range(v: unknown, key: string, issues: Issues, opts: { def?: [number, n
   return [lo, hi];
 }
 
-const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send", "search"];
+const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send", "search", "sources"];
 const SEND_KEYS = ["daily_cap", "gap_seconds", "recontact_after_days", "dry_run", "days", "hours", "timezone"];
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -306,6 +318,55 @@ export function searchPrefs(raw: unknown, warnings: string[]): SearchPrefs {
   return out;
 }
 
+/** The `sources:` block (032). Like `search:`, never an error: bad entries are dropped with a warning. */
+export function sourcesPrefs(raw: unknown, warnings: string[]): SourcesPrefs {
+  const out: SourcesPrefs = { ...SOURCES_DEFAULTS, watchlist: [], serpapi_queries: [], title_keywords: [] };
+  if (raw === undefined || raw === null) return out;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    warnings.push("`sources` must be a mapping; no job sources are fetched.");
+    return out;
+  }
+  const o = raw as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!Object.hasOwn(SOURCES_DEFAULTS, k)) warnings.push(`Unknown key \`sources.${k}\` is ignored.`);
+  const list = (k: "watchlist" | "serpapi_queries" | "title_keywords", max: number, check?: (t: string) => string | null): string[] => {
+    const v = o[k];
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v)) {
+      warnings.push(`\`sources.${k}\` must be a list; ignored.`);
+      return [];
+    }
+    const seen = new Set<string>();
+    const res: string[] = [];
+    for (const x of v) {
+      const t = String(x ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+      if (!t || seen.has(t.toLowerCase())) continue;
+      const why = check?.(t);
+      if (why) {
+        warnings.push(why);
+        continue;
+      }
+      seen.add(t.toLowerCase());
+      res.push(t);
+    }
+    if (res.length > max) warnings.push(`\`sources.${k}\` is capped at ${max} entries.`);
+    return res.slice(0, max);
+  };
+  out.watchlist = list("watchlist", 100, (t) =>
+    WATCH_RE.test(t.replace(/\s*:\s*/, ":").toLowerCase()) ? null : `\`sources.watchlist\`: "${t}" isn't board:slug (board = ${BOARDS.join(", ")}); ignored.`,
+  ).map((t) => {
+    const [board, slug] = t.replace(/\s*:\s*/, ":").split(":");
+    return `${board.toLowerCase()}:${slug}`;
+  });
+  out.serpapi_queries = list("serpapi_queries", 20);
+  out.title_keywords = list("title_keywords", 50);
+  if (o.fetch_at !== undefined && o.fetch_at !== null && String(o.fetch_at).trim() !== "") {
+    const t = String(o.fetch_at).trim();
+    if (HHMM.test(t)) out.fetch_at = t;
+    else warnings.push(`\`sources.fetch_at\` must be a quoted time like "08:30" (or empty); the daily fetch is off.`);
+  }
+  return out;
+}
+
 export function validatePreferences(raw: unknown): { prefs?: Preferences } & Issues {
   const issues: Issues = { errors: [], warnings: [] };
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
@@ -348,6 +409,7 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
       ...sendWindow(send, issues),
     },
     search: searchPrefs(obj.search, issues.warnings),
+    sources: sourcesPrefs(obj.sources, issues.warnings),
   };
   const badRules = prefs.disable_rules.filter((r) => !(RULE_IDS as readonly string[]).includes(r));
   if (badRules.length) issues.errors.push(`\`disable_rules\`: unknown rule(s) ${badRules.join(", ")}. Valid: ${RULE_IDS.join(", ")}.`);

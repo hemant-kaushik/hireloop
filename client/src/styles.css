@@ -391,3 +391,10 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
 .badge.src { background: var(--sunk); color: var(--muted); }
 .badge.fit.yes { background: var(--ok-soft); color: var(--ok); }
 .badge.fit.no { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+
+/* 032: job sources */
+.fetch-jobs { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mini-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+.mini-table th, .mini-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.mini-table th { font-weight: 600; color: var(--muted); font-size: 12px; }
+.mini-table td:nth-child(2), .mini-table td:nth-child(3), .mini-table td:nth-child(4) { font-variant-numeric: tabular-nums; }

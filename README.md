@@ -38,6 +38,11 @@ On first run, the UI opens a **setup wizard**: LLM keys → profile → preferen
 - Separate copies on separate laptops also work: a copy with only the default profile behaves exactly as before.
 - **Posts → To approve** (031): every job you can still approve, best score first. Tick several and Approve / Reject them at once (emails are drafted in the background). Each row shows whether the job also fits the other profile; tick "Also approve for …" to accept it in their profile too (only where it fits them and they haven't decided; rejections are never copied).
 
+## Job boards and Google Jobs (032)
+- **Setup → Job sources**: company job boards as `board:slug` (Greenhouse, Lever, Ashby; public APIs, no key), and optional Google Jobs searches (needs `SERPAPI_KEY` in `server/.env`; free plan 250 searches a month, capped by `SERPAPI_MONTHLY_CAP`, default 200).
+- **Posts → Fetch jobs now** (or a daily `sources.fetch_at`) reads them all; nothing is sent to an LLM until you press **Process**. A job's title must match one of your `roles` (or `sources.title_keywords`) to be kept.
+- Jobs are stored for every profile and filtered like posts. The same job found in two sources is stored once, with links to both. Most have no HR email, so they land in **Apply manually** with the apply link.
+
 ## Set up your profile (by hand)
 ```bash
 cp profile/profile.example.md profile/profile.md            # then replace every <…> placeholder
@@ -157,6 +162,9 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/profile/status` | Profile files: ok / missing / template / invalid, with fixes |
 | `POST /api/ingest` | `{ posts: [...] }` from the extension (max 100). Dedupes by key and text hash. Without `X-Profile` it's stored for every profile |
 | `GET /api/posts` | `?status=all\|new\|duplicate…&q=&flagged=1&sort=recent\|score&limit=&offset=` with counts per status |
+| `GET /api/sources/status` | 032: job sources (every profile merged), last fetch per board / search, SerpApi usage; `mine` = this profile's block |
+| `POST /api/sources/fetch` | 032: fetch every job board and Google Jobs search now (background) |
+| `PUT /api/sources/settings` | 032: `{ sources: { watchlist, serpapi_queries, title_keywords, fetch_at } }` into this profile's preferences.yaml |
 | `POST /api/posts/decisions` | 031: `{ ids, decision: accepted\|rejected\|null, also_for?: [profile] }`: one decision for up to 200 posts; drafts are written by a background run |
 | `GET /api/posts/:id` | One post with its extracted job (roles included), flag and event log |
 | `POST /api/posts/:id/reextract` | Pre-filter → LLM → rules on one post (1 LLM call) |

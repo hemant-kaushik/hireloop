@@ -150,8 +150,12 @@ export function checkRules(rawText: string, disabled: ReadonlySet<string> = new 
 }
 
 /** Full stage 1: block_authors → post age (015) → hiring signal → ported rules. */
+/** 032: posts fetched from job boards by the server (not LinkedIn captures). */
+export const JOB_BOARD_SOURCES = ["greenhouse", "lever", "ashby", "serpapi"];
+const LOCATION_RULES: RuleId[] = ["non_india", "local_only"];
+
 export function prefilter(
-  post: { author: string | null; text: string; posted_label?: string | null },
+  post: { author: string | null; text: string; posted_label?: string | null; source?: string | null },
   prefs: { block_authors: string[]; disable_rules: string[]; max_post_age_days?: number | null },
 ): PrefilterResult {
   const blockedBy = prefs.block_authors.find((name) => hasPhrase(post.author ?? "", name));
@@ -160,11 +164,22 @@ export function prefilter(
   const old = tooOld(post.posted_label, prefs.max_post_age_days ?? null);
   if (old) return { pass: false, status: "rejected_prefilter", rule: "old_post", reason: old };
 
+  const disabled = new Set(prefs.disable_rules);
+  if (JOB_BOARD_SOURCES.includes(post.source ?? "")) {
+    // 032: a job-board posting is always a job, and never a job seeker's post. Its location rules read only the
+    // header (title, company, location: the lines before the first blank line), because descriptions often end with
+    // US hiring boilerplate ("E-Verify", "work authorization") that would wrongly mark an India job as non-India.
+    const header = post.text.split(/\n\s*\n/)[0];
+    const onlyLocation = new Set<string>([...disabled, ...RULE_IDS.filter((r) => !LOCATION_RULES.includes(r))]);
+    const hit = checkRules(header, onlyLocation) ?? checkRules(post.text, new Set([...disabled, ...LOCATION_RULES, "job_seeker"]));
+    return hit ? { pass: false, status: "rejected_prefilter", rule: hit.rule, reason: hit.reason } : { pass: true };
+  }
+
   if (!HIRING_SIGNAL.test(straightQuotes(post.text)) && !EMAIL_RE.test(post.text)) {
     return { pass: false, status: "rejected_prefilter", rule: "no_hiring_signal", reason: "No hiring signal (hiring, opening, apply, send CV…)" };
   }
 
-  const hit = checkRules(post.text, new Set(prefs.disable_rules));
+  const hit = checkRules(post.text, disabled);
   if (hit) return { pass: false, status: "rejected_prefilter", rule: hit.rule, reason: hit.reason };
   return { pass: true };
 }

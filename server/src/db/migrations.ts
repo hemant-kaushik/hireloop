@@ -255,6 +255,14 @@ export const MIGRATIONS: string[] = [
   UPDATE posts SET decision = 'rejected', decided_at = (SELECT MAX(d.updated_at) FROM drafts d WHERE d.post_id = posts.id)
    WHERE decision IS NULL AND EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = posts.id AND d.kind = 'email');
   `,
+
+  // v12 — 032: jobs fetched from job boards / Google Jobs. dedupe_key = hash of company + normalized title + city, so
+  // the same job seen in two sources is stored once; source_links = every place it was seen (JSON [{source, url}]).
+  `
+  ALTER TABLE posts ADD COLUMN dedupe_key TEXT;
+  ALTER TABLE posts ADD COLUMN source_links TEXT;
+  CREATE INDEX idx_posts_dedupe ON posts(dedupe_key) WHERE dedupe_key IS NOT NULL;
+  `,
 ];
 
 // 030: data/shared.db, for work that doesn't depend on the person and is reused by every profile.
@@ -270,5 +278,23 @@ export const SHARED_MIGRATIONS: string[] = [
     model       TEXT NOT NULL,
     created_at  INTEGER NOT NULL
   );
+  `,
+
+  // v2 — 032: one row per job board / Google Jobs query per fetch (status card, SerpApi monthly count).
+  `
+  CREATE TABLE source_runs (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    run       TEXT NOT NULL,                   -- one id per Fetch (all boards and queries of that fetch)
+    at        INTEGER NOT NULL,
+    trigger   TEXT NOT NULL,                   -- manual | daily
+    source    TEXT NOT NULL,                   -- greenhouse | lever | ashby | serpapi
+    target    TEXT NOT NULL,                   -- board slug or search query
+    found     INTEGER NOT NULL DEFAULT 0,      -- jobs in the response
+    kept      INTEGER NOT NULL DEFAULT 0,      -- passed the title gate
+    new_jobs  INTEGER NOT NULL DEFAULT 0,      -- stored as new posts (in the default profile)
+    calls     INTEGER NOT NULL DEFAULT 0,      -- paid API calls (SerpApi searches)
+    error     TEXT
+  );
+  CREATE INDEX idx_source_runs_at ON source_runs(at DESC);
   `,
 ];
