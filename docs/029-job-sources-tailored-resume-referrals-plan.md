@@ -327,4 +327,4 @@ referrals, Phase 5 adds Japan.
 None. Questions that come up while building go in each change's own doc.
 
 ## Status
-Plan agreed (decisions 1–9). Nothing built yet. Next: Phase 1, change 030 Profiles, on branch `HL-13`.
+Plan agreed (decisions 1–11). **Phase 1 built** (2026-11-27): 030 Profiles (one database per profile, see that doc) and 031 Jobs to approve, on branch `HL-13`. Next: Phase 2, 032 server sources.

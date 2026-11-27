@@ -31,13 +31,14 @@ const fakeLlm: Provider = {
   rpm: 60_000,
   configured: () => true,
   listModels: async () => [],
-  async call({ system }) {
+  async call({ system, prompt }) {
     if (system !== SYSTEM_PROMPT) throw new Error("only extraction is expected here");
     extractCalls++;
+    const remote = /globex/i.test(prompt); // 031: the Globex posts are remote jobs, which fit both profiles
     return JSON.stringify({
       is_job_post: true,
-      company: "Acme",
-      roles: [{ title: "Full Stack Developer", exp_min: 2, exp_max: 4, location: "Noida", tech_stack: ["Node.js", "React"], email_refs: [] }],
+      company: remote ? "Globex" : "Acme",
+      roles: [{ title: "Full Stack Developer", exp_min: 2, exp_max: 4, location: remote ? "Remote" : "Noida", tech_stack: ["Node.js", "React"], email_refs: [] }],
     });
   },
 };
@@ -94,7 +95,7 @@ test("create profiles: id rules, duplicates, list with names", async () => {
   writeFileSync(path.join(profileDir, "friend", "profile.md"), DUMMY_PROFILE.replace("# Test Candidate", "# Friend Candidate"));
   writeFileSync(
     path.join(profileDir, "friend", "preferences.yaml"),
-    JSON.stringify({ ...DUMMY_PREFS, locations: ["pune"], search: { queries: ["tokyo node developer", "Hiring Node Developer"] } }),
+    JSON.stringify({ ...DUMMY_PREFS, locations: ["pune", "remote"], search: { queries: ["tokyo node developer", "Hiring Node Developer"] } }),
   );
 
   const list = await call("GET", "/api/profiles", undefined, "friend");
@@ -196,4 +197,78 @@ test("the default profile keeps its pre-030 files and database (nothing to move)
   assert.equal(dbPathFor("default"), path.join(sandbox, "test.db")); // DB_PATH here; data/hireloop.db in real use
   assert.equal(connFor("default"), connFor("default")); // one connection per profile
   assert.ok(existsSync(path.join(profileDir, "preferences.yaml")));
+});
+
+// ---------- 031: Jobs to approve ----------
+
+const REMOTE = (n: number) => ({
+  key: `urn:li:activity:74000000000000001${n}`,
+  author: `Globex Recruiter ${n}`,
+  text: `Globex is hiring a Full Stack Developer (Node.js, React), Remote, 2-4 years, opening ${n}. Send your resume to jobs${n}@globex.example`,
+});
+const idOf = (profile: string, urn: string) => withProfile(profile, () => (db.prepare("SELECT id FROM posts WHERE urn = ?").get(urn) as { id: number }).id);
+const decisionOf = (profile: string, urn: string) =>
+  withProfile(profile, () => (db.prepare("SELECT decision FROM posts WHERE urn = ?").get(urn) as { decision: string | null }).decision);
+
+test("031 To approve: undecided fitting jobs, best score first, with how they fit the other profile", async () => {
+  await call("POST", "/api/ingest", { posts: [REMOTE(1), REMOTE(2), REMOTE(3)] });
+  await processIn("default");
+  await processIn("friend");
+  for (const n of [1, 2, 3]) {
+    assert.equal(statusOf("default", REMOTE(n).key), "matched");
+    assert.equal(statusOf("friend", REMOTE(n).key), "matched"); // remote is in both people's locations
+  }
+  const list = await call("GET", "/api/posts?status=to_approve");
+  assert.equal(list.body.views.to_approve, 3); // the Noida post was accepted earlier, so it's not "to approve"
+  const scores = list.body.posts.map((p: { job: { score: number } }) => p.job.score);
+  assert.deepEqual(scores, [...scores].sort((a, b) => b - a));
+  const other = list.body.posts[0].others;
+  assert.deepEqual(other.map((o: { profile: string; name: string; status: string; fits: boolean }) => [o.profile, o.name, o.status, o.fits]), [
+    ["friend", "Friend Candidate", "matched", true],
+  ]);
+  // From the friend's side, the Noida post shows it fits the owner (and that the owner already accepted it).
+  const theirs = await call("GET", "/api/posts?status=filtered_out", undefined, "friend");
+  const noida = theirs.body.posts.find((p: { urn: string }) => p.urn === POST.key);
+  assert.deepEqual([noida.others[0].profile, noida.others[0].fits, noida.others[0].decision], ["default", true, "accepted"]);
+});
+
+test("031 bulk decisions: checked like single ones, other profiles only where it fits and they haven't decided", async () => {
+  const [a, b, c] = [1, 2, 3].map((n) => idOf("default", REMOTE(n).key));
+  const noida = idOf("default", POST.key);
+
+  assert.equal((await call("POST", "/api/posts/decisions", { ids: [], decision: "accepted" })).status, 400);
+  assert.equal((await call("POST", "/api/posts/decisions", { ids: [a], decision: "maybe" })).status, 400);
+  assert.equal((await call("POST", "/api/posts/decisions", { ids: [a], decision: "accepted", also_for: ["nobody"] })).status, 404);
+  assert.equal((await call("POST", "/api/posts/decisions", { ids: [a], decision: null, also_for: ["friend"] })).status, 400);
+
+  // The friend already rejected job 2 themselves: "for both" must not override it.
+  withProfile("friend", () => db.prepare("UPDATE posts SET decision = 'rejected' WHERE urn = ?").run(REMOTE(2).key));
+  const filteredForFriend = idOf("friend", POST.key);
+
+  const r = await call("POST", "/api/posts/decisions", { ids: [a, b, c, 999999], decision: "accepted", also_for: ["friend"] });
+  assert.equal(r.status, 200);
+  const [mine, theirs] = r.body.results;
+  assert.equal(mine.profile, "default");
+  assert.equal(mine.done, 3);
+  assert.deepEqual(mine.skipped, [{ id: 999999, reason: "Post not found" }]);
+  assert.match(mine.note, /email\.yaml/); // no email.yaml in this sandbox: accepted, drafts wait
+  assert.equal(theirs.profile, "friend");
+  assert.equal(theirs.done, 2);
+  assert.deepEqual(theirs.skipped.map((s: { reason: string }) => s.reason), ["already rejected there"]);
+  assert.equal(decisionOf("friend", REMOTE(1).key), "accepted");
+  assert.equal(decisionOf("friend", REMOTE(2).key), "rejected");
+  assert.equal(decisionOf("friend", REMOTE(3).key), "accepted");
+  assert.equal(count("default", "SELECT COUNT(*) AS n FROM events WHERE type = 'post_accepted'") >= 3, true);
+
+  // A post that doesn't fit is skipped with the same reason a single Accept gives.
+  const bad = await call("POST", "/api/posts/decisions", { ids: [filteredForFriend], decision: "accepted" }, "friend");
+  assert.match(bad.body.results[0].skipped[0].reason, /Only matched, phone or contract posts can be accepted/);
+
+  // Bulk reject and bulk undo work on this profile alone.
+  const rej = await call("POST", "/api/posts/decisions", { ids: [a, noida], decision: "rejected" });
+  assert.equal(rej.body.results[0].done, 2);
+  assert.equal(decisionOf("friend", REMOTE(1).key), "accepted"); // untouched without also_for
+  await call("POST", "/api/posts/decisions", { ids: [a], decision: null });
+  assert.equal(decisionOf("default", REMOTE(1).key), null);
+  assert.equal((await call("GET", "/api/posts?status=to_approve")).body.views.to_approve, 1);
 });
