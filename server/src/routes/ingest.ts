@@ -4,6 +4,8 @@
 import { Router } from "express";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
+import { currentProfileId, listProfileIds, withProfile } from "../profiles/index.js";
+import { requestedProfile } from "./profiles.js";
 import { cleanText, extractEmails, extractPhones, sha256, textHash } from "../lib/text.js";
 
 export const MAX_BATCH = 100;
@@ -206,11 +208,19 @@ ingestRouter.post("/", (req, res) => {
     res.status(413).json({ ok: false, error: `At most ${MAX_BATCH} posts per request` });
     return;
   }
-  const result = ingestPosts(posts as IncomingPost[]);
-  if (result.inserted || result.updated || result.duplicates || result.invalid) {
-    console.log(
-      `[ingest] ${result.received} received · ${result.inserted} new · ${result.updated} updated · ${result.duplicates} dup · ${result.seen} seen · ${result.invalid} invalid`,
-    );
+  // 030: the extension sends no X-Profile, so a capture is stored for every profile (each filters it its own way).
+  // A request that names a profile stores it there only.
+  const ids = requestedProfile(req) ? [currentProfileId()] : listProfileIds();
+  const byProfile: Record<string, IngestResult> = {};
+  for (const id of ids) {
+    const result = withProfile(id, () => ingestPosts(posts as IncomingPost[]));
+    byProfile[id] = result;
+    if (result.inserted || result.updated || result.duplicates || result.invalid) {
+      console.log(
+        `[ingest${ids.length > 1 ? `:${id}` : ""}] ${result.received} received · ${result.inserted} new · ${result.updated} updated · ${result.duplicates} dup · ${result.seen} seen · ${result.invalid} invalid`,
+      );
+    }
   }
-  res.json({ ok: true, ...result });
+  // The counts the extension shows are the first profile's (`default` for the extension); every profile's are in `profiles`.
+  res.json({ ok: true, ...byProfile[ids[0]], ...(ids.length > 1 ? { profiles: byProfile } : {}) });
 });

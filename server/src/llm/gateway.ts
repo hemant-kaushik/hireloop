@@ -7,7 +7,7 @@
 
 import type { z } from "zod";
 import { config } from "../config.js";
-import { db } from "../db/index.js";
+import { countAllProfiles, db } from "../db/index.js";
 import { ALL_PROVIDERS, ProviderError, type ErrorKind, type Provider } from "./providers.js";
 
 export class LlmUnavailableError extends Error {
@@ -67,8 +67,8 @@ const startOfToday = () => new Date().setHours(0, 0, 0, 0);
 const countToday = db.prepare("SELECT COUNT(*) AS n FROM llm_calls WHERE at >= ?");
 const countTodayFor = db.prepare("SELECT COUNT(*) AS n FROM llm_calls WHERE at >= ? AND provider = ?");
 
-/** Calls made today by this provider (failed ones too: the provider may count them). */
-const usedTodayBy = (p: Provider): number => (countTodayFor.get(startOfToday(), p.name) as { n: number }).n;
+/** Calls made today by this provider (failed ones too: the provider may count them), by every profile (030: shared keys). */
+const usedTodayBy = (p: Provider): number => countAllProfiles(countTodayFor, startOfToday(), p.name);
 const atDailyCap = (p: Provider): boolean => !!p.rpd && usedTodayBy(p) >= p.rpd;
 
 /**
@@ -89,7 +89,7 @@ const logCall = db.prepare(
 );
 
 export function llmUsage(): { usedToday: number; budget: number } {
-  return { usedToday: (countToday.get(startOfToday()) as { n: number }).n, budget: config.llm.dailyBudget };
+  return { usedToday: countAllProfiles(countToday, startOfToday()), budget: config.llm.dailyBudget }; // 030: all profiles
 }
 
 /** Parses model output: tolerates ```json fences and text around one JSON object. */

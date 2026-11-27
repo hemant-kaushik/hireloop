@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { config } from "../config.js";
+import { relProfileDir } from "../profiles/index.js";
 import type { FileStatus } from "./profile.js";
 
 /** `stack` (021): optional one-line core stack for this resume; fills {{resume_stack}}. */
@@ -32,8 +33,9 @@ export const LLM_SLOTS = ["intro", "highlights"] as const;
 const NOT_IN_FOLLOWUP = [...LLM_SLOTS, "details"];
 
 const file = () => path.join(config.profileDir, "email.yaml");
-const REL = "profile/email.yaml";
-const FIX_COPY = "cp profile/email.example.yaml profile/email.yaml";
+// Per profile (030): profile/email.yaml for `default`, profile/<id>/email.yaml otherwise.
+const rel = () => `${relProfileDir()}/email.yaml`;
+const fixCopy = () => `cp profile/email.example.yaml ${rel()}`;
 const EXAMPLE_MARKERS = ["YOUR_FILE_ID", "<"]; // the example's placeholder links
 
 export const placeholdersIn = (t: string): string[] => [...t.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/g)].map((m) => m[1]);
@@ -120,26 +122,26 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
 
 export function checkEmailSettings(): FileStatus & { settings?: EmailSettings } {
   const p = file();
-  if (!existsSync(p)) return { path: REL, state: "missing", reason: "File not found.", fix: FIX_COPY };
+  if (!existsSync(p)) return { path: rel(), state: "missing", reason: "File not found.", fix: fixCopy() };
   return emailContentStatus(readFileSync(p, "utf8"));
 }
 
 /** Validates email.yaml text (from disk, or from the Settings editor before saving: 018). */
 export function emailContentStatus(text: string): FileStatus & { settings?: EmailSettings } {
-  const base = { path: REL };
+  const base = { path: rel() };
   let raw: unknown;
   try {
     raw = parseYaml(text);
   } catch (err) {
     const where = err instanceof YAMLParseError && err.linePos ? ` (line ${err.linePos[0].line})` : "";
     const msg = err instanceof Error ? err.message.split("\n")[0] : String(err);
-    return { ...base, state: "invalid", reason: `YAML syntax error${where}: ${msg}`, fix: `Fix the syntax in ${REL}.` };
+    return { ...base, state: "invalid", reason: `YAML syntax error${where}: ${msg}`, fix: `Fix the syntax in ${rel()}.` };
   }
   const { settings, errors, warnings } = validateEmailSettings(raw);
   const w = warnings.length ? { warnings } : {};
   if (!settings) {
     const template = errors.some((e) => e.includes("still the example"));
-    return { ...base, ...w, state: template ? "template" : "invalid", reason: errors.join(" "), fix: `Edit ${REL} (see email.example.yaml).` };
+    return { ...base, ...w, state: template ? "template" : "invalid", reason: errors.join(" "), fix: `Edit ${rel()} (see email.example.yaml).` };
   }
   return { ...base, ...w, state: "ok", settings };
 }
@@ -147,6 +149,6 @@ export function emailContentStatus(text: string): FileStatus & { settings?: Emai
 /** Throws a readable error if email.yaml isn't usable. */
 export function loadEmailSettings(): EmailSettings {
   const s = checkEmailSettings();
-  if (!s.settings) throw new Error(`${REL} is ${s.state}${s.reason ? `: ${s.reason}` : ""}`);
+  if (!s.settings) throw new Error(`${rel()} is ${s.state}${s.reason ? `: ${s.reason}` : ""}`);
   return s.settings;
 }

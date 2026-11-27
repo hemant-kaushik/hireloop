@@ -29,6 +29,14 @@ On first run, the UI opens a **setup wizard**: LLM keys → profile → preferen
 - The **Setup** page lets you edit `profile.md` and `email.yaml` as text, and `preferences.yaml` as a form. Changes are checked as you type, and the last 10 versions are kept in `profile/.backups/`.
 - API keys and the Gmail app password are **never typed in the browser**. They stay in `server/.env`; the wizard shows the lines to add and has free **Test** buttons.
 
+## Two job seekers, one HireLoop (030)
+- **Setup → Profiles → Add profile** creates `profile/<id>/` for a second person. The setup wizard then runs for that profile.
+- Switch profiles at the top of the side menu. Each profile has its own files, database (`data/profiles/<id>.db`), filters, Accept / Reject, drafts, send limits and Gmail (`GMAIL_USER__<ID>` / `GMAIL_APP_PASSWORD__<ID>` in `server/.env`, never another profile's).
+- The extension's captures go to **every** profile; each one filters them with its own preferences. With two profiles, the LLM extraction of a post is cached in `data/shared.db`, so the second profile pays no extra call. The LLM daily budget counts both.
+- The auto search runner is one per browser: its limits come from the default profile, and each run searches every profile's queries.
+- Scripts: `npm run replay -- --profile <id>` and `npm run db:reset -- --profile <id>`.
+- Separate copies on separate laptops also work: a copy with only the default profile behaves exactly as before.
+
 ## Set up your profile (by hand)
 ```bash
 cp profile/profile.example.md profile/profile.md            # then replace every <…> placeholder
@@ -143,9 +151,10 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 ## API
 | Route | Purpose |
 |---|---|
-| `GET /api/health` | API, DB and profile status |
+| `GET /api/health` | API, DB and profile status (for the profile in `X-Profile`) |
+| `GET /api/profiles` | Profiles (030): id, name, ready, and the current one. `POST { id }` adds one. Every route reads `X-Profile` (default: `default`) |
 | `GET /api/profile/status` | Profile files: ok / missing / template / invalid, with fixes |
-| `POST /api/ingest` | `{ posts: [...] }` from the extension (max 100). Dedupes by key and text hash |
+| `POST /api/ingest` | `{ posts: [...] }` from the extension (max 100). Dedupes by key and text hash. Without `X-Profile` it's stored for every profile |
 | `GET /api/posts` | `?status=all\|new\|duplicate…&q=&flagged=1&sort=recent\|score&limit=&offset=` with counts per status |
 | `GET /api/posts/:id` | One post with its extracted job (roles included), flag and event log |
 | `POST /api/posts/:id/reextract` | Pre-filter → LLM → rules on one post (1 LLM call) |

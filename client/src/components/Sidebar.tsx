@@ -1,4 +1,5 @@
-import type { Today } from "../lib/api";
+import type { ProfileInfo, Today } from "../lib/api";
+import { ProfileSwitcher } from "./ProfilesCard";
 
 // Side menu (019): pages with icons and live counts, plus the dry-run / sending notice.
 
@@ -22,7 +23,7 @@ const ITEMS: { id: View; label: string }[] = [
   { id: "guide", label: "Guide" },
 ];
 
-export function Sidebar({ view, today, setupNeeded }: { view: View; today: Today | null; setupNeeded: boolean }) {
+export function Sidebar({ view, today, setupNeeded, profiles }: { view: View; today: Today | null; setupNeeded: boolean; profiles: ProfileInfo[] }) {
   const count = (id: View): number | null => {
     if (!today) return null;
     if (id === "posts") return today.counts.newPosts || null;
@@ -38,6 +39,7 @@ export function Sidebar({ view, today, setupNeeded }: { view: View; today: Today
         </span>
         <span className="brand-name">HireLoop</span>
       </a>
+      <ProfileSwitcher profiles={profiles} />
       <nav className="side-nav" aria-label="Main">
         {ITEMS.map((it) => {
           const n = count(it.id);

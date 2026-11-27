@@ -11,7 +11,8 @@ import { Sidebar, type View } from "./components/Sidebar";
 import { StatsPage } from "./components/StatsPage";
 import { TodayPage } from "./components/TodayPage";
 import { Wizard, wizardSeen } from "./components/Wizard";
-import { todayApi, type Today } from "./lib/api";
+import { ProfilesCard } from "./components/ProfilesCard";
+import { profilesApi, todayApi, type ProfileInfo, type Today } from "./lib/api";
 import { useHealth } from "./lib/useHealth";
 
 const VIEWS: View[] = ["today", "posts", "drafts", "stats", "setup", "guide", "welcome"];
@@ -22,6 +23,12 @@ export function App() {
   const health = useHealth();
   const [view, setView] = useState<View>(viewFromHash);
   const [today, setToday] = useState<Today | null>(null);
+  const [profiles, setProfiles] = useState<ProfileInfo[]>([]); // 030
+
+  const loadProfiles = useCallback(() => {
+    profilesApi.list().then((r) => setProfiles(r.profiles), () => null);
+  }, []);
+  useEffect(loadProfiles, [loadProfiles, view]);
 
   useEffect(() => {
     const onHash = () => {
@@ -57,7 +64,7 @@ export function App() {
 
   return (
     <div className="shell">
-      <Sidebar view={view} today={today} setupNeeded={setupNeeded} />
+      <Sidebar view={view} today={today} setupNeeded={setupNeeded} profiles={profiles} />
       <div className="content">
         {setupNeeded && view !== "setup" && view !== "welcome" && (
           <div className="banner small">
@@ -86,6 +93,7 @@ export function App() {
             </p>
             {online && (
               <>
+                <ProfilesCard profiles={profiles} onChange={loadProfiles} />
                 <TextFileEditor name="profile" title="Profile" help="Plain Markdown. Drafts may only claim what's written here." />
                 <PreferencesForm />
                 <SearchCard />

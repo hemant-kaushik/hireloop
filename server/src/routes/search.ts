@@ -2,11 +2,40 @@
 // reads the status and edits the `search:` block of preferences.yaml.
 import { Router, type Response } from "express";
 import { parseDocument, Scalar, type YAMLSeq } from "yaml";
-import { loadPreferences, SEARCH_DEFAULTS } from "../lib/profile.js";
+import { loadPreferences, SEARCH_DEFAULTS, type Preferences } from "../lib/profile.js";
+import { DEFAULT_PROFILE, listProfileIds, withProfile } from "../profiles/index.js";
 import { recordRunEvent, SearchError, searchStatus, startRun, unlock } from "../lib/search.js";
 import { readSettings, saveSettings, SettingsError } from "../lib/settings-files.js";
 
 export const searchRouter = Router();
+
+/**
+ * 030: the runner belongs to the browser (one LinkedIn account), not to a person. Its runs, limits and lock live in
+ * the `default` profile, and a run searches every profile's queries (default's first, duplicates dropped).
+ * Each person still edits their own queries (PUT /settings, below, writes the requesting profile's file).
+ */
+export function runnerPrefs(): Preferences {
+  const prefs = withProfile(DEFAULT_PROFILE, loadPreferences);
+  const seen = new Set<string>();
+  const queries: string[] = [];
+  for (const id of listProfileIds()) {
+    let list: string[] = [];
+    try {
+      list = id === DEFAULT_PROFILE ? prefs.search.queries : withProfile(id, loadPreferences).search.queries;
+    } catch {
+      continue; // that profile isn't set up yet
+    }
+    for (const q of list) {
+      const k = q.trim().toLowerCase();
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        queries.push(q);
+      }
+    }
+  }
+  return { ...prefs, search: { ...prefs.search, queries } };
+}
+const asRunner = <T>(fn: () => T): T => withProfile(DEFAULT_PROFILE, fn);
 
 function fail(res: Response, err: unknown) {
   const status = err instanceof SearchError || err instanceof SettingsError ? err.status : 400;
@@ -15,7 +44,7 @@ function fail(res: Response, err: unknown) {
 
 searchRouter.get("/status", (_req, res) => {
   try {
-    res.json({ ok: true, ...searchStatus(loadPreferences()) });
+    res.json({ ok: true, ...asRunner(() => searchStatus(runnerPrefs())) });
   } catch (err) {
     fail(res, err);
   }
@@ -24,7 +53,7 @@ searchRouter.get("/status", (_req, res) => {
 searchRouter.post("/start", (req, res) => {
   try {
     const trigger = (req.body as { trigger?: string } | undefined)?.trigger === "auto" ? "auto" : "manual";
-    res.json({ ok: true, ...startRun(loadPreferences(), trigger) });
+    res.json({ ok: true, ...asRunner(() => startRun(runnerPrefs(), trigger)) });
   } catch (err) {
     fail(res, err);
   }
@@ -32,7 +61,7 @@ searchRouter.post("/start", (req, res) => {
 
 searchRouter.post("/event", (req, res) => {
   try {
-    recordRunEvent((req.body ?? {}) as Record<string, unknown>);
+    asRunner(() => recordRunEvent((req.body ?? {}) as Record<string, unknown>));
     res.json({ ok: true });
   } catch (err) {
     fail(res, err);
@@ -41,7 +70,7 @@ searchRouter.post("/event", (req, res) => {
 
 searchRouter.post("/unlock", (_req, res) => {
   try {
-    unlock();
+    asRunner(unlock);
     res.json({ ok: true });
   } catch (err) {
     fail(res, err);

@@ -47,8 +47,40 @@ export type SendStatus = {
 
 export type Note = { body: string; resume: string | null; warnings: string[]; hint: string | null; provider: string | null; updated_at: number; applied_at: number | null };
 
+// ---------- profiles (030) ----------
+// Which job seeker this browser tab is working as. Every API call sends it as X-Profile; the server's default is
+// "default" (the files directly in profile/).
+
+const PROFILE_KEY = "hireloop.profile";
+export const currentProfile = (): string => localStorage.getItem(PROFILE_KEY) || "default";
+
+/** Switches profile and reloads, so every page reads the other person's data. */
+export function switchProfile(id: string): void {
+  if (id === "default") localStorage.removeItem(PROFILE_KEY);
+  else localStorage.setItem(PROFILE_KEY, id);
+  location.hash = "#/today";
+  location.reload();
+}
+
+/** server/.env variable this profile reads: GMAIL_USER, or GMAIL_USER__FRIEND for profile "friend". */
+export const envVar = (name: string, id = currentProfile()): string => (id === "default" ? name : `${name}__${id.toUpperCase().replace(/-/g, "_")}`);
+/** This profile's folder: profile, or profile/<id>. */
+export const profileFolder = (id = currentProfile()): string => (id === "default" ? "profile" : `profile/${id}`);
+
+const profileHeaders = (): Record<string, string> => ({ "X-Profile": currentProfile() });
+
+/** The stored profile no longer exists (its folder was removed): go back to the default one. */
+async function checkUnknownProfile(res: Response): Promise<void> {
+  if (res.status !== 404 || currentProfile() === "default") return;
+  const body = (await res.clone().json().catch(() => null)) as { error?: string } | null;
+  if (body?.error?.startsWith("Unknown profile")) switchProfile("default");
+}
+
+export type ProfileInfo = { id: string; name: string; ready: boolean; isDefault: boolean };
+
 async function getJSON<T>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: { Accept: "application/json" } });
+  const res = await fetch(path, { headers: { Accept: "application/json", ...profileHeaders() } });
+  await checkUnknownProfile(res);
   const body = await res.json().catch(() => null);
   if (!res.ok && !body) throw new Error(`${res.status} ${res.statusText}`);
   return body as T;
@@ -175,12 +207,18 @@ export type RunState = {
 };
 
 async function sendJSON<T>(method: string, path: string, body: unknown = {}): Promise<T> {
-  const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await fetch(path, { method, headers: { "Content-Type": "application/json", ...profileHeaders() }, body: JSON.stringify(body) });
+  await checkUnknownProfile(res);
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data as { error?: string } | null)?.error ?? `${res.status} ${res.statusText}`);
   return data as T;
 }
 const postJSON = <T>(path: string, body: unknown = {}) => sendJSON<T>("POST", path, body);
+
+export const profilesApi = {
+  list: () => getJSON<{ ok: boolean; current: string; profiles: ProfileInfo[] }>("/api/profiles"),
+  create: (id: string) => postJSON<{ ok: boolean; profile: ProfileInfo }>("/api/profiles", { id }),
+};
 
 // ---------- drafts (012) ----------
 

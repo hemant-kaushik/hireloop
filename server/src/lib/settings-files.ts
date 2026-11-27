@@ -28,7 +28,7 @@ export class SettingsError extends Error {
 }
 
 const filePath = (name: SettingsName) => path.join(config.profileDir, SETTINGS_FILES[name].file);
-const examplePath = (name: SettingsName) => path.join(config.profileDir, SETTINGS_FILES[name].example);
+const examplePath = (name: SettingsName) => path.join(config.profileRoot, SETTINGS_FILES[name].example); // templates are shared (030)
 
 /** The file's text, or its example template when the file doesn't exist yet. */
 export function readSettings(name: SettingsName): { content: string; exists: boolean; fromExample: boolean } {
