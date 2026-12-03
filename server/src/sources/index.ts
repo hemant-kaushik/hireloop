@@ -12,9 +12,9 @@ import { ingestJobs } from "../routes/ingest.js";
 import { DEFAULT_PROFILE, listProfileIds, withProfile } from "../profiles/index.js";
 import { FETCH_BOARD } from "./boards.js";
 import { fetchSerpapi } from "./serpapi.js";
-import type { JobSource, SourceJob } from "./types.js";
+import type { BoardSource, SourceJob } from "./types.js";
 
-export type Target = { source: JobSource; target: string };
+export type Target = { source: BoardSource | "serpapi"; target: string };
 export type Merged = { targets: Target[]; keywords: string[]; fetchAt: string; timezone: string; profiles: string[]; problems: string[] };
 
 /** Every profile's `sources:` block combined (default's first). A profile whose preferences don't load is skipped. */
@@ -45,7 +45,7 @@ export function mergedSources(): Merged {
     }
     for (const w of p.sources.watchlist) {
       const m = WATCH_RE.exec(w);
-      if (m) add({ source: m[1] as JobSource, target: m[2] });
+      if (m) add({ source: m[1] as BoardSource, target: m[2] });
     }
     for (const q of p.sources.serpapi_queries) add({ source: "serpapi", target: q });
     roles.push(...p.roles);

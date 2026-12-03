@@ -21,7 +21,11 @@ async function checkServer() {
 }
 
 async function renderStats() {
-  const { queue = [], stats = {}, paused = false } = await chrome.storage.local.get(["queue", "stats", "paused"]);
+  const { queue = [], stats = {}, paused = false, jobQueue = [], jobStats = {} } = await chrome.storage.local.get(["queue", "stats", "paused", "jobQueue", "jobStats"]);
+  // 033: jobs from Naukri, Indeed, Wellfound, Instahyre
+  $("jobLine").textContent = jobStats.captured
+    ? `Jobs (Naukri, Indeed, Wellfound, Instahyre): ${jobStats.captured} captured · ${jobStats.newOnServer || 0} new${jobQueue.length ? ` · ${jobQueue.length} queued` : ""}`
+    : "";
   $("captured").textContent = stats.captured || 0;
   $("delivered").textContent = stats.delivered || 0;
   $("newOnServer").textContent = stats.newOnServer || 0;
@@ -35,13 +39,21 @@ async function renderStats() {
       ? `${noText} of the last ${recent.length} posts were captured without their text. LinkedIn may have changed its HTML: update extension/selectors.js.`
       : "";
   show("warnBox", warn);
-  show("errorBox", stats.lastError || "");
+  show("errorBox", stats.lastError || jobStats.lastError || "");
 }
 
 async function renderTab() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const s = await chrome.tabs.sendMessage(tab.id, { type: "hl:pageStats" });
+    if (s.jobs) {
+      // 033: a job site
+      const name = { naukri: "Naukri", indeed: "Indeed", wellfound: "Wellfound", instahyre: "Instahyre" }[s.site] || "This site";
+      show("tabBox", s.found
+        ? `${name}: ${s.found} job(s) on this page, ${s.captured} captured (${s.full} with the full description). Open a job to capture its full description.`
+        : `${name}: no jobs read on this page yet. Open a search results list or a job.`);
+      return;
+    }
     let text = `This page: ${s.found} posts found, ${s.captured} captured`;
     if (s.noText) text += `, ${s.noText} without text`;
     if (s.promoted) text += `, ${s.promoted} ads skipped`;
@@ -49,7 +61,7 @@ async function renderTab() {
     if (s.found === 0) text += " No posts detected yet. Scroll a little, or reload the tab if you just installed the extension.";
     show("tabBox", text);
   } catch {
-    show("tabBox", "Open a LinkedIn tab (feed or search results) to capture posts. Already open? Reload it once.");
+    show("tabBox", "Open a LinkedIn, Naukri, Indeed, Wellfound or Instahyre tab to capture. Already open? Reload it once.");
   }
 }
 

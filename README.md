@@ -43,6 +43,11 @@ On first run, the UI opens a **setup wizard**: LLM keys → profile → preferen
 - **Posts → Fetch jobs now** (or a daily `sources.fetch_at`) reads them all; nothing is sent to an LLM until you press **Process**. A job's title must match one of your `roles` (or `sources.title_keywords`) to be kept.
 - Jobs are stored for every profile and filtered like posts. The same job found in two sources is stored once, with links to both. Most have no HR email, so they land in **Apply manually** with the apply link.
 
+## Naukri, Indeed, Wellfound, Instahyre (033)
+- Reload the extension (`chrome://extensions` → HireLoop → ↻) once after updating. Then just browse: the extension reads the jobs on search lists and job pages you open on these sites (it never clicks, scrolls or applies).
+- They appear on Posts with the site's badge and go through the same filters. A job read only from a list is "snippet only": open it once and its full description replaces the snippet.
+- The same job on two sites (or a site and a job board) is stored once, with links to both.
+
 ## Set up your profile (by hand)
 ```bash
 cp profile/profile.example.md profile/profile.md            # then replace every <…> placeholder
@@ -165,6 +170,7 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/sources/status` | 032: job sources (every profile merged), last fetch per board / search, SerpApi usage; `mine` = this profile's block |
 | `POST /api/sources/fetch` | 032: fetch every job board and Google Jobs search now (background) |
 | `PUT /api/sources/settings` | 032: `{ sources: { watchlist, serpapi_queries, title_keywords, fetch_at } }` into this profile's preferences.yaml |
+| `POST /api/ingest/jobs` | 033: `{ jobs: [...] }` from the extension's job-site capture (max 100); checked per site, stored for every profile |
 | `POST /api/posts/decisions` | 031: `{ ids, decision: accepted\|rejected\|null, also_for?: [profile] }`: one decision for up to 200 posts; drafts are written by a background run |
 | `GET /api/posts/:id` | One post with its extracted job (roles included), flag and event log |
 | `POST /api/posts/:id/reextract` | Pre-filter → LLM → rules on one post (1 LLM call) |

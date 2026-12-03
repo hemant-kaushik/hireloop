@@ -119,3 +119,91 @@ globalThis.HL_SELECTORS = {
   noResultsText: /^\s*no results found\s*$/i,
   endTextHosts: "button, h1, h2, h3",
 };
+
+// ---- 033: job sites (Naukri, Indeed, Wellfound, Instahyre) ----
+// Read from saved pages on 2026-11-27. A job page's schema.org JobPosting JSON-LD is read first wherever the site
+// publishes one (Naukri, Wellfound): it's a standard, so it survives redesigns. Selectors below are for search lists,
+// for sites without JSON-LD, and as backups. Hashed classes (Naukri's styles_x__AbC12) are only matched by their
+// readable part ([class*="jd-header-title"]); the hash changes on every deploy.
+globalThis.HL_JOB_SELECTORS = {
+  jsonLd: 'script[type="application/ld+json"]',
+  hosts: {
+    naukri: /(^|\.)naukri\.com$/i,
+    indeed: /(^|\.)indeed\.com$/i,
+    wellfound: /(^|\.)wellfound\.com$/i,
+    instahyre: /(^|\.)instahyre\.com$/i,
+  },
+
+  naukri: {
+    // search list: one card per job, keyed by data-job-id
+    card: ".srp-jobtuple-wrapper[data-job-id], [data-job-id].cust-job-tuple",
+    cardId: "data-job-id",
+    cardTitle: "a.title",
+    cardCompany: "a.comp-name, .comp-name",
+    cardExperience: ".expwdth, .exp-wrap",
+    cardLocation: ".locWdth, .loc-wrap",
+    cardSalary: ".sal-wrap span, .salary",
+    cardSnippet: ".job-desc",
+    cardSkills: "ul.tags-gt li",
+    cardPosted: ".job-post-day",
+    // job page backups (JSON-LD first)
+    jobIdFromUrl: /-(\d{9,14})(?:[?#/]|$)/,
+    pageTitle: '[class*="jd-header-title"]',
+    pageCompany: '[class*="jd-header-comp-name"] a, [class*="jd-header-comp-name"]',
+    pageExperience: '[class*="jhc__exp__"]', // not jhc__exp-salary-container (which also holds the salary)
+    pageLocation: '[class*="jhc__location"]',
+    pageSalary: '[class*="jhc__salary__"]',
+    pageDescription: '[class*="job-desc-container"]',
+    pageSkills: '[class*="key-skill"] a, [class*="key-skill"] span',
+    pagePosted: '[class*="jhc__stat"]',
+  },
+
+  indeed: {
+    // search list: the job title link carries the job key
+    cardLink: "a[data-jk]",
+    cardId: "data-jk",
+    card: ".cardOutline, .job_seen_beacon, li",
+    cardTitle: '[id^="jobTitle-"], span[title]',
+    cardCompany: '[data-testid="company-name"]',
+    cardLocation: '[data-testid="text-location"]',
+    cardSalary: '[data-testid*="salary-snippet"]',
+    cardSnippet: '[data-testid="belowJobSnippet"]',
+    cardPosted: '[data-testid="myJobsStateDate"], .date',
+    // job page, and the open job's panel on the search page
+    jobKeyParams: ["jk", "vjk"],
+    pageTitle: '[data-testid="vj-job-title"], [data-testid="jobsearch-JobInfoHeader-title"], h1',
+    pageMeta: '[data-testid="company-info-metadata"], [data-testid="jobsearch-CompanyInfoContainer"]',
+    pageCompany: '[data-testid="company-info-metadata"] a[aria-label], [data-testid="inlineHeader-companyName"]',
+    pageSummary: '[data-testid="structured-job-summary"]',
+    pageDescription: ".simple-job-description-html, #jobDescriptionText",
+    selectedCard: 'a[data-jk][aria-pressed="true"]',
+  },
+
+  wellfound: {
+    // search list: a company block (startup-header) followed by one row per job
+    jobLink: 'a[href*="/jobs/"]',
+    jobIdFromHref: /\/jobs\/(\d{3,12})-/,
+    companyBlockHeader: '[data-testid="startup-header"]',
+    companyName: "h2",
+    rowDetail: "span.text-xs, span.pl-1", // salary • location • experience lines, "1 week ago"
+    // job page: JSON-LD (identifier.value = the same id)
+    pageDescription: '[class*="description"], main',
+  },
+
+  instahyre: {
+    // search list
+    card: ".employer-block",
+    cardHeading: ".employer-job-name h2, h2.company-name", // "Company - Title"
+    cardLocation: ".chip-location, .employer-chips-location",
+    cardSkills: 'ul[id^="job-skills-"] li',
+    cardNote: ".note-short, .employer-notes",
+    // the job's pop-up on the opportunities page
+    modal: ".right-section-modal",
+    modalTitle: ".profile-info h1",
+    modalCompany: ".profile-info .company-name",
+    modalLocation: ".job-locations .location-span",
+    modalExperience: ".job-locations .experience",
+    modalDescription: "#job-description .profile-content, #job-description",
+    modalSkills: "#job-skills-description li",
+  },
+};

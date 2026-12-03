@@ -17,3 +17,7 @@ profile/*
 # saved LinkedIn pages (contain other people's posts) — used only to fix selectors locally
 *LinkedIn*.html
 *LinkedIn*_files/
+
+# 033: saved job-site pages (Naukri, Wellfound, Instahyre, Indeed) used only to write selectors locally.
+# They contain other people's job posts and your logged-in name, so they're never committed.
+extension/test/pages/

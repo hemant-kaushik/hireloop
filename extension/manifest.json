@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "HireLoop Capture",
-  "version": "0.2.0",
-  "description": "Reads the LinkedIn posts on your screen and sends them to your local HireLoop server. Can run your saved Posts searches and scroll them for you, within daily limits. Never clicks or messages.",
+  "version": "0.3.0",
+  "description": "Reads the LinkedIn posts, and the Naukri, Indeed, Wellfound and Instahyre jobs, on pages you open, and sends them to your local HireLoop server. Can run your saved LinkedIn Posts searches and scroll them, within daily limits. Never clicks, applies or messages.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["http://127.0.0.1:3001/*", "http://localhost:3001/*"],
@@ -11,6 +11,11 @@
     {
       "matches": ["https://www.linkedin.com/*"],
       "js": ["selectors.js", "parse.js", "search-url.js", "content.js", "runner.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.naukri.com/*", "https://*.indeed.com/*", "https://wellfound.com/*", "https://www.instahyre.com/*"],
+      "js": ["selectors.js", "jobsites.js", "jobs-content.js"],
       "run_at": "document_idle"
     }
   ],

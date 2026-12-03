@@ -117,6 +117,73 @@ function flush() {
   });
 }
 
+// ---------- jobs from Naukri, Indeed, Wellfound, Instahyre (033) ----------
+// Same idea as posts: a persistent queue (jobQueue) delivered to POST /api/ingest/jobs, retried every minute.
+
+const DEFAULT_JOB_STATS = { captured: 0, delivered: 0, newOnServer: 0, dropped: 0, lastError: null, lastDeliveredAt: null };
+
+async function loadJobs() {
+  const v = await chrome.storage.local.get(["jobQueue", "jobStats", "queue", "stats"]);
+  return { jobs: v.jobQueue || [], jstats: { ...DEFAULT_JOB_STATS, ...(v.jobStats || {}) }, postsQueued: (v.queue || []).length, online: (v.stats || {}).serverOnline };
+}
+
+function enqueueJobs(jobs) {
+  return locked(async () => {
+    const { jobs: q, jstats, postsQueued, online } = await loadJobs();
+    // A job seen again with a longer text (you opened it) replaces its queued copy.
+    for (const j of jobs) {
+      const at = q.findIndex((x) => x.key === j.key);
+      if (at >= 0) q.splice(at, 1);
+      q.push(j);
+    }
+    if (q.length > MAX_QUEUE) {
+      const extra = q.length - MAX_QUEUE;
+      q.splice(0, extra);
+      jstats.dropped += extra;
+    }
+    jstats.captured += jobs.length;
+    await chrome.storage.local.set({ jobQueue: q, jobStats: jstats });
+    await updateBadge(postsQueued + q.length, online);
+  });
+}
+
+function flushJobs() {
+  return locked(async () => {
+    const { jobs: q, jstats, postsQueued, online } = await loadJobs();
+    while (q.length) {
+      const batch = q.slice(0, BATCH);
+      try {
+        const res = await fetch(`${API}/api/ingest/jobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jobs: batch }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.ok) {
+          q.splice(0, batch.length);
+          jstats.delivered += batch.length;
+          jstats.newOnServer += body.inserted || 0;
+          jstats.lastDeliveredAt = Date.now();
+          jstats.lastError = body.invalid ? `Server rejected ${body.invalid} job(s): ${(body.errors || []).join("; ")}` : null;
+        } else if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+          q.splice(0, batch.length);
+          jstats.dropped += batch.length;
+          jstats.lastError = `Server rejected a batch of jobs (${res.status}): ${body.error || "unknown error"}`;
+        } else {
+          jstats.lastError = `Server error ${res.status}. Will retry.`;
+          break;
+        }
+      } catch (err) {
+        jstats.lastError = `Server offline: ${q.length} job(s) queued; retrying every minute.`;
+        break;
+      }
+    }
+    await chrome.storage.local.set({ jobQueue: q, jobStats: jstats });
+    await updateBadge(postsQueued + q.length, online);
+  });
+}
+
 // ---------- auto search runner (027) ----------
 // The server decides whether a run may start (limits, active hours, halt lock) and which queries it gets.
 // runner.js (in the LinkedIn tab) does the waiting and scrolling and reports back through here.
@@ -239,14 +306,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     enqueue(msg.posts).then(flush);
     return; // no response needed
   }
+  if (msg.type === "hl:jobs" && Array.isArray(msg.jobs)) {
+    enqueueJobs(msg.jobs).then(flushJobs); // 033
+    return;
+  }
   if (msg.type === "hl:flush") {
-    flush().then(sendResponse);
+    flush().then((r) => flushJobs().then(() => sendResponse(r)));
     return true; // async response
   }
   if (msg.type === "hl:resetStats") {
     locked(async () => {
       const { queue } = await load();
       await save(queue, { ...DEFAULT_STATS });
+      await chrome.storage.local.set({ jobStats: { ...DEFAULT_JOB_STATS } });
     }).then(() => sendResponse({ ok: true }));
     return true;
   }
@@ -255,7 +327,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // Retry loop. Alarms survive the worker being shut down between events.
 chrome.alarms.create("hl-retry", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === "hl-retry") flush();
+  if (a.name === "hl-retry") flush().then(flushJobs);
 });
-chrome.runtime.onStartup.addListener(flush);
-chrome.runtime.onInstalled.addListener(flush);
+chrome.runtime.onStartup.addListener(() => flush().then(flushJobs));
+chrome.runtime.onInstalled.addListener(() => flush().then(flushJobs));

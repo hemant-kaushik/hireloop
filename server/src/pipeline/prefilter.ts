@@ -151,7 +151,7 @@ export function checkRules(rawText: string, disabled: ReadonlySet<string> = new 
 
 /** Full stage 1: block_authors → post age (015) → hiring signal → ported rules. */
 /** 032: posts fetched from job boards by the server (not LinkedIn captures). */
-export const JOB_BOARD_SOURCES = ["greenhouse", "lever", "ashby", "serpapi"];
+export const JOB_BOARD_SOURCES = ["greenhouse", "lever", "ashby", "serpapi", "naukri", "indeed", "wellfound", "instahyre"]; // 033: job sites too
 const LOCATION_RULES: RuleId[] = ["non_india", "local_only"];
 
 export function prefilter(
