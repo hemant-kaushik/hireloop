@@ -297,4 +297,14 @@ export const SHARED_MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_source_runs_at ON source_runs(at DESC);
   `,
+
+  // v3 — 034: the extension's tries at reading an approved job's full description (one row per job key).
+  `
+  CREATE TABLE jd_fetch (
+    key         TEXT PRIMARY KEY,                -- the job's key (nk:… / in:… / wf:…)
+    attempts    INTEGER NOT NULL DEFAULT 0,      -- failed tries; after 3 the job is no longer offered
+    last_at     INTEGER NOT NULL,
+    last_error  TEXT
+  );
+  `,
 ];

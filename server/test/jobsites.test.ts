@@ -149,3 +149,75 @@ test("Instahyre's card and pop-up share a key; the same job on two sites is stor
   const links = JSON.parse(row("default", CARD.key)!.source_links).map((l: { source: string }) => l.source);
   assert.deepEqual(links, ["naukri", "indeed"]);
 });
+
+// ---------- 034: full JD of approved job-site jobs ----------
+
+const { pendingJd, jdFailed, JD_COOLDOWN_MS } = await import("../src/routes/ingest.ts");
+async function call(method: string, url: string, body?: unknown, profile?: string) {
+  const res = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(profile ? { "X-Profile": profile } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, body: (await res.json()) as Record<string, any> };
+}
+
+test("034 Accept works on Apply-manually jobs (no draft, no LLM call) and To approve lists them", async () => {
+  const k = { ...CARD, key: "nk:300000000001", title: "Node Backend Developer", url: "https://www.naukri.com/job-listings-node-backend-developer-acme-labs-noida-300000000001" };
+  await send([k]);
+  await processAll();
+  const id = row("default", k.key)!.id;
+  assert.equal(row("default", k.key)!.status, "no_email");
+  const view = await call("GET", "/api/posts?status=to_approve");
+  assert.ok(view.body.posts.some((p: { urn: string }) => p.urn === k.key), "an undecided Apply-manually job is in To approve");
+
+  const calls = llmCalls;
+  const r = await call("POST", `/api/posts/${id}/decision`, { decision: "accepted" });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.draft, null);
+  assert.match(r.body.note, /Apply manually/);
+  assert.equal(llmCalls, calls, "nothing to draft: no LLM call");
+  assert.equal(row("default", k.key)!.decision, "accepted");
+  const tab = await call("GET", "/api/posts?status=no_email");
+  assert.ok(tab.body.posts.some((p: { urn: string }) => p.urn === k.key), "it stays in Apply manually until you mark it applied");
+  // Bulk accept works on them too (the friend's copy fits them: Noida).
+  const fid = row("friend", k.key)!.id;
+  const bulk = await call("POST", "/api/posts/decisions", { ids: [fid], decision: "accepted" }, "friend");
+  assert.equal(bulk.body.results[0].done, 1);
+});
+
+test("034 pending full JD: accepted snippet-only jobs of one site, every profile, once per key; failures back off", async () => {
+  const NOW = Date.now();
+  const keys = (site: string, now = NOW) => pendingJd(site, 10, now).map((p) => p.key);
+  // nk:300000000001 is accepted (snippet) in both profiles → listed once. nk:200000000001 has its full JD already.
+  assert.deepEqual(keys("naukri"), ["nk:300000000001"]);
+  assert.match(pendingJd("naukri", 10, NOW)[0].url, /^https:\/\/www\.naukri\.com\/job-listings-/);
+  assert.deepEqual(keys("instahyre"), [], "Instahyre jobs have no page of their own");
+  assert.deepEqual(keys("monster"), []);
+  assert.deepEqual((await call("GET", "/api/ingest/jobs/pending-jd?site=naukri")).body.jobs.map((j: { key: string }) => j.key), ["nk:300000000001"]);
+
+  // A failed try: hidden for 30 minutes, then offered again; after 3 tries never again. Logged in each profile.
+  assert.equal(jdFailed("nk:300000000001", "timeout", NOW).attempts, 1);
+  assert.deepEqual(keys("naukri", NOW + 60_000), []);
+  assert.deepEqual(keys("naukri", NOW + JD_COOLDOWN_MS + 1), ["nk:300000000001"]);
+  jdFailed("nk:300000000001", "timeout", NOW + JD_COOLDOWN_MS + 2);
+  const third = await call("POST", "/api/ingest/jobs/jd-failed", { key: "nk:300000000001", reason: "login or captcha page" });
+  assert.equal(third.body.attempts, 3);
+  assert.deepEqual(keys("naukri", NOW + 10 * JD_COOLDOWN_MS), [], "gave up after 3 tries");
+  assert.equal((await call("POST", "/api/ingest/jobs/jd-failed", { key: "bad key", reason: "x" })).status, 400);
+  for (const p of ["default", "friend"]) {
+    const n = withProfile(p, () => (db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'jd_fetch_failed'").get() as { n: number }).n);
+    assert.equal(n, 3);
+  }
+});
+
+test("034 the full JD read in a background tab upgrades the accepted job and keeps the decision", async () => {
+  const k = { ...CARD, key: "nk:300000000002", title: "MERN Developer", url: "https://www.naukri.com/job-listings-mern-developer-acme-labs-noida-300000000002" };
+  await send([k]);
+  await processAll();
+  const id = row("default", k.key)!.id;
+  await call("POST", `/api/posts/${id}/decision`, { decision: "accepted" });
+  assert.deepEqual(pendingJd("naukri").map((p) => p.key), ["nk:300000000002"]);
+  await send([{ ...k, partial: false, description: FULL_JD, via: "jd_fetch" }]);
+  const x = row("default", k.key)!;
+  assert.deepEqual([x.parse_quality, x.decision, x.status], ["ok", "accepted", "no_email"]);
+  const ev = withProfile("default", () => db.prepare("SELECT data FROM events WHERE type = 'ingest_updated' AND post_id = ?").get(id) as { data: string });
+  assert.equal(JSON.parse(ev.data).via, "jd_fetch");
+  assert.deepEqual(pendingJd("naukri"), [], "nothing left to read");
+});

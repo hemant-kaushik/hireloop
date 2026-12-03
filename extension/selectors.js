@@ -127,6 +127,22 @@ globalThis.HL_SELECTORS = {
 // readable part ([class*="jd-header-title"]); the hash changes on every deploy.
 globalThis.HL_JOB_SELECTORS = {
   jsonLd: 'script[type="application/ld+json"]',
+  // 034: pages that mean "stop for today" when HireLoop opened a job in a background tab: login walls, captchas,
+  // security checks. Matched on the URL path and on page structure, never on body text (a job can mention "login").
+  blocked: {
+    paths: [/^\/(n?login|signin|sign_in|auth|account\/login|nlogin\/login|users\/sign_in|captcha|challenge)\b/i, /^\/cdn-cgi\/challenge/i],
+    elements: [
+      'iframe[src*="captcha"]',
+      'iframe[title*="captcha" i]',
+      'iframe[src*="challenges.cloudflare.com"]',
+      "#challenge-form",
+      "#challenge-running",
+      ".cf-turnstile",
+      ".g-recaptcha",
+      ".h-captcha",
+      'form[action*="captcha"]',
+    ],
+  },
   hosts: {
     naukri: /(^|\.)naukri\.com$/i,
     indeed: /(^|\.)indeed\.com$/i,

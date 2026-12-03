@@ -118,7 +118,8 @@ const DROPPED = ["filtered_out", "rejected_prefilter", "blocked", "not_job"];
  * to_approve = every job you can still approve (matched + phone + contract, undecided), best score first.
  */
 const VIEW_WHERE: Record<string, string> = {
-  to_approve: `${OPEN} AND decision IS NULL AND NOT ${EMAILED}`,
+  // 034: Apply-manually jobs too (most job-site / job-board jobs have no HR email)
+  to_approve: `((${OPEN} AND NOT ${EMAILED}) OR (status = 'no_email' AND NOT ${APPLIED})) AND decision IS NULL`,
 };
 const TAB_WHERE: Record<string, string> = {
   matched: `status = 'matched' AND decision IS NULL AND NOT ${EMAILED}`,
@@ -198,7 +199,8 @@ postsRouter.get("/:id", (req, res) => {
 
 /** 025: why this post can't take this decision, or null. */
 function cannotDecide(status: string, decision: Decision | null): string | null {
-  if (decision === "accepted" && !EMAILABLE.includes(status)) return `Only matched, phone or contract posts can be accepted (this one is ${status.replace(/_/g, " ")})`;
+  // 034: Apply-manually jobs can be accepted too (nothing is drafted for them; a job-site one gets its full JD read)
+  if (decision === "accepted" && ![...EMAILABLE, "no_email"].includes(status)) return `Only matched, phone, contract or Apply-manually posts can be accepted (this one is ${status.replace(/_/g, " ")})`;
   if (decision === "rejected" && ![...EMAILABLE, "no_email"].includes(status)) return `Nothing to reject: this post is ${status.replace(/_/g, " ")}`;
   return null;
 }
@@ -349,7 +351,11 @@ postsRouter.post("/:id/decision", async (req, res) => {
   // Accepted: draft it now if it needs one.
   const needs = db.prepare(`SELECT 1 FROM posts p WHERE p.id = ? AND ${DRAFTABLE_SQL("p")} AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id AND d.kind = 'email')`).get(id);
   if (!needs) {
-    res.json({ ok: true, decision, draft: null, note: p.status === "phone" ? "Moved to 📱 Mobile: no email in this post, so call them." : null });
+    const note =
+      p.status === "phone" ? "Moved to 📱 Mobile: no email in this post, so call them."
+      : p.status === "no_email" ? "Accepted: apply through its link (Apply manually). A snippet-only Naukri / Indeed / Wellfound job gets its full JD read next time you're on that site."
+      : null;
+    res.json({ ok: true, decision, draft: null, note });
     return;
   }
   const settings = checkEmailSettings();

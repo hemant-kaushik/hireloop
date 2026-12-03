@@ -47,6 +47,12 @@ is clicked, scrolled or applied to. Jobs go to `POST /api/ingest/jobs` and show 
 - A job read only from a list is marked **snippet only**. Open it (Posts → "Open to read full JD", or click it on the
   site) and its full description replaces the snippet; if you haven't decided on it, Process reads it again.
 - Instahyre opens jobs in a pop-up on the opportunities page and shows no job link, so "Open" goes to that page.
+- **Full JD of approved jobs (034).** When you approve a snippet-only Naukri / Indeed / Wellfound job, the extension
+  opens it in a background tab the next time you're on that site, reads its full description and closes the tab.
+  It runs only while a tab of that site is open and visible: max 10 jobs per visit, 30 per site per day, one tab at a
+  time, 6–12 s apart, each tab closed after the read or 25 s. It stops for the day on a login / captcha page. A job
+  that fails 3 times is skipped. Popup switch: "Read full JD of approved jobs" (the pause switch stops it too).
+  Instahyre isn't included: its jobs have no page of their own.
 - Logged-in pages (Wellfound, Instahyre) work the same: the extension only reads what's on your screen.
 - When a site changes its HTML: save a search page and a job page into `test/pages/` (gitignored), fix
   `HL_JOB_SELECTORS`, add the structure to `test/jobsites.test.html`, keep it green.
