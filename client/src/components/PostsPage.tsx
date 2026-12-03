@@ -33,9 +33,12 @@ const SELECTABLE = new Set(["to_approve", "matched", "phone", "contract"]);
 const SOURCE_LABEL: Record<string, string> = {
   feed: "LinkedIn", search: "LinkedIn", profile: "LinkedIn", other: "LinkedIn",
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", serpapi: "Google Jobs",
+  naukri: "Naukri", indeed: "Indeed", wellfound: "Wellfound", instahyre: "Instahyre", // 033: read by the extension
 };
-/** 032: fetched by the server from a job board (not a LinkedIn post). */
-const JOB_BOARD = new Set(["greenhouse", "lever", "ashby", "serpapi"]);
+/** 032: fetched by the server from a job board, or (033) read by the extension on a job site: not a LinkedIn post. */
+const JOB_BOARD = new Set(["greenhouse", "lever", "ashby", "serpapi", "naukri", "indeed", "wellfound", "instahyre"]);
+/** 033: job sites the extension reads; a search card there is a snippet until you open the job. */
+const JOB_SITE = new Set(["naukri", "indeed", "wellfound", "instahyre"]);
 const linksOf = (p: Post): { source: string; url: string | null }[] => {
   try {
     return JSON.parse(p.source_links ?? "[]");
@@ -487,11 +490,16 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
       <div className="post-foot small">
         <DecisionButtons post={post} onChange={onChange} />
         <span className={`badge status-${post.status}`}>{STATUS_LABEL[post.status] ?? post.status.replace(/_/g, " ")}</span>
-        {post.parse_quality !== "ok" && (
-          <span className="badge warn" title="How the text was read from the page">
-            {post.parse_quality}
-          </span>
-        )}
+        {post.parse_quality !== "ok" &&
+          (JOB_SITE.has(post.source ?? "") ? (
+            <span className="badge warn" title="Read from the search list: only a short snippet of the job description">
+              snippet only
+            </span>
+          ) : (
+            <span className="badge warn" title="How the text was read from the page">
+              {post.parse_quality}
+            </span>
+          ))}
         {post.source && <span className="badge">{SOURCE_LABEL[post.source] ?? post.source}</span>}
         {post.emails.map((e) => (
           <span key={e} className="badge email mono">
@@ -508,11 +516,21 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
         {JOB_BOARD.has(post.source ?? "") ? (
           <>
             {/* 032: a job-board posting: its page, the apply link, and every other place it was seen */}
-            {post.url && (
-              <a href={post.url} target="_blank" rel="noreferrer">
-                Open job posting
-              </a>
-            )}
+            {post.url &&
+              (JOB_SITE.has(post.source ?? "") && post.parse_quality === "truncated" ? (
+                <a
+                  href={post.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Opens the job. The extension reads its full description, and Process then re-reads it (1 LLM call) if you haven't decided on it yet."
+                >
+                  Open to read full JD
+                </a>
+              ) : (
+                <a href={post.url} target="_blank" rel="noreferrer">
+                  Open job posting
+                </a>
+              ))}
             {post.job_url && post.job_url !== post.url && (
               <a href={post.job_url} target="_blank" rel="noreferrer">
                 Apply

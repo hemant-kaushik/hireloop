@@ -20,10 +20,16 @@ export function splitQuery(q: string): { q: string; location: string | null } {
   return { q: query.trim(), location: location || null };
 }
 
-/** Google's "3 days ago" / "5 hours ago" / "30+ days ago" → "3d" / "now" / "30d". */
+/**
+ * "3 days ago" / "5 hours ago" / "30+ days ago" / "3+ weeks ago" / "Posted 2 days ago" / "today" / "yesterday"
+ * → "3d" / "now" / "30d" / "21d" / "2d" / "now" / "1d" (Google Jobs; 033: Naukri, Indeed, Wellfound too).
+ */
 export function googleAge(v: string | null): string | null {
   if (!v) return null;
-  const m = v.toLowerCase().match(/(\d+)\+?\s*(minute|hour|day|week|month)s?\s+ago/);
+  const t = v.toLowerCase();
+  if (/\b(today|just now|just posted|few (hours|minutes) ago)\b/.test(t)) return "now";
+  if (/\byesterday\b/.test(t)) return "1d";
+  const m = t.match(/(\d+)\+?\s*(minute|hour|day|week|month)s?\s+ago/);
   if (!m) return null;
   const n = Number(m[1]);
   const days = m[2] === "day" ? n : m[2] === "week" ? n * 7 : m[2] === "month" ? n * 30 : 0;

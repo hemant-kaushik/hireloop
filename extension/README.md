@@ -13,7 +13,7 @@ After changing any file here, click the reload icon on the extension card, then 
 ## Files
 | File | What it does |
 |---|---|
-| `selectors.js` | **Every LinkedIn selector.** The only file to fix when LinkedIn changes its HTML. |
+| `selectors.js` | **Every selector**: LinkedIn (`HL_SELECTORS`) and the job sites (`HL_JOB_SELECTORS`, 033). The only file to fix when a site changes its HTML. |
 | `parse.js` | One post element → plain object (key, author, headline, text, job link…). No side effects. |
 | `content.js` | Finds posts as they load (MutationObserver), captures them once they're on screen (IntersectionObserver), batches them to the worker. |
 | `background.js` | Persistent queue; delivers to `/api/ingest`; retries every minute while the server is down; counters and badge. Starts/stops search runs (asks `/api/search/start`), relays their progress. |
@@ -21,6 +21,9 @@ After changing any file here, click the reload icon on the extension card, then 
 | `runner.js` | Auto search runner: waits, scrolls with uneven steps and pauses, stops at the target / time / end of results, pauses when you touch the page, halts on a security check. |
 | `popup.html/js` | Server status, counts, pause switch, "Send now", warnings. |
 | `test/parse.test.html` | Parser tests on synthetic posts. Open it in Chrome; it should say "All N passed". |
+| `jobsites.js` | 033: reads jobs on Naukri, Indeed, Wellfound, Instahyre: search cards (snippet) and job pages / panels (full description; schema.org JSON-LD first). No side effects. |
+| `jobs-content.js` | 033: re-reads a job-site page when it changes (MutationObserver), sends new or longer jobs to the worker. Never clicks or scrolls. |
+| `test/jobsites.test.html` | Job-site parser tests on synthetic pages. Open it in Chrome; it should say "All N passed". |
 
 ## Popup
 - **captured**: posts read from your tabs (including re-sends when you expand "…more").
@@ -36,6 +39,17 @@ After changing any file here, click the reload icon on the extension card, then 
 5. If LinkedIn shows a checkpoint, captcha or login page, the run stops at once and auto search is locked. You can unlock it 24 h later from the popup or the Setup page, after checking your account by hand.
 
 Limits (defaults): 6 searches per run, 2 runs a day, 3 h apart, 09:00–22:00, about 150 posts or 6 minutes per search. `auto_start: true` starts a run by itself 20–40 s after you open LinkedIn, if the limits allow.
+
+## Job sites (033)
+On **Naukri, Indeed, Wellfound and Instahyre**, the extension reads the jobs on pages you open: a search results list
+(title, company, location, experience, a short snippet) and a job's own page or panel (the full description). Nothing
+is clicked, scrolled or applied to. Jobs go to `POST /api/ingest/jobs` and show up on Posts with their site's badge.
+- A job read only from a list is marked **snippet only**. Open it (Posts → "Open to read full JD", or click it on the
+  site) and its full description replaces the snippet; if you haven't decided on it, Process reads it again.
+- Instahyre opens jobs in a pop-up on the opportunities page and shows no job link, so "Open" goes to that page.
+- Logged-in pages (Wellfound, Instahyre) work the same: the extension only reads what's on your screen.
+- When a site changes its HTML: save a search page and a job page into `test/pages/` (gitignored), fix
+  `HL_JOB_SELECTORS`, add the structure to `test/jobsites.test.html`, keep it green.
 
 ## When capture breaks
 1. The popup shows "0 posts found" or a "without text" warning.

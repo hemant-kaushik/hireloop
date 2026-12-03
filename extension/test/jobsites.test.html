@@ -1,0 +1,145 @@
+<!doctype html>
+<!--
+  Job-site parser tests (033). Open this file in Chrome (file://…/extension/test/jobsites.test.html).
+  The pages below are SYNTHETIC, modelled on the structure of real Naukri / Indeed / Wellfound / Instahyre pages
+  (saved 2026-11-27; no real people or jobs). When a site changes its HTML: save a page into test/pages/
+  (gitignored), copy one job's structure here, fix HL_JOB_SELECTORS in selectors.js until this page is all green.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>HireLoop job-site parser tests</title>
+    <style>
+      body { font: 14px/1.5 system-ui, sans-serif; margin: 20px; }
+      .pass { color: #2f7a3d; } .fail { color: #b3261e; font-weight: 600; }
+      pre { background: #f5f7f9; padding: 8px; overflow-x: auto; }
+    </style>
+  </head>
+  <body>
+    <h1>HireLoop job-site parser tests</h1>
+    <p id="summary">Running…</p>
+    <ul id="results"></ul>
+
+    <script src="../selectors.js"></script>
+    <script src="../jobsites.js"></script>
+    <script>
+      const PAGES = {
+        naukriSearch: `
+          <ul><li><div class="srp-jobtuple-wrapper" data-job-id="200000000001"><div class="cust-job-tuple layout-wrapper lay-2 sjw__tuple ">
+            <div class=" row1"><h2><a class="title " title="Node.js Developer(Full Stack)" href="https://www.naukri.com/job-listings-node-js-developer-test-co-noida-0-to-3-years-200000000001">Node.js Developer(Full Stack)</a></h2></div>
+            <div class=" row2"><span class=" comp-dtls-wrap"><a class=" comp-name mw-25" title="Test Co" href="https://www.naukri.com/test-co-jobs-careers-1">Test Co</a><a class="rating"><span class="main-2">4.1</span></a></span></div>
+            <div class=" row3"><div class="job-details "><span class="exp-wrap"><span class="exp"><span title="0-3 Yrs " class="expwdth">0-3 Yrs</span></span></span><span class="loc-wrap ver-line"><span class="loc"><span title="Noida " class="locWdth">Noida</span></span></span></div></div>
+            <div class=" row4"><span class="job-desc">Build APIs in Node.js ...</span></div>
+            <div class=" row5"><ul class="tags-gt "><li class="dot-gt tag-li ">Backend</li><li class="dot-gt tag-li ">Javascript</li></ul></div>
+            <div class=" row6"><span class="job-post-day ">3+ weeks ago</span></div>
+          </div></div></li></ul>`,
+        naukriJob: `
+          <script type="application/ld+json">{"@context":"http://schema.org","@type":"JobPosting","title":"Node.js Developer(Full Stack)","description":"<p>We are seeking a <b>Node.js</b> developer.</p><ul><li>2+ years</li></ul>","identifier":{"@type":"PropertyValue","name":"Test Co","value":"200000000001"},"datePosted":"2026-11-20","skills":["Backend","Javascript"],"hiringOrganization":{"@type":"Organization","name":"Test Co"},"jobLocation":{"@type":"Place","address":{"@type":"PostalAddress","addressLocality":["Noida"],"addressRegion":["Noida"],"addressCountry":"-"}},"baseSalary":{"@type":"MonetaryAmount","currency":"INR","value":{"@type":"QuantitativeValue","value":"Not disclosed","unitText":"P.A."}}}<\/script>
+          <div class="styles_jhc__exp-salary-container__X1"><div class="styles_jhc__exp__Y2"><span>0 - 3 years</span></div><div class="styles_jhc__salary__Z3"><span>Not Disclosed</span></div></div>`,
+        indeedSearch: `
+          <div class="cardOutline tapItem result job_0e29499239c0b74b">
+            <h3><a data-jk="0e29499239c0b74b" class="jcs-JobTitle" href="https://in.indeed.com/rc/clk?jk=0e29499239c0b74b&bb=x" aria-pressed="true"><span title="Node.js Developer" id="jobTitle-0e29499239c0b74b">Node.js Developer</span></a></h3>
+            <div class="company_location"><span data-testid="company-name">Test Co</span><div data-testid="text-location">Noida, Uttar Pradesh</div></div>
+            <div data-testid="belowJobSnippet"><ul><li>Ship features fast.</li></ul></div>
+          </div>
+          <div class="cardOutline tapItem result job_1111222233334444">
+            <h3><a data-jk="1111222233334444" class="jcs-JobTitle" href="https://in.indeed.com/rc/clk?jk=1111222233334444"><span title="Backend Engineer" id="jobTitle-1111222233334444">Backend Engineer</span></a></h3>
+            <div class="company_location"><span data-testid="company-name">Other Co</span><div data-testid="text-location">Bengaluru, Karnataka</div></div>
+          </div>
+          <h1>node js developer jobs in Noida</h1>
+          <div data-testid="desktop-job-header"><div data-testid="company-info-title-row"><h5 data-testid="vj-job-title">Node.js Developer</h5></div>
+            <div data-testid="company-info-metadata"><div><div><a href="https://in.indeed.com/cmp/Test-Co" aria-label="Test Co (opens in a new tab)">Test Co</a><div><div>·</div></div><div><div aria-label="3.5 out of 5 stars">3.5</div></div></div><div>Noida, Uttar Pradesh</div></div></div></div>
+          <div data-testid="structured-job-summary"><h4>Job details</h4><div><div>Pay information not provided</div></div><div><div>Full-time</div></div></div>
+          <h4 data-testid="vj-job-description-heading">Full job description</h4>
+          <div class="react-native-html-content simple-job-description-html"><div><p><b>Why Test Co</b></p><div>Real products, real users.</div><ul><li>Node.js</li><li>PostgreSQL</li></ul></div></div>`,
+        wellfoundSearch: `
+          <div class="mb-6 w-full rounded"><div class="w-full space-y-2 px-4 pb-2 pt-4"><div class="flex-col">
+            <div class="flex w-full" data-testid="startup-header"><a href="https://wellfound.com/company/test-co"><img alt="Test Co company logo"></a><div class="pl-2 flex flex-col"><div><a href="https://wellfound.com/company/test-co"><h2 class="inline text-md font-semibold">Test Co</h2></a><div>Actively Hiring</div></div><span class="text-xs text-neutral-1000">A test startup</span></div></div>
+          </div></div>
+          <div class="mb-4 w-full px-4"><div class="min-h-[50px] rounded-2xl px-2 py-2 sm:flex"><div class="w-full pb-1 sm:pb-0">
+            <div class="mb-1 flex items-start"><a class="mr-2 text-sm font-semibold" href="https://wellfound.com/jobs/5077940-software-engineer-full-stack">Software Engineer – Full Stack</a><span class="whitespace-nowrap rounded-lg">Full-time</span></div>
+            <div class="sm:flex sm:space-x-2"><div class="flex items-center"><svg></svg><span class="pl-1 text-xs">₹30,000 – ₹40,000 • No equity</span></div><div class="flex items-center"><svg></svg><span class="pl-1 text-xs">In office • Noida</span></div><div class="flex items-center"><svg></svg><span class="pl-1 text-xs">2 years of exp</span></div></div>
+            <span class="text-xs lowercase text-dark-a md:hidden">1 week ago</span></div></div></div>
+          <div class="mb-4 w-full px-4"><div class="min-h-[50px] rounded-2xl px-2 py-2 sm:flex"><div class="w-full pb-1 sm:pb-0">
+            <div class="mb-1 flex items-start"><a class="mr-2 text-sm font-semibold" href="https://wellfound.com/jobs/5101696-backend-engineer">Backend Engineer</a></div>
+            <div class="sm:flex sm:space-x-2"><div class="flex items-center"><span class="pl-1 text-xs">$61k – $61k</span></div><div class="flex items-center"><span class="pl-1 text-xs">Delhi+1</span></div></div>
+            <span class="text-xs lowercase">today</span></div></div></div>
+          </div>`,
+        wellfoundJob: `
+          <script type="application/ld+json">{"@context":"http://schema.org/","@type":"JobPosting","title":"AI engineer","identifier":{"@type":"PropertyValue","name":"Test Co","value":"4878987"},"employmentType":"FULL_TIME","hiringOrganization":{"@type":"Organization","name":"Test Co"},"description":"<p>Build <b>LLM</b> features.</p>","datePosted":"2026-11-22T07:54:59Z","jobLocation":[{"@type":"Place","address":{"@type":"PostalAddress","addressLocality":"Pune","addressRegion":"Maharashtra","addressCountry":"India"}},{"@type":"Place","address":{"@type":"PostalAddress","addressLocality":"Noida","addressRegion":"Uttar Pradesh","addressCountry":"India"}}]}<\/script>`,
+        instahyre: `
+          <div class="employer-block ng-scope"><div class="employer-row"><div class="employer-details"><div class="job-info-box">
+            <div class="employer-job-name" title="Test Co - Node.js Developer"><h2 class="company-name ng-binding">Test Co - Node.js Developer</h2></div>
+            <div class="employer-chips"><div class="employer-chips-location"><span class="chip chip-location"><img alt="">Bangalore</span></div></div></div>
+            <span class="note-short">Test Co builds payments software.</span>
+            <div class="job-skills"><ul id="job-skills-424095" class="tags candidate-opp-keywords"><li>Express</li><li>Node</li></ul></div></div></div></div>
+          <div class="col-sm-8 col-xs-12 right-section-modal"><div class="profile-heading"><div class="profile-info"><h1 class="ng-binding">Node.js Developer</h1><h2 class="company-name ng-binding">Test Co</h2>
+            <div class="job-locations"><span class="location-span"><img alt="">Bangalore</span><span class="experience"><img alt="">3-4 Years</span></div></div></div>
+            <div id="job-details-section"><div id="job-description" class="profile-block"><h2 class="profile-block-heading">Job Description</h2>
+              <div class="skills-container"><ul id="job-skills-description" class="tags"><li>Express</li><li>Node</li></ul></div>
+              <div class="profile-content job-description"><p><strong>Responsibilities:</strong></p><ul><li>Design and maintain APIs.</li></ul></div></div></div></div>`,
+      };
+      const docOf = (html) => new DOMParser().parseFromString(`<!doctype html><html><body>${html}</body></html>`, "text/html");
+      const run = (page, url) => HL_JOBS.parse(docOf(PAGES[page]), new URL(url));
+
+      const results = [];
+      const check = (name, cond, detail) => results.push({ name, ok: !!cond, detail });
+
+      // Naukri
+      let r = run("naukriSearch", "https://www.naukri.com/node-js-developer-jobs-in-noida");
+      let j = r.jobs[0];
+      check("naukri card: site, key, partial", r.site === "naukri" && r.jobs.length === 1 && j.key === "nk:200000000001" && j.partial, r);
+      check("naukri card: fields", j.title === "Node.js Developer(Full Stack)" && j.company === "Test Co" && j.location === "Noida" && j.experience === "0-3 Yrs" && j.postedText === "3+ weeks ago" && j.skills.join() === "Backend,Javascript" && j.description === "Build APIs in Node.js ...", j);
+      r = run("naukriJob", "https://www.naukri.com/job-listings-node-js-developer-test-co-200000000001?src=x");
+      j = r.jobs[0];
+      check("naukri page: JSON-LD, same key as its card", j && j.key === "nk:200000000001" && !j.partial && j.postedAt === "2026-11-20", j);
+      check("naukri page: description from HTML, experience not mixed with salary, no 'Not disclosed'", j && /Node\.js developer/.test(j.description) && /- 2\+ years/.test(j.description) && j.experience === "0 - 3 years" && j.salary === null && j.url === "https://www.naukri.com/job-listings-node-js-developer-test-co-200000000001", j);
+
+      // Indeed
+      r = run("indeedSearch", "https://in.indeed.com/jobs?q=node&l=Noida&vjk=0e29499239c0b74b");
+      const open = r.jobs.find((x) => x.key === "in:0e29499239c0b74b");
+      const other = r.jobs.find((x) => x.key === "in:1111222233334444");
+      check("indeed search: both cards, the open one with its full panel", r.jobs.length === 2 && open && !open.partial && other && other.partial, r.jobs);
+      check("indeed panel: title is the job's, not the page heading", open && open.title === "Node.js Developer" && open.company === "Test Co" && open.location === "Noida, Uttar Pradesh", open);
+      check("indeed panel: summary + description", open && /^Full-time\n\nWhy Test Co/.test(open.description) && /- PostgreSQL/.test(open.description) && open.url === "https://in.indeed.com/viewjob?jk=0e29499239c0b74b", open);
+      check("indeed card: company, location, snippet", other && other.company === "Other Co" && other.location === "Bengaluru, Karnataka" && other.url === "https://in.indeed.com/viewjob?jk=1111222233334444", other);
+
+      // Wellfound
+      r = run("wellfoundSearch", "https://wellfound.com/jobs");
+      const [w1, w2] = r.jobs;
+      check("wellfound list: one job per /jobs/<id> link, company from the block", r.jobs.length === 2 && w1.key === "wf:5077940" && w1.company === "Test Co" && w2.company === "Test Co", r.jobs);
+      check("wellfound row: salary, location, experience, posted", w1.salary === "₹30,000 – ₹40,000 • No equity" && w1.location === "Noida" && w1.experience === "2 years of exp" && w1.postedText === "1 week ago" && /Work: In office/.test(w1.description), w1);
+      check("wellfound row without '•': location 'Delhi+1' → Delhi", w2.location === "Delhi" && w2.salary === "$61k – $61k" && w2.postedText === "today", w2);
+      r = run("wellfoundJob", "https://wellfound.com/jobs/4878987-ai-engineer?utm=x");
+      j = r.jobs[0];
+      check("wellfound page: JSON-LD", j && j.key === "wf:4878987" && j.company === "Test Co" && j.location === "Pune, Maharashtra, India / Noida, Uttar Pradesh, India" && /^Type: FULL_TIME\n\nBuild LLM features\./.test(j.description) && j.url === "https://wellfound.com/jobs/4878987-ai-engineer", j);
+
+      // Instahyre
+      r = run("instahyre", "https://www.instahyre.com/candidate/opportunities/");
+      check("instahyre: card and pop-up are one job (same key), full text wins", r.jobs.length === 1 && /^ih:[0-9a-f]{8}$/.test(r.jobs[0].key) && !r.jobs[0].partial, r.jobs);
+      j = r.jobs[0];
+      check("instahyre: 'Company - Title' split, experience, skills, description", j && j.company === "Test Co" && j.title === "Node.js Developer" && j.location === "Bangalore" && j.experience === "3-4 Years" && j.skills.join() === "Express,Node" && /- Design and maintain APIs\./.test(j.description) && !/^Job Description/.test(j.description), j);
+
+      // Other sites are ignored
+      r = HL_JOBS.parse(docOf(PAGES.naukriSearch), new URL("https://www.linkedin.com/feed/"));
+      check("other sites: nothing read", r.site === null && r.jobs.length === 0, r);
+
+      const ul = document.getElementById("results");
+      for (const t of results) {
+        const li = document.createElement("li");
+        li.className = t.ok ? "pass" : "fail";
+        li.textContent = `${t.ok ? "✓" : "✗"} ${t.name}`;
+        if (!t.ok) {
+          const pre = document.createElement("pre");
+          pre.textContent = JSON.stringify(t.detail, null, 2);
+          li.appendChild(pre);
+        }
+        ul.appendChild(li);
+      }
+      const failed = results.filter((t) => !t.ok).length;
+      const s = document.getElementById("summary");
+      s.textContent = failed ? `${failed} of ${results.length} failed` : `All ${results.length} passed`;
+      s.className = failed ? "fail" : "pass";
+    </script>
+  </body>
+</html>

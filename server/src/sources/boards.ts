@@ -7,7 +7,7 @@
 import { sha256 } from "../lib/text.js";
 import { htmlToText } from "./html.js";
 import { getJSON, SourceError } from "./http.js";
-import type { JobSource, SourceJob } from "./types.js";
+import type { BoardSource, SourceJob } from "./types.js";
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
@@ -146,7 +146,7 @@ async function fetchAshby(slug: string): Promise<BoardFetch> {
   return { jobs: parseAshby(slug, company, await getJSON(`https://api.ashbyhq.com/posting-api/job-board/${enc(slug)}`)), company };
 }
 
-export const FETCH_BOARD: Record<Exclude<JobSource, "serpapi">, (slug: string) => Promise<BoardFetch>> = {
+export const FETCH_BOARD: Record<BoardSource, (slug: string) => Promise<BoardFetch>> = {
   greenhouse: fetchGreenhouse,
   lever: fetchLever,
   ashby: fetchAshby,

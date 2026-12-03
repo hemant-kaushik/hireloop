@@ -100,7 +100,7 @@ test("parsers: each board's answer becomes the same SourceJob shape", () => {
 test("helpers: dates, Google ages, queries with a location, tracking links, HTML", () => {
   assert.equal(ageLabel(NOW - 2 * DAY - 1000, NOW), "2d");
   assert.equal(ageLabel(null, NOW), null);
-  assert.deepEqual([googleAge("30+ days ago"), googleAge("2 weeks ago"), googleAge("just posted")], ["30d", "14d", null]);
+  assert.deepEqual([googleAge("30+ days ago"), googleAge("2 weeks ago"), googleAge("just posted"), googleAge("Yesterday"), googleAge("soon")], ["30d", "14d", "now", "1d", null]); // 033: Indeed / Naukri wording too
   assert.deepEqual(splitQuery("backend engineer | Tokyo, Japan"), { q: "backend engineer", location: "Tokyo, Japan" });
   assert.deepEqual(splitQuery("backend engineer"), { q: "backend engineer", location: null });
   assert.equal(stripTracking("https://x.example/a?utm_medium=y&id=2"), "https://x.example/a?id=2");
