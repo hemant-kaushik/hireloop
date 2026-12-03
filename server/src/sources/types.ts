@@ -24,4 +24,5 @@ export type SourceJob = {
   postedLabel: string | null; // "3d" (Google Jobs gives "3 days ago" instead of a date)
   text: string; // header lines, a blank line, then the description as plain text
   partial?: boolean; // 033: read from a search list (snippet only); the job's own page has the full description
+  via?: "jd_fetch"; // 034: the extension read the job's page by itself (an approved job), not a page you opened
 };

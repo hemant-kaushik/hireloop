@@ -47,6 +47,7 @@ On first run, the UI opens a **setup wizard**: LLM keys → profile → preferen
 - Reload the extension (`chrome://extensions` → HireLoop → ↻) once after updating. Then just browse: the extension reads the jobs on search lists and job pages you open on these sites (it never clicks, scrolls or applies).
 - They appear on Posts with the site's badge and go through the same filters. A job read only from a list is "snippet only": open it once and its full description replaces the snippet.
 - The same job on two sites (or a site and a job board) is stored once, with links to both.
+- **Approve a snippet-only job and its full JD is read for you** (034): next time you're on that site, the extension opens it in a background tab, reads it and closes the tab (max 10 per visit, 30 per site per day, stops on a login / captcha page; switch in the popup). Accept now works on Apply-manually jobs too, and To approve lists them.
 
 ## Set up your profile (by hand)
 ```bash
@@ -171,6 +172,8 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `POST /api/sources/fetch` | 032: fetch every job board and Google Jobs search now (background) |
 | `PUT /api/sources/settings` | 032: `{ sources: { watchlist, serpapi_queries, title_keywords, fetch_at } }` into this profile's preferences.yaml |
 | `POST /api/ingest/jobs` | 033: `{ jobs: [...] }` from the extension's job-site capture (max 100); checked per site, stored for every profile |
+| `GET /api/ingest/jobs/pending-jd?site=` | 034: approved snippet-only jobs of a site (every profile) waiting for their full JD |
+| `POST /api/ingest/jobs/jd-failed` | 034: `{ key, reason }` a failed read (3 tries, 30 min apart, then skipped) |
 | `POST /api/posts/decisions` | 031: `{ ids, decision: accepted\|rejected\|null, also_for?: [profile] }`: one decision for up to 200 posts; drafts are written by a background run |
 | `GET /api/posts/:id` | One post with its extracted job (roles included), flag and event log |
 | `POST /api/posts/:id/reextract` | Pre-filter → LLM → rules on one post (1 LLM call) |

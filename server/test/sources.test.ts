@@ -11,7 +11,10 @@ process.env.SERPAPI_KEY = "test-serp-key";
 process.env.SERPAPI_MONTHLY_CAP = "3";
 
 const { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } = await import("./helpers.ts");
-const NOW = Date.parse("2026-11-27T06:00:00Z");
+// The fetch tests use the real clock (the board readers date jobs from now); FIXED is a known 11:30 IST for the
+// daily-fetch-time checks.
+const NOW = Date.now();
+const FIXED = Date.parse("2026-11-27T06:00:00Z");
 const DAY = 86_400_000;
 
 const { createApp } = await import("../src/app.ts");
@@ -137,12 +140,12 @@ test("pre-filter for job-board posts: no hiring-signal check; location rules rea
 });
 
 test("daily fetch: after fetch_at, once per local day", () => {
-  const tz = "Asia/Kolkata"; // NOW = 11:30 IST
-  assert.equal(dailyDue("08:30", tz, null, NOW), true);
-  assert.equal(dailyDue("12:00", tz, null, NOW), false);
-  assert.equal(dailyDue("08:30", tz, NOW - 2 * 3_600_000, NOW), false, "already ran today");
-  assert.equal(dailyDue("08:30", tz, NOW - DAY, NOW), true);
-  assert.equal(dailyDue("", tz, null, NOW), false);
+  const tz = "Asia/Kolkata"; // FIXED = 11:30 IST
+  assert.equal(dailyDue("08:30", tz, null, FIXED), true);
+  assert.equal(dailyDue("12:00", tz, null, FIXED), false);
+  assert.equal(dailyDue("08:30", tz, FIXED - 2 * 3_600_000, FIXED), false, "already ran today");
+  assert.equal(dailyDue("08:30", tz, FIXED - DAY, FIXED), true);
+  assert.equal(dailyDue("", tz, null, FIXED), false);
 });
 
 // ---------- fetching for real (fake network) ----------

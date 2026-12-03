@@ -262,7 +262,7 @@ test("031 bulk decisions: checked like single ones, other profiles only where it
 
   // A post that doesn't fit is skipped with the same reason a single Accept gives.
   const bad = await call("POST", "/api/posts/decisions", { ids: [filteredForFriend], decision: "accepted" }, "friend");
-  assert.match(bad.body.results[0].skipped[0].reason, /Only matched, phone or contract posts can be accepted/);
+  assert.match(bad.body.results[0].skipped[0].reason, /Only matched, phone, contract or Apply-manually posts can be accepted/);
 
   // Bulk reject and bulk undo work on this profile alone.
   const rej = await call("POST", "/api/posts/decisions", { ids: [a, noida], decision: "rejected" });

@@ -28,7 +28,7 @@ const TABS: { id: string; label: string }[] = [
 ];
 const SORT_BY_SCORE = new Set(["matched", "no_email", "phone", "contract", "to_approve"]);
 /** 031: tabs whose rows have a checkbox for bulk Approve / Reject. */
-const SELECTABLE = new Set(["to_approve", "matched", "phone", "contract"]);
+const SELECTABLE = new Set(["to_approve", "matched", "phone", "contract", "no_email"]); // 034: Apply manually too
 /** 031: where a post came from. LinkedIn captures (feed / search / profile / other) and, since 032, job boards. */
 const SOURCE_LABEL: Record<string, string> = {
   feed: "LinkedIn", search: "LinkedIn", profile: "LinkedIn", other: "LinkedIn",
@@ -71,8 +71,9 @@ function FitLine({ post }: { post: Post }) {
 const SHOWS_JOB = new Set(["matched", "no_email", "phone", "contract", "filtered_out"]);
 /** Statuses that can be re-run through the LLM from the card. */
 const CAN_REEXTRACT = new Set(["matched", "no_email", "phone", "contract", "filtered_out", "not_job", "error"]);
-/** 025: statuses you can Accept (an email gets drafted) or Reject. Apply-manually posts can only be rejected. */
-const CAN_ACCEPT = new Set(["matched", "phone", "contract"]);
+/** 025: statuses you can Accept (an email gets drafted) or Reject. 034: Apply-manually jobs can be accepted too (no
+ *  email to draft; a snippet-only job-site one gets its full JD read in a background tab). */
+const CAN_ACCEPT = new Set(["matched", "phone", "contract", "no_email"]);
 const CAN_REJECT = new Set(["matched", "phone", "contract", "no_email"]);
 const EMAILED = new Set(["approved", "sending", "sent", "skipped"]);
 const DROPPED = new Set(["blocked", "rejected_prefilter", "not_job", "filtered_out", "error"]);
@@ -408,9 +409,15 @@ function DecisionButtons({ post, onChange, compact }: { post: Post; onChange: ()
             className="btn small-btn accept"
             disabled={!!busy}
             onClick={() => decide("accepted")}
-            title={post.emails.length ? "Draft the email for this post (1 LLM call) and move it to Accepted" : "Mark it accepted (no email in the post to draft)"}
+            title={
+              post.status === "no_email"
+                ? "You want this job: apply through its link. A snippet-only Naukri / Indeed / Wellfound job gets its full JD read in a background tab next time you're on that site."
+                : post.emails.length
+                  ? "Draft the email for this post (1 LLM call) and move it to Accepted"
+                  : "Mark it accepted (no email in the post to draft)"
+            }
           >
-            {busy === "accepted" ? "Drafting…" : "Accept"}
+            {busy === "accepted" ? (post.status === "no_email" ? "Saving…" : "Drafting…") : "Accept"}
           </button>
         )}
         {canReject && (
@@ -590,7 +597,11 @@ function decisionNote(p: Post): string {
   if (p.decision === "rejected" && !(email && EMAILED.has(email.status))) return email ? `You rejected it · ${emailNote}` : "You rejected it";
   if (p.status === "contract") return emailNote ? `Contract · ${emailNote}` : p.decision === "accepted" ? "Contract · draft pending" : "Contract job";
   if (p.status === "matched") return emailNote ? emailNote[0].toUpperCase() + emailNote.slice(1) : p.decision === "accepted" ? "Accepted · draft pending" : "Accept to draft an email";
-  if (p.status === "no_email") return p.note?.applied_at ? "You applied" : "No email: apply via link";
+  if (p.status === "no_email") {
+    if (p.note?.applied_at) return "You applied";
+    if (p.decision === "accepted") return JOB_SITE.has(p.source ?? "") && p.parse_quality === "truncated" ? "Accepted · full JD on your next visit to the site" : "Accepted · apply via link"; // 034
+    return "No email: apply via link";
+  }
   if (p.status === "phone") {
     const call = `Call ${p.phones[0] ?? "HR"}`;
     return emailNote ? `${call} · ${emailNote}` : p.emails.length && p.decision === "accepted" ? `${call} · draft pending` : call;
