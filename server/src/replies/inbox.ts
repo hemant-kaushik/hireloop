@@ -5,7 +5,6 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { config } from "../config.js";
-import { envName } from "../profiles/index.js";
 
 export type InboxMessage = {
   key: string; // Message-ID (dedupe), or a uid-based fallback
@@ -52,7 +51,7 @@ function headerMap(buf: Buffer | undefined): Record<string, string> {
 export async function openInbox(): Promise<Inbox> {
   if (factory) return factory();
   if (!config.gmail.user || !config.gmail.appPassword) {
-    throw new Error(`Gmail isn't set up: add ${envName("GMAIL_USER")} and ${envName("GMAIL_APP_PASSWORD")} to server/.env, then restart.`);
+    throw new Error(`Gmail isn't set up: add GMAIL_USER and GMAIL_APP_PASSWORD to server/.env, then restart.`);
   }
   const client = new ImapFlow({
     host: "imap.gmail.com",

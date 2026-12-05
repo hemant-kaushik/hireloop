@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { postsApi, type BulkResult, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
+import { postsApi, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
 import { PhoneLinks } from "../lib/format";
 import { ProcessBar } from "./ProcessBar";
 import { FetchJobsButton } from "./SourcesCard";
@@ -27,9 +27,6 @@ const TABS: { id: string; label: string }[] = [
   { id: "flagged", label: "Flagged" },
 ];
 const SORT_BY_SCORE = new Set(["matched", "no_email", "phone", "contract", "to_approve"]);
-/** 031: tabs whose rows have a checkbox for bulk Approve / Reject. */
-const SELECTABLE = new Set(["to_approve", "matched", "phone", "contract", "no_email"]); // 034: Apply manually too
-/** 031: where a post came from. LinkedIn captures (feed / search / profile / other) and, since 032, job boards. */
 const SOURCE_LABEL: Record<string, string> = {
   feed: "LinkedIn", search: "LinkedIn", profile: "LinkedIn", other: "LinkedIn",
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", serpapi: "Google Jobs",
@@ -46,33 +43,12 @@ const linksOf = (p: Post): { source: string; url: string | null }[] => {
     return [];
   }
 };
-const firstName = (name: string) => name.split(/\s+/)[0] || name;
-
-/** 031: the source, and whether this job also suits the other profile(s). */
-function FitLine({ post }: { post: Post }) {
-  const others = post.others.filter((o) => o.status !== null);
-  return (
-    <div className="fit-line">
-      <span className="badge src">{SOURCE_LABEL[post.source ?? "other"] ?? post.source}</span>
-      {others.map((o) => (
-        <span
-          key={o.profile}
-          className={`badge fit ${o.fits ? "yes" : "no"}`}
-          title={`${o.name}: ${(ROW_LABEL[o.status!] ?? o.status!).replace(/_/g, " ")}${o.decision ? ` · ${o.decision}` : ""}`}
-        >
-          {o.fits ? "✓" : "✕"} {firstName(o.name)}
-          {o.fits && o.decision ? ` · ${o.decision}` : ""}
-        </span>
-      ))}
-    </div>
-  );
-}
 /** Statuses whose card shows the extracted job (others were dropped before or without extraction). */
 const SHOWS_JOB = new Set(["matched", "no_email", "phone", "contract", "filtered_out"]);
 /** Statuses that can be re-run through the LLM from the card. */
 const CAN_REEXTRACT = new Set(["matched", "no_email", "phone", "contract", "filtered_out", "not_job", "error"]);
-/** 025: statuses you can Accept (an email gets drafted) or Reject. 034: Apply-manually jobs can be accepted too (no
- *  email to draft; a snippet-only job-site one gets its full JD read in a background tab). */
+/** 025: statuses you can Accept (an email gets drafted) or Reject. Apply-manually jobs can be accepted too (no
+ *  email to draft). */
 const CAN_ACCEPT = new Set(["matched", "phone", "contract", "no_email"]);
 const CAN_REJECT = new Set(["matched", "phone", "contract", "no_email"]);
 const EMAILED = new Set(["approved", "sending", "sent", "skipped"]);
@@ -411,7 +387,7 @@ function DecisionButtons({ post, onChange, compact }: { post: Post; onChange: ()
             onClick={() => decide("accepted")}
             title={
               post.status === "no_email"
-                ? "You want this job: apply through its link. A snippet-only Naukri / Indeed / Wellfound job gets its full JD read in a background tab next time you're on that site."
+                ? "You want this job: apply through its link"
                 : post.emails.length
                   ? "Draft the email for this post (1 LLM call) and move it to Accepted"
                   : "Mark it accepted (no email in the post to draft)"
@@ -599,7 +575,7 @@ function decisionNote(p: Post): string {
   if (p.status === "matched") return emailNote ? emailNote[0].toUpperCase() + emailNote.slice(1) : p.decision === "accepted" ? "Accepted · draft pending" : "Accept to draft an email";
   if (p.status === "no_email") {
     if (p.note?.applied_at) return "You applied";
-    if (p.decision === "accepted") return JOB_SITE.has(p.source ?? "") && p.parse_quality === "truncated" ? "Accepted · full JD on your next visit to the site" : "Accepted · apply via link"; // 034
+    if (p.decision === "accepted") return JOB_SITE.has(p.source ?? "") && p.parse_quality === "truncated" ? "Accepted · open it for the full JD" : "Accepted · apply via link";
     return "No email: apply via link";
   }
   if (p.status === "phone") {
@@ -612,10 +588,44 @@ function decisionNote(p: Post): string {
 
 const ROW_LABEL: Record<string, string> = { ...STATUS_LABEL, matched: "Matched", contract: "Contract", no_email: "Apply manually", phone: "📞 Phone", new: "New", rejected_prefilter: "Pre-filtered" };
 
+/** The `Location:` … `Skills:` lines a job board / job site puts above the description. */
+function headerFacts(post: Post): Record<string, string> {
+  if (!JOB_BOARD.has(post.source ?? "")) return {};
+  const head = post.text.split(/\n\s*\n/)[0];
+  return Object.fromEntries([...head.matchAll(/^(Location|Experience|Salary|Skills):\s*(.+)$/gm)].map((m) => [m[1], m[2].trim()]));
+}
+
+/** 035 / 037: one highlighted line per row: source, experience, location, salary, stack. Each only when stated. */
+function JobFacts({ post }: { post: Post }) {
+  const j = post.job;
+  const head = headerFacts(post);
+  const exp = (j && expLabel(j)) || head.Experience;
+  const where = (j && [j.location, j.work_mode].filter(Boolean).join(" · ")) || head.Location;
+  const salary = post.salary || head.Salary;
+  const stack = j?.tech_stack.length ? j.tech_stack.join(" · ") : head.Skills?.split(/,\s*/).join(" · ");
+  const fact = (kind: string, label: string, icon: string, value: string | undefined) =>
+    value ? (
+      <span className={`fact ${kind}`} title={`${label}: ${value}`} aria-label={`${label}: ${value}`}>
+        {icon} {value}
+      </span>
+    ) : null;
+  return (
+    <span className="job-facts">
+      <span className="fact src" title="Where it was captured">
+        {SOURCE_LABEL[post.source ?? "other"] ?? post.source}
+      </span>
+      {fact("exp", "Experience", "💼", exp)}
+      {fact("loc", "Location", "📍", where)}
+      {fact("pay", "Salary", "💰", salary)}
+      {fact("stack", "Tech stack", "🛠", stack)}
+    </span>
+  );
+}
+
 /** Compact row (019): click to expand into the full card with every action. */
 function PostRow({
-  post, open, onToggle, onChange, selected,
-}: { post: Post; open: boolean; onToggle: () => void; onChange: () => void; selected?: { on: boolean; set: (on: boolean) => void } }) {
+  post, open, onToggle, onChange,
+}: { post: Post; open: boolean; onToggle: () => void; onChange: () => void }) {
   const title = post.job?.title ?? post.text.split("\n").find((l) => l.trim())?.slice(0, 90) ?? "(no text)";
   const initials = (post.author ?? "?").split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   const score = post.job?.score ?? null;
@@ -636,35 +646,25 @@ function PostRow({
         }}
       >
         <span className="who">
-          {selected && (
-            <input
-              type="checkbox"
-              className="pick"
-              checked={selected.on}
-              aria-label={`Select ${post.job?.title ?? "post"} by ${post.author ?? "unknown author"}`}
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => e.stopPropagation()}
-              onChange={(e) => selected.set(e.target.checked)}
-            />
-          )}
           <span className="avatar" aria-hidden="true">
             {initials}
           </span>
           <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-            <strong className="small clamp1" style={{ fontSize: 14 }}>
+            <strong className="small clamp1">
               {post.author ?? "Unknown author"}
             </strong>
             <span className="tiny muted clamp1">{post.author_headline ?? ""}</span>
           </span>
         </span>
         <span className="what">
-          <b>{title}</b>
-          <span>{post.job?.summary ?? post.text.slice(0, 220)}</span>
-          <FitLine post={post} />
-          {DROPPED.has(post.status) && post.reject_reason && (
+          <b title={title}>{title}</b>
+          <JobFacts post={post} />
+          {DROPPED.has(post.status) && post.reject_reason ? (
             <span className="drop-why" title={post.reject_reason}>
               <strong>Why:</strong> {post.reject_reason}
             </span>
+          ) : (
+            <span className="sum">{post.job?.summary ?? post.text.slice(0, 220)}</span>
           )}
         </span>
         <span className={`badge age ${old ? "warn" : ""}`}>
@@ -692,79 +692,6 @@ function PostRow({
   );
 }
 
-/** 031: one line per profile of what a bulk decision did. */
-function bulkSummary(decision: "accepted" | "rejected" | null, results: BulkResult[]): { text: string; bad: boolean } {
-  const verb = decision === "accepted" ? "approved" : decision === "rejected" ? "rejected" : "reset";
-  const lines = results.map((r) => {
-    const skipped = r.skipped.length ? `, ${r.skipped.length} skipped (${[...new Set(r.skipped.map((s) => s.reason))].slice(0, 2).join("; ")})` : "";
-    return `${r.name}: ${r.done} ${verb}${skipped}.${r.note ? ` ${r.note}` : ""}`;
-  });
-  return { text: lines.join(" "), bad: results.every((r) => r.done === 0) };
-}
-
-/** 031: Approve / Reject every ticked row at once, optionally for the other profile(s) too. */
-function BulkBar({
-  posts, picked, setPicked, onDone,
-}: { posts: Post[]; picked: Set<number>; setPicked: (s: Set<number>) => void; onDone: () => void }) {
-  const [alsoFor, setAlsoFor] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
-  const ids = posts.filter((p) => SELECTABLE.has(p.status) && !p.decision).map((p) => p.id);
-  const allOn = ids.length > 0 && ids.every((id) => picked.has(id));
-  // Other profiles, with how many ticked jobs fit them and are still undecided there.
-  const others = new Map<string, { name: string; n: number }>();
-  for (const p of posts) {
-    for (const o of p.others) {
-      const cur = others.get(o.profile) ?? { name: o.name, n: 0 };
-      if (picked.has(p.id) && o.fits && !o.decision) cur.n++;
-      others.set(o.profile, cur);
-    }
-  }
-
-  const run = async (decision: "accepted" | "rejected") => {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const r = await postsApi.decideMany([...picked], decision, decision === "accepted" ? alsoFor : []); // a rejection is yours alone
-      setMsg(bulkSummary(decision, r.results));
-      setPicked(new Set());
-      onDone();
-    } catch (err) {
-      setMsg({ text: err instanceof Error ? err.message : String(err), bad: true });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="bulk-bar" role="region" aria-label="Approve many">
-      <label className="small">
-        <input type="checkbox" checked={allOn} disabled={!ids.length} onChange={(e) => setPicked(e.target.checked ? new Set(ids) : new Set())} /> Select all on this
-        page
-      </label>
-      <span className="small muted">{picked.size} selected</span>
-      <button className="btn primary" disabled={busy || !picked.size} onClick={() => run("accepted")} title="Accept every selected job; their emails are drafted in the background">
-        {busy ? "Working…" : `Approve ${picked.size || ""}`.trim()}
-      </button>
-      <button className="btn" disabled={busy || !picked.size} onClick={() => run("rejected")}>
-        Reject {picked.size || ""}
-      </button>
-      {[...others].map(([id, o]) => (
-        <label key={id} className="small" title={`Also accept these jobs in ${o.name}'s profile, where they fit and ${firstName(o.name)} hasn't decided yet. Rejecting is never copied.`}>
-          <input
-            type="checkbox"
-            checked={alsoFor.includes(id)}
-            onChange={(e) => setAlsoFor(e.target.checked ? [...alsoFor, id] : alsoFor.filter((x) => x !== id))}
-          />{" "}
-          Also approve for {firstName(o.name)}
-          {picked.size ? ` (${o.n} fit)` : ""}
-        </label>
-      ))}
-      {msg && <p className={`small ${msg.bad ? "state-bad" : "state-ok"}`} style={{ flexBasis: "100%", margin: 0 }}>{msg.text}</p>}
-    </div>
-  );
-}
-
 export function PostsPage() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [status, setStatus] = useState("all");
@@ -773,8 +700,6 @@ export function PostsPage() {
   const [limit, setLimit] = useState(PAGE);
   const [data, setData] = useState<PostList | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<Set<number>>(new Set()); // 031: ticked rows for bulk Approve / Reject
-  useEffect(() => setPicked(new Set()), [status, query]);
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(search.trim()), 300);
@@ -811,11 +736,10 @@ export function PostsPage() {
     .map((s) => ({ id: s, label: STATUS_LABEL[s] ?? s.replace(/_/g, " ") }));
 
   return (
-    <div className="main wide">
+    <div className="main wide posts-page">
       <header className="page-head">
         <div>
           <h1>Posts</h1>
-          <p>Everything the extension captured. Accept a match to draft its email; click a row to see the full post.</p>
         </div>
       </header>
       <FetchJobsButton onDone={load} />
@@ -871,8 +795,6 @@ export function PostsPage() {
         </section>
       )}
 
-      {data && data.posts.length > 0 && SELECTABLE.has(status) && <BulkBar posts={data.posts} picked={picked} setPicked={setPicked} onDone={load} />}
-
       {data && data.posts.length > 0 && (
         <section className="card rows" aria-label="Posts">
           <div className="rows-head" aria-hidden="true">
@@ -889,19 +811,6 @@ export function PostsPage() {
               open={openId === p.id}
               onToggle={() => setOpenId(openId === p.id ? null : p.id)}
               onChange={load}
-              selected={
-                SELECTABLE.has(status) && SELECTABLE.has(p.status) && !p.decision
-                  ? {
-                      on: picked.has(p.id),
-                      set: (on) => {
-                        const next = new Set(picked);
-                        if (on) next.add(p.id);
-                        else next.delete(p.id);
-                        setPicked(next);
-                      },
-                    }
-                  : undefined
-              }
             />
           ))}
         </section>

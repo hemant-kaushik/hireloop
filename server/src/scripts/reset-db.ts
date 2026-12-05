@@ -4,13 +4,11 @@
 //
 //   npm run db:reset              move the database to data/backups/
 //   npm run db:reset -- --dry-run show what would be moved
-//   npm run db:reset -- --profile <id>   that profile's database instead of the default one (030)
 
 import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { config } from "../config.js";
-import { dbPathFor, profileFromArgs } from "../profiles/index.js";
 
 export type ResetResult = { moved: { from: string; to: string }[]; backupDir: string; dryRun: boolean };
 
@@ -48,7 +46,7 @@ async function main() {
     console.error(`HireLoop is running on port ${config.port} and has the database open.\nStop \`npm run dev\` (Ctrl+C), then run this again.`);
     process.exit(1);
   }
-  const dbPath = dbPathFor(profileFromArgs(process.argv.slice(2)));
+  const dbPath = config.dbPath;
   const r = resetDb(dbPath, { dryRun });
   if (!r.moved.length) {
     console.log(`No database at ${dbPath}: already a fresh start. \`npm run dev\` will create one.`);

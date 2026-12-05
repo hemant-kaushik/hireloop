@@ -263,24 +263,9 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE posts ADD COLUMN source_links TEXT;
   CREATE INDEX idx_posts_dedupe ON posts(dedupe_key) WHERE dedupe_key IS NOT NULL;
   `,
-];
 
-// 030: data/shared.db, for work that doesn't depend on the person and is reused by every profile.
-// Same rules: APPEND only.
-export const SHARED_MIGRATIONS: string[] = [
-  // v1 — LLM extraction cache. The extract call sees only the (masked) post text, so its answer is the same for
-  // every profile: key = sha256 of the model input + extract version.
-  `
-  CREATE TABLE extract_cache (
-    key         TEXT PRIMARY KEY,
-    data        TEXT NOT NULL,                   -- JSON: the validated LLM output, before sanitizeExtraction
-    provider    TEXT NOT NULL,
-    model       TEXT NOT NULL,
-    created_at  INTEGER NOT NULL
-  );
-  `,
-
-  // v2 — 032: one row per job board / Google Jobs query per fetch (status card, SerpApi monthly count).
+  // v13 — 036: source_runs moves here from the removed shared.db (one row per job board / Google Jobs query per fetch:
+  // status card, SerpApi monthly count). db/index.ts copies the old rows once.
   `
   CREATE TABLE source_runs (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -291,20 +276,10 @@ export const SHARED_MIGRATIONS: string[] = [
     target    TEXT NOT NULL,                   -- board slug or search query
     found     INTEGER NOT NULL DEFAULT 0,      -- jobs in the response
     kept      INTEGER NOT NULL DEFAULT 0,      -- passed the title gate
-    new_jobs  INTEGER NOT NULL DEFAULT 0,      -- stored as new posts (in the default profile)
+    new_jobs  INTEGER NOT NULL DEFAULT 0,      -- stored as new posts
     calls     INTEGER NOT NULL DEFAULT 0,      -- paid API calls (SerpApi searches)
     error     TEXT
   );
   CREATE INDEX idx_source_runs_at ON source_runs(at DESC);
-  `,
-
-  // v3 — 034: the extension's tries at reading an approved job's full description (one row per job key).
-  `
-  CREATE TABLE jd_fetch (
-    key         TEXT PRIMARY KEY,                -- the job's key (nk:… / in:… / wf:…)
-    attempts    INTEGER NOT NULL DEFAULT 0,      -- failed tries; after 3 the job is no longer offered
-    last_at     INTEGER NOT NULL,
-    last_error  TEXT
-  );
   `,
 ];

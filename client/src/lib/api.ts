@@ -47,40 +47,8 @@ export type SendStatus = {
 
 export type Note = { body: string; resume: string | null; warnings: string[]; hint: string | null; provider: string | null; updated_at: number; applied_at: number | null };
 
-// ---------- profiles (030) ----------
-// Which job seeker this browser tab is working as. Every API call sends it as X-Profile; the server's default is
-// "default" (the files directly in profile/).
-
-const PROFILE_KEY = "hireloop.profile";
-export const currentProfile = (): string => localStorage.getItem(PROFILE_KEY) || "default";
-
-/** Switches profile and reloads, so every page reads the other person's data. */
-export function switchProfile(id: string): void {
-  if (id === "default") localStorage.removeItem(PROFILE_KEY);
-  else localStorage.setItem(PROFILE_KEY, id);
-  location.hash = "#/today";
-  location.reload();
-}
-
-/** server/.env variable this profile reads: GMAIL_USER, or GMAIL_USER__FRIEND for profile "friend". */
-export const envVar = (name: string, id = currentProfile()): string => (id === "default" ? name : `${name}__${id.toUpperCase().replace(/-/g, "_")}`);
-/** This profile's folder: profile, or profile/<id>. */
-export const profileFolder = (id = currentProfile()): string => (id === "default" ? "profile" : `profile/${id}`);
-
-const profileHeaders = (): Record<string, string> => ({ "X-Profile": currentProfile() });
-
-/** The stored profile no longer exists (its folder was removed): go back to the default one. */
-async function checkUnknownProfile(res: Response): Promise<void> {
-  if (res.status !== 404 || currentProfile() === "default") return;
-  const body = (await res.clone().json().catch(() => null)) as { error?: string } | null;
-  if (body?.error?.startsWith("Unknown profile")) switchProfile("default");
-}
-
-export type ProfileInfo = { id: string; name: string; ready: boolean; isDefault: boolean };
-
 async function getJSON<T>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: { Accept: "application/json", ...profileHeaders() } });
-  await checkUnknownProfile(res);
+  const res = await fetch(path, { headers: { Accept: "application/json" } });
   const body = await res.json().catch(() => null);
   if (!res.ok && !body) throw new Error(`${res.status} ${res.statusText}`);
   return body as T;
@@ -91,6 +59,7 @@ export const api = {
 };
 
 export type Post = {
+  salary: string | null; // 035: as stated in the post
   id: number;
   urn: string;
   author: string | null;
@@ -114,15 +83,8 @@ export type Post = {
   note: Note | null;
   decision: "accepted" | "rejected" | null; // 025: your Accept / Reject (only accepted posts get an email drafted)
   decided_at: number | null;
-  others: OtherFit[]; // 031: how this post did in each other profile
   source_links?: string | null; // 032: JSON [{source, url}]: every place a fetched job was seen
 };
-
-/** 031: the same post in another profile. status null = that profile doesn't have it; fits = it suits them too. */
-export type OtherFit = { profile: string; name: string; status: string | null; decision: "accepted" | "rejected" | null; fits: boolean };
-
-/** 031: what one bulk decision did in one profile. */
-export type BulkResult = { profile: string; name: string; done: number; skipped: { id: number; reason: string }[]; drafting: boolean; note: string | null };
 
 /** "Wrong?" flag: the owner says this decision is wrong (010). */
 export type Flag = { note: string; status: string; reason: string | null; created_at: number };
@@ -159,9 +121,6 @@ export const postsApi = {
       `/api/posts/${id}/decision`,
       { decision },
     ),
-  /** 031: one decision for many posts; also_for = the same in other profiles where the job fits them. Drafts run in the background. */
-  decideMany: (ids: number[], decision: "accepted" | "rejected" | null, alsoFor: string[] = []) =>
-    postJSON<{ ok: boolean; decision: string | null; results: BulkResult[] }>("/api/posts/decisions", { ids, decision, also_for: alsoFor }),
 };
 
 /** One role in a post (job lists have many), merged with how your rules judged it. */
@@ -219,18 +178,12 @@ export type RunState = {
 };
 
 async function sendJSON<T>(method: string, path: string, body: unknown = {}): Promise<T> {
-  const res = await fetch(path, { method, headers: { "Content-Type": "application/json", ...profileHeaders() }, body: JSON.stringify(body) });
-  await checkUnknownProfile(res);
+  const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data as { error?: string } | null)?.error ?? `${res.status} ${res.statusText}`);
   return data as T;
 }
 const postJSON = <T>(path: string, body: unknown = {}) => sendJSON<T>("POST", path, body);
-
-export const profilesApi = {
-  list: () => getJSON<{ ok: boolean; current: string; profiles: ProfileInfo[] }>("/api/profiles"),
-  create: (id: string) => postJSON<{ ok: boolean; profile: ProfileInfo }>("/api/profiles", { id }),
-};
 
 // ---------- drafts (012) ----------
 
@@ -445,13 +398,12 @@ export type SourcesStatus = {
   running: boolean;
   startedAt: number | null;
   lastRun: { run: string; at: number; trigger: string; results: SourceRun[] } | null;
-  targets: { source: string; target: string }[]; // every profile's, merged
+  targets: { source: string; target: string }[];
   keywords: string[]; // the title gate
   fetchAt: string;
   timezone: string;
-  problems: string[];
   serpapi: { configured: boolean; usedThisMonth: number; cap: number };
-  mine: SourcesSettings | null; // this profile's own block
+  mine: SourcesSettings | null; // the `sources:` block of preferences.yaml
 };
 
 export const sourcesApi = {

@@ -6,7 +6,6 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { config } from "../config.js";
-import { relProfileDir } from "../profiles/index.js";
 import type { FileStatus } from "./profile.js";
 
 /** `stack` (021): optional one-line core stack for this resume; fills {{resume_stack}}. */
@@ -33,8 +32,7 @@ export const LLM_SLOTS = ["intro", "highlights"] as const;
 const NOT_IN_FOLLOWUP = [...LLM_SLOTS, "details"];
 
 const file = () => path.join(config.profileDir, "email.yaml");
-// Per profile (030): profile/email.yaml for `default`, profile/<id>/email.yaml otherwise.
-const rel = () => `${relProfileDir()}/email.yaml`;
+const rel = () => `profile/email.yaml`;
 const fixCopy = () => `cp profile/email.example.yaml ${rel()}`;
 const EXAMPLE_MARKERS = ["YOUR_FILE_ID", "<"]; // the example's placeholder links
 

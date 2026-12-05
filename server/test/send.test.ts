@@ -267,7 +267,7 @@ test("re-contact re-check at send time; From must match profile.md; a crash mid-
   assert.match(draftOf(ids.c).skip_reason, /Already emailed hr@c\.example/);
 
   approve(ids.d);
-  process.env.GMAIL_USER = "someone.else@example.com"; // 030: config.gmail is read from the env on each use
+  process.env.GMAIL_USER = "someone.else@example.com"; // config.gmail is read from the env on each use
   assert.match(await tick(Q_MON_1000), /GMAIL_USER \(someone\.else@example\.com\) is not the Email in profile\.md/);
   assert.equal((await call("GET", "/api/send/status")).body.fromOk, false);
   process.env.GMAIL_USER = "test.candidate@example.com";

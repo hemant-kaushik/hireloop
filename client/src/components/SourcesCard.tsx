@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { envVar, profileFolder, sourcesApi, type SourcesSettings, type SourcesStatus } from "../lib/api";
+import { sourcesApi, type SourcesSettings, type SourcesStatus } from "../lib/api";
 
 // Job sources (032): company job boards (Greenhouse, Lever, Ashby) and Google Jobs (SerpApi), fetched by the server.
-// Each profile edits its own lists; a fetch uses every profile's, and each profile filters the jobs its own way.
+// The lists live in the `sources:` block of preferences.yaml.
 
 const SOURCE_NAME: Record<string, string> = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", serpapi: "Google Jobs" };
 const when = (at: number) => new Date(at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
@@ -67,7 +67,7 @@ export function FetchJobsButton({ onDone }: { onDone?: () => void }) {
   );
 }
 
-/** Setup page: this profile's lists, the merged view, the last fetch per source, SerpApi usage. */
+/** Setup page: your lists, the last fetch per source, SerpApi usage. */
 export function SourcesCard() {
   const { st, load } = useSourcesStatus();
   const [v, setV] = useState<SourcesSettings | null>(null);
@@ -83,7 +83,7 @@ export function SourcesCard() {
   }, [st, v]);
 
   if (!st) return <section className="card muted small">Loading job sources…</section>;
-  if (!st.ok || !st.mine || !v) return <section className="card small state-bad">Job sources: {st.error ?? `${profileFolder()}/preferences.yaml isn't ready.`}</section>;
+  if (!st.ok || !st.mine || !v) return <section className="card small state-bad">Job sources: {st.error ?? `profile/preferences.yaml isn't ready.`}</section>;
 
   const save = async () => {
     setBusy(true);
@@ -120,7 +120,7 @@ export function SourcesCard() {
       </div>
       <p className="small muted">
         Company job boards and Google Jobs, read by the server (no browser, no LinkedIn). Jobs go through the same filters as posts; press Process after a
-        fetch. Every profile's lists are fetched together, and each profile filters the jobs its own way.
+        fetch.
       </p>
 
       <label className="field">
@@ -138,7 +138,7 @@ export function SourcesCard() {
         <span className={`tiny ${st.serpapi.configured ? "muted" : "state-warn"}`}>
           {st.serpapi.configured
             ? `SerpApi: ${st.serpapi.usedThisMonth} of ${st.serpapi.cap} searches used this month (one per search per fetch).`
-            : `Needs a free SerpApi key: add SERPAPI_KEY to server/.env (shared by every profile), then restart.`}
+            : `Needs a free SerpApi key: add SERPAPI_KEY to server/.env, then restart.`}
         </span>
       </label>
 
@@ -146,7 +146,7 @@ export function SourcesCard() {
         <span>Title keywords (optional), one per line</span>
         <textarea className="search-queries" rows={2} value={text.title_keywords} onChange={(e) => setText({ ...text, title_keywords: e.target.value })} placeholder="empty = your roles" />
         <span className="tiny muted">
-          A job is kept only if its title has one of these words (all profiles together: {st.keywords.length ? st.keywords.slice(0, 12).join(", ") : "keep everything"}
+          A job is kept only if its title has one of these words (in use: {st.keywords.length ? st.keywords.slice(0, 12).join(", ") : "keep everything"}
           {st.keywords.length > 12 ? "…" : ""}). Big boards list sales and finance jobs too; this keeps LLM calls down.
         </span>
       </label>
@@ -155,7 +155,7 @@ export function SourcesCard() {
         <span>Daily fetch time</span>
         <input type="time" value={v.fetch_at} onChange={(e) => setV({ ...v, fetch_at: e.target.value })} />
         <span className="tiny muted">
-          Empty = only when you press Fetch. Uses the default profile's time ({st.fetchAt || "not set"}, {st.timezone}); runs while npm run dev is running.
+          Empty = only when you press Fetch. Saved: {st.fetchAt || "not set"} ({st.timezone}); runs while npm run dev is running.
         </span>
       </label>
 
@@ -165,8 +165,6 @@ export function SourcesCard() {
         </button>
         {msg && <span className={`small ${msg.bad ? "state-warn" : "state-ok"}`}>{msg.text}</span>}
       </div>
-
-      {st.problems.length > 0 && <p className="small state-warn">Skipped profiles: {st.problems.join("; ")}</p>}
 
       {st.lastRun && (
         <div className="small">
@@ -200,7 +198,7 @@ export function SourcesCard() {
         </div>
       )}
       <p className="tiny muted">
-        Secrets: only SERPAPI_KEY (optional) in server/.env. Job boards need no key. Gmail stays per profile ({envVar("GMAIL_USER")}).
+        Secrets: only SERPAPI_KEY (optional) in server/.env. Job boards need no key.
       </p>
     </section>
   );

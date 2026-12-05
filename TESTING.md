@@ -1,0 +1,198 @@
+# HireLoop test checklist (everything built so far: docs 002–037)
+
+> **Warning:** your real settings (`profile/preferences.yaml`) has `send.dry_run: false`. Approving a draft in the
+> real app (port 5173) emails a real HR address. Do Part B in the sandbox. Before Part C, set Dry run **on**.
+
+| Part | Where | What it covers | Time |
+|---|---|---|---|
+| A | terminal + 2 HTML pages | automated tests | 5 min |
+| B | sandbox, UI http://localhost:5183 | every pipeline and UI case on dummy data | 60–90 min |
+| C | your real app, http://localhost:5173 | extension, job sites, job boards, Gmail | spread over a few days |
+
+---
+
+## A. Automated tests
+
+- [ ] `npm run typecheck` → no errors
+- [ ] `npm test` → 180 pass, 0 fail
+- [ ] `npm run build` → server and client build
+- [ ] Open `extension/test/parse.test.html` in Chrome → "All N passed"
+- [ ] Open `extension/test/jobsites.test.html` in Chrome → all 15 pass
+
+---
+
+## B. Sandbox (dummy data, separate database)
+
+It has its own database and profile folder under `data/sandbox/`. Your real data is not touched. The extension does
+**not** talk to it; dummy data is injected by a script. Gmail and SerpApi are off unless noted. Process and Accept use
+your real LLM keys (about 25–35 calls for the whole part).
+
+```bash
+data/sandbox/setup.sh        # fresh start (only while the sandbox is stopped)
+data/sandbox/run.sh          # leave running; UI http://localhost:5183, API :3011
+# in a second terminal:
+node data/sandbox/seed.mjs posts
+```
+
+Sandbox rules: roles backend / full stack / node / react / software engineer; experience range 2–4; min score 60;
+locations Noida, Gurgaon, Bangalore, remote; max age 8 days; dry run on.
+
+### B1. Ingest and the free pre-filter (no LLM)
+- [ ] The seed output shows 1 duplicate.
+- [ ] Posts page lists the dummy posts as **New**.
+- [ ] Run the seed again → no new rows (same keys).
+
+### B2. Process
+Press **Process**. T20–T28 and "Ocean IT Tech" are decided by free rules. The rest go to the LLM, so their results
+depend on its extraction; the table shows what the rules should give.
+
+| Post | Case | Expected |
+|---|---|---|
+| T01 | good job with email | Matched, high score |
+| T02 | phone + email | 📞 Phone |
+| T03 | phone only | 📞 Phone |
+| T04 | apply link only | Apply manually |
+| T05 | 6-month contract | Contract |
+| T06 | 8+ years | Filtered out (too senior) |
+| T07 | 0–1 years | Filtered out (below minimum) |
+| T08 | Kochi, onsite | Filtered out (location) |
+| T09 | mentions sales | Filtered out (avoid list) |
+| T10 | graphic designer | Filtered out (role) |
+| T11 | COBOL / mainframe stack | Filtered out (score below 60) |
+| T12 | job list, 3 roles | Matched on the backend role; table shows why the others dropped |
+| T13 | subject format + asks CTC | Matched |
+| T14 | same HR email as T01 | Matched |
+| T15 | job-hunting tips | Not a job |
+| T16 | experience not stated | Matched, reason "Experience not stated" |
+| T20 | no hiring words | Pre-filtered |
+| T21 | job seeker | Pre-filtered |
+| T22 | internship | Pre-filtered |
+| T23 | walk-in | Pre-filtered |
+| T24 | USA + H1B | Pre-filtered |
+| T25 | local candidates only | Pre-filtered |
+| T26 | 3 LPA | Pre-filtered |
+| T27 | staffing agency | Pre-filtered |
+| T28 | 2 weeks old | Pre-filtered (age) |
+| Ocean IT Tech | blocked author | Blocked |
+| T30 | same text as T01 | Duplicates |
+| T31 | job seeker who writes "looking for a … developer" | Not a job. **Known gap:** the free filter lets it through, so it costs 1 LLM call |
+
+- [ ] Every dropped row shows a reason.
+- [ ] Tab counts add up to **All** (Duplicates and To approve are not part of the sum).
+- [ ] Search box finds a post by text and by author.
+
+### B3. Review tools
+- [ ] Open a row → **Log** shows each pipeline step.
+- [ ] **Wrong?** with a note → appears under **Flagged**; **Remove** clears it.
+- [ ] **Re-extract** on one post works (1 call).
+- [ ] Setup → Preferences: min score 60 → 0, Save, **Re-apply rules** → T11 leaves Filtered out, no LLM calls. Set it back to 60 and re-apply.
+
+### B4. Accept / Reject and drafts
+Do these in order.
+- [ ] **Accept T01** → moves to Accepted; a draft appears on Drafts → To review.
+- [ ] Draft check: greeting "Hi Priya", resume link, signature, no invented skills (unknown ones show a warning).
+- [ ] Edit subject and body → **Save**; change resume → link changes; **Regenerate** with a hint.
+- [ ] **Accept T13** → Drafts → **Needs details**; subject follows "Node Developer - <name>"; CTC lines read `[FILL IN]`; Approve is disabled. Replace them, Save → Approve works.
+- [ ] **Approve T01** (stays Queued, since Gmail is off) → the post is under ✉ Emailed.
+- [ ] **Accept T14** → draft is **Skipped** (same address already approved).
+- [ ] **Accept T02** → Accepted, with a draft. **Accept T03** → **📱 Mobile**, no draft.
+- [ ] **Accept T04** → stays in Apply manually as Accepted, no LLM call. **Write note** → edit → **Copy note** → **Mark applied** → ✓ Applied → **Undo**.
+- [ ] **Accept T05** (contract) → draft.
+- [ ] **Reject T12** → Rejected; **Undo** brings it back.
+- [ ] On Drafts, reject an email → its post moves to Rejected. **Back to review** restores it.
+- [ ] Drafts keys: J / K move, A approve, R reject. **Show full post** works.
+
+### B5. To approve and the Posts rows (031, 037)
+- [ ] **Posts → To approve**: every job you can still approve, best score first. There are no checkboxes.
+- [ ] Each row: title, one highlighted line (source, experience, location, salary, stack, as stated), one line of summary or drop reason.
+- [ ] Hover a cut-off fact → the full value shows.
+
+### B6. Job-site jobs (033)
+```bash
+node data/sandbox/seed.mjs jobs
+```
+- [ ] Output: 2 new, 1 "also seen" (same job on Indeed), 1 refused ("link must be on naukri").
+- [ ] **Process** → the Naukri job shows **snippet only**, "Also on Indeed", "Open to read full JD".
+- [ ] **Accept** the Acme Labs job (if it is in Apply manually, no draft is made) → "Accepted · open it for the full JD".
+- [ ] `node data/sandbox/seed.mjs fulljd` (stands in for you opening the job) → it loses "snippet only", stays Accepted, and its log shows `ingest_updated`.
+
+### B7. Company job boards (032, live public APIs)
+- [ ] Setup → **Job sources**: add `greenhouse:groww` and `lever:doesnotexist123` → Save → **Fetch jobs now**.
+- [ ] The table shows found / kept / new for the real board and an error for the fake one; the real one still succeeds.
+- [ ] Fetch again → 0 new.
+- [ ] A Google Jobs search line is skipped with a "needs SERPAPI_KEY" message (the sandbox turns the key off).
+- [ ] New jobs show the Greenhouse badge, **Open job posting** / **Apply**. Processing them costs 1 LLM call each, so process only if you have quota.
+
+### B8. Settings, stats, safety
+- [ ] Setup: break `email.yaml` (e.g. remove a quote) → live check complains, Save refused.
+- [ ] `ls data/sandbox/profile/.backups` has earlier versions after a successful save.
+- [ ] `#/welcome` wizard walks through all steps; **Test keys** works.
+- [ ] Today, Stats (7 / 30 / 90 / All) and Guide load; numbers match what you did.
+- [ ] `curl -i -H 'Origin: https://evil.example.com' localhost:3011/api/health` → 403.
+- [ ] `DB_PATH=data/sandbox/db/hireloop.db PROFILE_DIR=data/sandbox/profile npm run replay` → read-only report.
+- [ ] `PORT=3011 DB_PATH=data/sandbox/db/hireloop.db PROFILE_DIR=data/sandbox/profile npm run db:reset` → refuses while running; after stopping, moves the DB to a backup.
+
+### B9. LLM failure cases (restart the sandbox each time)
+- [ ] `GEMINI_API_KEY=bad data/sandbox/run.sh` → Re-extract still works through Groq.
+- [ ] `LLM_DAILY_BUDGET=1 data/sandbox/run.sh` → once today's calls pass 1, Process stops with a budget message.
+- [ ] `GEMINI_API_KEY=bad GROQ_API_KEY=bad data/sandbox/run.sh` → Re-extract reports an error; nothing crashes.
+
+### B10. Sending, dry run (Gmail on, mail goes only to you)
+```bash
+data/sandbox/run.sh --gmail
+```
+- [ ] Drafts → **Send test email** arrives.
+- [ ] The queued T01 email arrives in **your** inbox as `[DRY RUN → priya.sharma@example.com]`; draft → Test sent.
+- [ ] Approve two more → sent 30–40 s apart. After 5 sends today, the rest wait (daily cap).
+- [ ] **Pause** → approve → nothing goes; restart → still paused; **Resume** → goes.
+- [ ] `GMAIL_APP_PASSWORD=wrong data/sandbox/run.sh --gmail` → approve → queue pauses with the reason.
+
+Do **not** turn Dry run off in the sandbox: the dummy addresses are `example.com`.
+
+---
+
+## C. Real app (extension and live services)
+
+Start `npm run dev`. **First:** Setup → Preferences → turn **Dry run on**. Reload the extension at
+`chrome://extensions` (version must be 0.4.0), then reload open LinkedIn and job-site tabs.
+
+### C1. LinkedIn capture
+- [ ] Popup says the server is online. Scroll a Posts search 2 minutes → posts appear once each.
+- [ ] Popup **Pause capturing** → nothing new; unpause.
+- [ ] Stop the server, scroll → popup shows queued; start it → queue delivers.
+- [ ] Click "…more" on a cut-off post → the stored text grows, no second row.
+
+### C2. Job sites (only Naukri has been used live so far)
+For each of Naukri, Indeed, Wellfound, Instahyre:
+- [ ] Open a search list → jobs appear with the site badge, "snippet only".
+- [ ] Open one job (or its panel / pop-up) → its full text replaces the snippet.
+- [ ] The extension never clicks, scrolls or applies.
+
+### C3. Accept, then read the full JD yourself
+- [ ] Accept a snippet-only Naukri job → no tab opens by itself, anywhere.
+- [ ] Press **Open to read full JD** → the page opens; within a few seconds the job loses "snippet only" and stays Accepted.
+- [ ] The popup has no "Read full JD" switch.
+
+### C4. Job boards and Google Jobs
+- [ ] **Fetch jobs now** → Setup → Job sources shows the last fetch per source. Earlier runs had 3 SerpApi "no answer in 20 s" errors: see whether they repeat.
+- [ ] Next day after 10:10 with the server running → a scheduled fetch happened.
+
+### C5. Auto search (027)
+Your settings have `auto_scroll: false` (you scroll) and active hours 09:30–14:00. It breaks LinkedIn's no-bots rule.
+- [ ] Popup → **Start run** → searches open as Posts searches.
+- [ ] With auto scroll on: scrolls unevenly; your own scroll or click pauses it; Resume works.
+- [ ] A third run today, or one too soon, is refused with the reason.
+- Halt / 24 h lock: covered by `npm test`. Trying it live locks auto search for a day.
+
+### C6. Gmail, replies, follow-ups
+Real sending and follow-ups have already happened in your database, so this is a re-check.
+- [ ] With Dry run on: approve one draft → arrives in your inbox.
+- [ ] For a real-send check: change **To** to your own second address, turn Dry run off, approve, then turn it back on. **Before turning it off, make sure nothing else is Queued.**
+- [ ] Reply from that address → Drafts → **Check now** → Replied with a snippet → set an outcome.
+- [ ] Follow-up: set `followup → after_working_days: 1`; next working day a card appears; approve → same Gmail thread. Set it back to 5.
+- [ ] Reply before approving a follow-up → it is skipped.
+
+---
+
+## Cleanup
+Stop the sandbox (Ctrl+C). Remove it with `rm -rf data/sandbox` when you're done. Restore your real Dry run setting.

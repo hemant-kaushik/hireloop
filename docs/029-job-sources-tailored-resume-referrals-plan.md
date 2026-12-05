@@ -11,6 +11,10 @@
 Follow-up (same day): build the Japan work **last**, split the work into **5 phases**, Hunter.io moves to a later
 phase, and a **Japanese-format resume** is needed.
 
+> **Changed by 036 (2026-12-05):** multiple profiles (030) and the background full-JD reader (034) were removed at the
+> owner's request. HireLoop is for one person for now: read "per profile", "both profiles", "friend" and
+> `__<ID>` below as history; in the phases still to build there's one person, one database, one set of secrets.
+
 This doc is the **plan** for the whole feature. Each change below gets its own doc (030 onward) when it's built.
 
 ## What we take from the reference (and what we don't)
@@ -80,7 +84,7 @@ After phases 1–4, HireLoop does the automatic part on its own for every job yo
 ## Scope
 
 ### Phase 1 — Profiles + one approve list
-**030 Profiles: more than one job seeker**
+**030 Profiles: more than one job seeker** (built, **removed in 036**)
 - Each person is a **profile**: `profile/<id>/` holds `profile.md`, `resume.yaml`, `preferences.yaml`, `email.yaml`
   (and `resume.pdf`). Today's files stay where they are, as the `default` profile (built in 030: nothing moves), so a
   single-person copy works as before.
@@ -93,7 +97,7 @@ After phases 1–4, HireLoop does the automatic part on its own for every job yo
 - UI: a profile switcher at the top of the sidebar. Every page shows the current profile's view.
 - Separate copies = each person installs HireLoop with one profile. Nothing else changes.
 
-**031 Jobs to approve**
+**031 Jobs to approve** (bulk approve removed in 037)
 - One list of every fitting job from every source, for the current profile, sorted by score, with a source badge.
   Approve / Reject per job and **bulk approve**. This builds on 025's Accept / Reject.
 - Shows "fits: you / friend / both" when there are two profiles.
@@ -115,18 +119,17 @@ After phases 1–4, HireLoop does the automatic part on its own for every job yo
   `source_fetch_done` (found / new / errors) to `events`.
 
 **033 Extension capture: Naukri, Indeed, Wellfound, Instahyre** (Indeed added by the owner)
-
-**034 Full JD of approved job-site jobs** (added 2026-12-03): a search list holds only a snippet; once you approve a
-job, the extension opens it in a background tab while you're on that site and reads its full description (limits in
-`docs/034`). Later changes moved up one number.
 - The extension reads search-result and job pages **you open**, the same way it reads LinkedIn (decision 1).
 - No server fetching and no auto-scroll on these sites: they have login walls and bot protection, and their terms forbid
   automated access.
 - A job card without a full JD gets "Open to capture JD" (you open the page, the extension reads it).
 - Per-site selectors in `extension/selectors.js` (project rule); the manifest gets the new hosts.
 
+**034 Full JD of approved job-site jobs** (built 2026-12-03, **removed in 036**). 035–037 took the next numbers, so
+the later changes moved up.
+
 ### Phase 3 — Claude worker + tailored resume PDF
-**035 Claude worker**
+**038 Claude worker**
 ```
 claude -p "<prompt: job JSON + resume.yaml + rules>" \
   --allowedTools "WebSearch WebFetch" --output-format json --max-turns 15 --model <set in .env>
@@ -142,7 +145,7 @@ claude -p "<prompt: job JSON + resume.yaml + rules>" \
 - Exact CLI flags are checked against the installed `claude --help` when this is built.
 - Fallback: out of usage / not installed → Gemini does the resume; research and people are skipped.
 
-**036 Tailored resume PDF, attached**
+**039 Tailored resume PDF, attached**
 - `profile/<id>/resume.yaml` (gitignored, `resume.example.yaml` committed): the **source of truth**: summary, each job
   with bullet ids, projects, skills, education. Built once from `resume.pdf` (Claude drafts it, you check it).
 - For each approved job, Claude (or Gemini) returns **only choices over the source**: which bullets, in what order,
@@ -157,7 +160,7 @@ claude -p "<prompt: job JSON + resume.yaml + rules>" \
 - Jobs with **no email**: the card gives the apply link, **Download tailored PDF** and Mark applied (024).
 
 ### Phase 4 — Research, referral people, skills
-**037 Company research + referral people (LinkedIn only)**
+**040 Company research + referral people (LinkedIn only)**
 - Claude, with only WebSearch and WebFetch, per approved job:
   - `research`: what they build, size and stage, stack, 2 recent news items, how they hire (short markdown).
   - `people`: 3–5 engineers / engineering managers / recruiters, found via search snippets
@@ -171,7 +174,7 @@ claude -p "<prompt: job JSON + resume.yaml + rules>" \
   buttons and a status per person (`to send → sent → replied → referred / no response`). You send everything on
   LinkedIn yourself (project rule: no LinkedIn automation).
 
-**038 Claude Code skills**
+**041 Claude Code skills**
 In `.claude/skills/`, reading the DB **read-only** through a small `npm run hl -- <cmd>` CLI (no direct SQL by Claude):
 - `/apply-help <post>`: answers for application forms (why this company, notice period, expected CTC, visa status) and a
   cover letter, from profile.md and email.yaml details.
@@ -180,7 +183,7 @@ In `.claude/skills/`, reading the DB **read-only** through a small `npm run hl -
 - `.claude/settings.json`: allow `npm run hl`, WebSearch, WebFetch; **deny** reading `server/.env` and `profile/**/*.pdf`.
 
 ### Phase 5 — Japan
-**039 Japan sources**
+**042 Japan sources**
 
 | Source | How it's read | Notes |
 |---|---|---|
@@ -189,7 +192,7 @@ In `.claude/skills/`, reading the DB **read-only** through a small `npm run hl -
 | SerpApi | add `gl=jp` queries | — |
 | ATS watchlist | add Tokyo companies found through Japan Dev / TokyoDev apply links | — |
 
-**040 Japan filters + ranking**
+**043 Japan filters + ranking**
 Per profile. The owner and the friend differ only in `japanese_level`:
 ```yaml
 countries: [japan, india]            # order = preference: Japan jobs rank above India jobs
@@ -208,7 +211,7 @@ india:
 - Jobs to approve gets Japan badges (日本語 level · visa · remote · salary).
 - Referral messages: an optional Japanese version for Japanese companies.
 
-**041 Japanese-format resume**
+**044 Japanese-format resume**
 Japanese companies usually ask for two documents:
 - **職務経歴書 (shokumu keirekisho, career history)**: free format, A4, 1–2 pages, in Japanese. Sections: 職務要約
   (summary), 職務経歴 (each company: period, role, 業務内容 work, 実績 results), 活かせる経験・知識・技術 (skills),
@@ -233,7 +236,7 @@ Japanese companies usually ask for two documents:
   and closing.
 
 ### Later phase (not in phases 1–5)
-**042 Hunter.io work emails for referral people** (decision 4)
+**045 Hunter.io work emails for referral people** (decision 4)
 - Free tier, 50 credits a month per account; signing up needs a work email.
 - Per company: 1 `domain-search`, then `email-finder` / `email-verifier` for at most 3 people. Results cached per
   company (shared across profiles).
@@ -255,38 +258,38 @@ Japanese companies usually ask for two documents:
 - Discord / multi-agent room from the reference.
 
 ## Data model (new migrations)
-030 changed the plan here: instead of a `profile_id` column on every table, **each profile has its own database**
+(Superseded by 036: there is one database, `data/hireloop.db`, and no `profile_id`.) 030 had changed the plan here: instead of a `profile_id` column on every table, **each profile has its own database**
 (`data/hireloop.db` for `default`, `data/profiles/<id>.db` for others), and work that doesn't depend on the person
 lives in `data/shared.db` (see `docs/030-profiles.md`). So the `profile_id` columns below aren't needed: tables marked
 "shared" go in `shared.db`, the rest in each profile's DB.
 ```
 shared.db  extract_cache (key, data, provider, model, created_at)    ← 030
 posts      + source values above, external_id, source_links(json)    ← 032
-prepare_queue     profile_id + post_id + role_index UNIQUE, steps(json), attempts, error    ← 035
-tailored_resumes  profile_id + post_id + role_index + kind UNIQUE,                         ← 036
-                  kind (resume_en|shokumu_ja|rirekisho_ja ← 041), choices(json), changes(json), gaps(json),
+prepare_queue     profile_id + post_id + role_index UNIQUE, steps(json), attempts, error    ← 038
+tailored_resumes  profile_id + post_id + role_index + kind UNIQUE,                         ← 039
+                  kind (resume_en|shokumu_ja|rirekisho_ja ← 044), choices(json), changes(json), gaps(json),
                   warnings(json), translation(json, ja only), pdf_path, pages, provider, model,
                   status (pending|ready|needs_review|failed), created_at
-drafts     + attachments(json: pdf paths)                            ← 036; kind gets 'referral' in 042
-companies  id, name, domain, research_md, researched_at, provider   ← 037 (shared)
+drafts     + attachments(json: pdf paths)                            ← 039; kind gets 'referral' in 045
+companies  id, name, domain, research_md, researched_at, provider   ← 040 (shared)
 people     id, company_id, name, title, profile_url, source_url, confirmed, found_at,  (shared)
-           email, email_status, hunter_confidence (empty until 042)  ← 037
-referrals  id, profile_id, person_id, post_id, note, message, lang, channel (linkedin; email in 042), draft_id,
-           status (drafted|sent|replied|referred|no_response), sent_at, updated_at   ← 037
+           email, email_status, hunter_confidence (empty until 045)  ← 040
+referrals  id, profile_id, person_id, post_id, note, message, lang, channel (linkedin; email in 045), draft_id,
+           status (drafted|sent|replied|referred|no_response), sent_at, updated_at   ← 040
 jobs       + country, japanese_level, visa_sponsorship, apply_from_abroad,
-             salary_min, salary_max, salary_currency                 ← 040
-hunter_usage  month, profile_id, credits_used                        ← 042
+             salary_min, salary_max, salary_currency                 ← 043
+hunter_usage  month, profile_id, credits_used                        ← 045
 ```
 
 ## Build order: 5 phases (each change its own doc + branch)
 | Phase | Change | Gives you |
 |---|---|---|
-| **1. Profiles + approve list** | 030 Profiles · 031 Jobs to approve (bulk, per profile) | You and your friend each approve jobs in one list |
-| **2. More sources** | 032 Server sources (ATS watchlist, SerpApi, dedupe, Fetch all) · 033 Extension capture (Naukri, Indeed, Wellfound, Instahyre) · 034 Full JD of approved job-site jobs (background tabs) | India and company-board jobs flowing in, with full descriptions |
-| **3. Claude + resume** | 035 Claude worker (per-profile Pro login, queue, limits, fallback) · 036 Tailored resume PDF, attached | Every approved job's email carries a tailored PDF |
-| **4. Referrals + skills** | 037 Research + referral people (LinkedIn links, copy-paste messages) · 038 Skills `/apply-help /reply /skill-gaps` | People to ask for referrals; help with forms and replies |
-| **5. Japan** | 039 Japan Dev + TokyoDev · 040 Japan filters + ranking · 041 Japanese resume (職務経歴書 + 履歴書) | Japan jobs, filtered for each of you, with Japanese documents |
-| Later | 042 Hunter.io referral emails | Referral asks sent by email after your approval |
+| **1. Profiles + approve list** | ~~030 Profiles~~ (removed in 036) · 031 Jobs to approve (bulk removed in 037) | You approve jobs in one list |
+| **2. More sources** | 032 Server sources (ATS watchlist, SerpApi, dedupe, Fetch all) · 033 Extension capture (Naukri, Indeed, Wellfound, Instahyre) · ~~034 background full JD~~ (removed in 036) | India and company-board jobs flowing in, with full descriptions |
+| **3. Claude + resume** | 038 Claude worker (Pro login, queue, limits, fallback) · 039 Tailored resume PDF, attached | Every approved job's email carries a tailored PDF |
+| **4. Referrals + skills** | 040 Research + referral people (LinkedIn links, copy-paste messages) · 041 Skills `/apply-help /reply /skill-gaps` | People to ask for referrals; help with forms and replies |
+| **5. Japan** | 042 Japan Dev + TokyoDev · 043 Japan filters + ranking · 044 Japanese resume (職務経歴書 + 履歴書) | Japan jobs, filtered for each of you, with Japanese documents |
+| Later | 045 Hunter.io referral emails | Referral asks sent by email after your approval |
 
 After Phase 3 the core flow works end to end (approve job → tailored PDF → approve email → sent). Phase 4 adds
 referrals, Phase 5 adds Japan.
@@ -331,4 +334,5 @@ referrals, Phase 5 adds Japan.
 None. Questions that come up while building go in each change's own doc.
 
 ## Status
-Plan agreed (decisions 1–11). **Phase 1 built** (2026-11-27): 030 Profiles (one database per profile, see that doc) and 031 Jobs to approve, on branch `HL-13`. Next: Phase 2, 032 server sources.
+Plan agreed (decisions 1–11). Built: 031 (approve list), 032–033 (sources), 035 (job details on Posts rows). 030 (profiles)
+and 034 (background full-JD reader) were built and then removed in 036; 037 (compact Posts rows) removed 031's bulk approve. Next: Phase 3, 038 Claude worker.
