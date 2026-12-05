@@ -1,4 +1,3 @@
-import { envVar } from "../lib/api";
 import type { HealthState } from "../lib/useHealth";
 
 function formatUptime(sec: number): string {
@@ -47,9 +46,9 @@ export function HealthCard({ state }: { state: HealthState }) {
             <span className="label">Gmail</span>
             <span className="value">
               {!h.send.configured
-                ? `not set up: add ${envVar("GMAIL_USER")} and ${envVar("GMAIL_APP_PASSWORD")} to server/.env, then restart`
+                ? `not set up: add GMAIL_USER and GMAIL_APP_PASSWORD to server/.env, then restart`
                 : !h.send.fromOk
-                  ? `${envVar("GMAIL_USER")} (${h.send.gmailUser}) must be the Email in profile.md (${h.send.profileEmail ?? "none"})`
+                  ? `GMAIL_USER (${h.send.gmailUser}) must be the Email in profile.md (${h.send.profileEmail ?? "none"})`
                   : `${h.send.gmailUser} · ${h.send.dryRun ? "dry run (emails go to you)" : "live"}${h.send.paused ? " · paused" : ""}`}
             </span>
           </li>

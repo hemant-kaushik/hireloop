@@ -8,7 +8,6 @@ import { toHtml, toPlainText } from "../lib/email-format.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
-import { currentProfileId, envName, listProfileIds, perProfile, withProfile } from "../profiles/index.js";
 import { contactFromProfile, loadProfile, type Preferences } from "../lib/profile.js";
 import { followupStop, getDraft, recontactReason, type DraftRow } from "../pipeline/drafts.js";
 import { createDueFollowups } from "../pipeline/followups.js";
@@ -41,8 +40,7 @@ const q = {
   stuck: db.prepare("SELECT id, post_id FROM drafts WHERE status = 'sending'"),
 };
 
-// Per profile (030): each person's queue has its own gap timer, busy flag and last error.
-const memOf = perProfile(() => ({ busy: false, nextAllowedAt: 0, lastError: null as string | null }));
+const mem = { busy: false, nextAllowedAt: 0, lastError: null as string | null };
 let timer: NodeJS.Timeout | null = null;
 
 // ---------- pause (kept in the DB so it survives restarts) ----------
@@ -61,7 +59,7 @@ export function pauseSending(reason: string | null = null, by: "owner" | "sender
 export function resumeSending(): Pause {
   const p = { paused: false, reason: null, at: Date.now() };
   q.setState.run("send_paused", JSON.stringify(p));
-  memOf().lastError = null;
+  mem.lastError = null;
   logEvent(null, "send_resumed", {});
   return p;
 }
@@ -79,11 +77,11 @@ function loadCtx(): Ctx {
 
 /** Why nothing would be sent right now (first reason only), or null if the next approved draft can go. */
 function blocker(ctx: Ctx | null, now: number, ctxError: string | null): string | null {
-  if (!gmailConfigured()) return `Gmail isn't set up: add ${envName("GMAIL_USER")} and ${envName("GMAIL_APP_PASSWORD")} to server/.env, then restart npm run dev.`;
+  if (!gmailConfigured()) return `Gmail isn't set up: add GMAIL_USER and GMAIL_APP_PASSWORD to server/.env, then restart npm run dev.`;
   if (!ctx) return `Profile not ready: ${ctxError}`;
   if (!ctx.profileEmail) return "profile.md has no Email in its Contact section.";
   if (config.gmail.user && ctx.profileEmail.toLowerCase() !== config.gmail.user.toLowerCase()) {
-    return `${envName("GMAIL_USER")} (${config.gmail.user}) is not the Email in profile.md (${ctx.profileEmail}). They must match.`;
+    return `GMAIL_USER (${config.gmail.user}) is not the Email in profile.md (${ctx.profileEmail}). They must match.`;
   }
   const pause = pauseState();
   if (pause.paused) return `Paused${pause.reason ? `: ${pause.reason}` : ""}.`;
@@ -93,7 +91,7 @@ function blocker(ctx: Ctx | null, now: number, ctxError: string | null): string 
   }
   const sent = (q.sentSince.get(startOfDay(ctx.win, now)) as { n: number }).n;
   if (sent >= ctx.prefs.send.daily_cap) return `Daily cap reached (${sent}/${ctx.prefs.send.daily_cap}); continues tomorrow.`;
-  if (now < memOf().nextAllowedAt) return `Next email at ${label(ctx.win, memOf().nextAllowedAt)} (gap between emails).`;
+  if (now < mem.nextAllowedAt) return `Next email at ${label(ctx.win, mem.nextAllowedAt)} (gap between emails).`;
   return null;
 }
 
@@ -121,9 +119,9 @@ export function sendStatus(now = Date.now()) {
     sentToday: ctx ? (q.sentSince.get(startOfDay(ctx.win, now)) as { n: number }).n : 0,
     cap: ctx?.prefs.send.daily_cap ?? 0,
     queued,
-    nextSendAt: memOf().nextAllowedAt > now ? memOf().nextAllowedAt : null,
+    nextSendAt: mem.nextAllowedAt > now ? mem.nextAllowedAt : null,
     blocker: queued ? blocker(ctx, now, err) : null,
-    lastError: memOf().lastError,
+    lastError: mem.lastError,
   };
 }
 
@@ -134,8 +132,8 @@ const randomGap = ([lo, hi]: [number, number]) => (lo + Math.random() * (hi - lo
 
 /** One step of the queue: sends at most one email. Returns what happened (for tests and logs). */
 export async function tick(now = Date.now()): Promise<string> {
-  if (memOf().busy) return "busy";
-  memOf().busy = true;
+  if (mem.busy) return "busy";
+  mem.busy = true;
   try {
     let ctx: Ctx | null = null;
     let err: string | null = null;
@@ -164,7 +162,7 @@ export async function tick(now = Date.now()): Promise<string> {
       } catch (e) {
         const msg = `Couldn't check Gmail for a reply before this follow-up; will try again in 5 min (${e instanceof Error ? e.message : String(e)})`.slice(0, 500);
         q.back.run(d.attempts, now + RETRY_MS, msg, now, d.id);
-        memOf().lastError = msg;
+        mem.lastError = msg;
         logEvent(d.post_id, "followup_held", { draft: d.id, error: msg });
         return "held";
       }
@@ -191,14 +189,14 @@ export async function tick(now = Date.now()): Promise<string> {
       q.done.run(dry ? "test_sent" : "sent", at, messageId, at, d.id);
       if (!dry) q.contact.run(d.to_email.toLowerCase(), at);
       logEvent(d.post_id, dry ? "email_test_sent" : "email_sent", { draft: d.id, to: mail.to, hr: d.to_email, message_id: messageId });
-      memOf().nextAllowedAt = at + randomGap(ctx.prefs.send.gap_seconds);
-      memOf().lastError = null;
+      mem.nextAllowedAt = at + randomGap(ctx.prefs.send.gap_seconds);
+      mem.lastError = null;
       return dry ? "test_sent" : "sent";
     } catch (e) {
       const se = classify(e);
       const attempts = d.attempts + 1;
       const at = now;
-      memOf().lastError = se.message;
+      mem.lastError = se.message;
       if (se.kind === "auth" || se.kind === "quota") {
         q.back.run(d.attempts, null, se.message, at, d.id); // not the draft's fault: don't count the attempt
         pauseSending(se.message, "sender");
@@ -211,13 +209,13 @@ export async function tick(now = Date.now()): Promise<string> {
       return `failed: ${se.kind}`;
     }
   } finally {
-    memOf().busy = false;
+    mem.busy = false;
   }
 }
 
 /** Sends one email to yourself to check the Gmail setup. Not tied to a draft; not counted toward the cap. */
 export async function sendTestEmail(): Promise<{ to: string; messageId: string }> {
-  if (!gmailConfigured()) throw new Error(`Gmail isn't set up: add ${envName("GMAIL_USER")} and ${envName("GMAIL_APP_PASSWORD")} to server/.env, then restart.`);
+  if (!gmailConfigured()) throw new Error(`Gmail isn't set up: add GMAIL_USER and GMAIL_APP_PASSWORD to server/.env, then restart.`);
   const ctx = loadCtx();
   try {
     const { messageId } = await transport().send({
@@ -245,63 +243,47 @@ export function recoverInterrupted(): number {
   return rows.length;
 }
 
-/** First time a profile's queue is seen: recover crashed sends and restore the gap after the last email. */
+/** At startup: recover crashed sends and restore the gap after the last email. */
 function initQueue(): void {
   recoverInterrupted();
   const last = (q.lastSent.get() as { at: number | null }).at;
   if (last) {
     try {
-      memOf().nextAllowedAt = last + loadProfile().preferences.send.gap_seconds[0] * 1000;
+      mem.nextAllowedAt = last + loadProfile().preferences.send.gap_seconds[0] * 1000;
     } catch {
       /* profile not ready: blocker() reports it */
     }
   }
 }
 
-/** Called once from index.ts. One timer walks every profile's queue (030); a profile added later joins on its next tick. */
+/** Called once from index.ts. */
 export function startSender(): void {
-  const seen = new Set<string>();
-  const each = (fn: () => void) => {
-    for (const id of listProfileIds()) {
-      withProfile(id, () => {
-        if (!seen.has(id)) {
-          seen.add(id);
-          initQueue();
-        }
-        fn();
-      });
-    }
-  };
-  each(() => {});
+  initQueue();
   if (timer) return;
   let lastFollowups = 0;
   timer = setInterval(() => {
-    const followups = Date.now() - lastFollowups > 10 * 60_000;
-    if (followups) lastFollowups = Date.now();
-    each(() => {
-      const who = listProfileIds().length > 1 ? `[send:${currentProfileId()}]` : "[send]";
-      if (followups) {
-        try {
-          const n = createDueFollowups(); // 016: free, no LLM
-          if (n) console.log(`${who} ${n} follow-up draft(s) ready to review`);
-        } catch (e) {
-          console.error(`${who} follow-ups`, e);
-        }
+    if (Date.now() - lastFollowups > 10 * 60_000) {
+      lastFollowups = Date.now();
+      try {
+        const n = createDueFollowups(); // 016: free, no LLM
+        if (n) console.log(`[send] ${n} follow-up draft(s) ready to review`);
+      } catch (e) {
+        console.error("[send] follow-ups", e);
       }
-      tick().then(
-        (r) => {
-          if (r === "sent" || r === "test_sent" || r.startsWith("failed") || r === "skipped") console.log(`${who} ${r}`);
-        },
-        (e) => console.error(`${who} tick error`, e),
-      );
-    });
+    }
+    tick().then(
+      (r) => {
+        if (r === "sent" || r === "test_sent" || r.startsWith("failed") || r === "skipped") console.log(`[send] ${r}`);
+      },
+      (e) => console.error("[send] tick error", e),
+    );
   }, TICK_MS);
   timer.unref();
 }
 
 /** For tests. */
 export function resetSenderForTest(): void {
-  memOf().nextAllowedAt = 0;
-  memOf().lastError = null;
-  memOf().busy = false;
+  mem.nextAllowedAt = 0;
+  mem.lastError = null;
+  mem.busy = false;
 }

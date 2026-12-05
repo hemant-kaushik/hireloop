@@ -1,21 +1,16 @@
 // 033 jobs the extension reads on Naukri, Indeed, Wellfound and Instahyre: the route's checks, the text it builds,
-// storing for every profile, a search snippet upgraded by the full description, and duplicates across sites.
+// storing, a search snippet upgraded by the full description, and duplicates across sites,
+// and deciding on the jobs that have no HR email (Apply manually, To approve).
 // Fake LLM only; the job data is made up.
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import path from "node:path";
 import { after, before, test } from "node:test";
 
-const { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } = await import("./helpers.ts");
+const { DUMMY_PREFS, cleanup, writeProfile } = await import("./helpers.ts");
 writeProfile({ ...DUMMY_PREFS, roles: ["node", "backend", "full stack"], locations: ["noida", "bangalore", "remote"] });
-mkdirSync(path.join(profileDir, "friend"), { recursive: true });
-writeFileSync(path.join(profileDir, "friend", "profile.md"), DUMMY_PROFILE.replace("# Test Candidate", "# Friend"));
-writeFileSync(path.join(profileDir, "friend", "preferences.yaml"), JSON.stringify({ ...DUMMY_PREFS, roles: ["node"], locations: ["noida"] }));
 
 const { createApp } = await import("../src/app.ts");
 const { db } = await import("../src/db/index.ts");
-const { withProfile } = await import("../src/profiles/index.ts");
 const { cleanSiteJob } = await import("../src/routes/ingest.ts");
 const { startProcessing, runState } = await import("../src/pipeline/process.ts");
 const { setProvidersForTest } = await import("../src/llm/gateway.ts");
@@ -50,17 +45,17 @@ async function send(jobs: unknown[]) {
   const res = await fetch(`${base}/api/ingest/jobs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jobs }) });
   return { status: res.status, body: (await res.json()) as Record<string, any> };
 }
-const row = (profile: string, urn: string) =>
-  withProfile(profile, () => db.prepare("SELECT id, status, parse_quality, text, posted_label, source, url, source_links, decision FROM posts WHERE urn = ?").get(urn)) as
+const row = (urn: string) =>
+  db.prepare("SELECT id, status, parse_quality, text, posted_label, source, url, source_links, decision FROM posts WHERE urn = ?").get(urn) as
     | { id: number; status: string; parse_quality: string; text: string; posted_label: string | null; source: string; url: string; source_links: string; decision: string | null }
     | undefined;
 async function processAll() {
-  for (const p of ["default", "friend"]) {
-    await withProfile(p, async () => {
-      startProcessing(100);
-      for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
-    });
-  }
+  startProcessing(100);
+  for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
+}
+async function call(method: string, url: string, body?: unknown) {
+  const res = await fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, body: (await res.json()) as Record<string, any> };
 }
 
 const CARD = {
@@ -99,22 +94,19 @@ test("text is built like the job boards': header lines, blank line, description;
   assert.equal(typeof today !== "string" && today.postedLabel, "now");
 });
 
-test("a search card is stored for every profile as a snippet; the job's own page upgrades it", async () => {
+test("a search card is stored as a snippet; the job's own page upgrades it", async () => {
   const r = await send([CARD]);
   assert.equal(r.body.inserted, 1);
-  assert.deepEqual(Object.keys(r.body.profiles), ["default", "friend"]);
-  for (const p of ["default", "friend"]) {
-    const x = row(p, CARD.key)!;
-    assert.deepEqual([x.source, x.parse_quality, x.status, x.posted_label], ["naukri", "truncated", "new", "21d"]);
-  }
+  const first = row(CARD.key)!;
+  assert.deepEqual([first.source, first.parse_quality, first.status, first.posted_label], ["naukri", "truncated", "new", "21d"]);
   // Processed from the snippet: no hiring-signal check for job sites, so it reaches the LLM and the rules.
   await processAll();
-  assert.equal(row("default", CARD.key)!.status, "no_email");
+  assert.equal(row(CARD.key)!.status, "no_email");
 
   // You open the job: same key, full description.
   const up = await send([{ ...CARD, partial: false, description: FULL_JD, postedText: null, postedAt: "2026-11-20" }]);
   assert.equal(up.body.updated, 1);
-  const x = row("default", CARD.key)!;
+  const x = row(CARD.key)!;
   assert.equal(x.parse_quality, "ok");
   assert.match(x.text, /PostgreSQL/);
   assert.equal(x.status, "new", "processed, undecided, no drafts → back to new so Process reads the full JD");
@@ -126,12 +118,12 @@ test("a job you already decided on keeps its decision and status when the full t
   const k = { ...CARD, key: "nk:200000000002", title: "Backend Developer", url: "https://www.naukri.com/job-listings-backend-developer-acme-labs-noida-200000000002" };
   await send([k]);
   await processAll();
-  withProfile("default", () => db.prepare("UPDATE posts SET decision = 'rejected' WHERE urn = ?").run(k.key));
-  const before = row("default", k.key)!.status;
+  db.prepare("UPDATE posts SET decision = 'rejected' WHERE urn = ?").run(k.key);
+  const before = row(k.key)!.status;
   await send([{ ...k, partial: false, description: FULL_JD }]);
-  const x = row("default", k.key)!;
+  const x = row(k.key)!;
   assert.deepEqual([x.status, x.decision, x.parse_quality], [before, "rejected", "ok"]);
-  const ev = withProfile("default", () => db.prepare("SELECT data FROM events WHERE type = 'ingest_updated' AND post_id = ?").get(x.id) as { data: string });
+  const ev = db.prepare("SELECT data FROM events WHERE type = 'ingest_updated' AND post_id = ?").get(x.id) as { data: string };
   assert.equal(JSON.parse(ev.data).reprocess, undefined);
 });
 
@@ -145,27 +137,28 @@ test("Instahyre's card and pop-up share a key; the same job on two sites is stor
   const r = await send([indeed]);
   assert.equal(r.body.inserted, 0);
   assert.equal(r.body.duplicates, 1);
-  assert.equal(row("default", indeed.key), undefined);
-  const links = JSON.parse(row("default", CARD.key)!.source_links).map((l: { source: string }) => l.source);
+  assert.equal(row(indeed.key), undefined);
+  const links = JSON.parse(row(CARD.key)!.source_links).map((l: { source: string }) => l.source);
   assert.deepEqual(links, ["naukri", "indeed"]);
 });
 
-// ---------- 034: full JD of approved job-site jobs ----------
+// ---------- jobs without an HR email: Apply manually, To approve (031) ----------
 
-const { pendingJd, jdFailed, JD_COOLDOWN_MS } = await import("../src/routes/ingest.ts");
-async function call(method: string, url: string, body?: unknown, profile?: string) {
-  const res = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(profile ? { "X-Profile": profile } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { status: res.status, body: (await res.json()) as Record<string, any> };
-}
+const manual = (n: number, title: string) => ({
+  ...CARD, key: `nk:30000000000${n}`, title,
+  url: `https://www.naukri.com/job-listings-acme-labs-noida-30000000000${n}`,
+});
 
-test("034 Accept works on Apply-manually jobs (no draft, no LLM call) and To approve lists them", async () => {
-  const k = { ...CARD, key: "nk:300000000001", title: "Node Backend Developer", url: "https://www.naukri.com/job-listings-node-backend-developer-acme-labs-noida-300000000001" };
+test("Accept works on Apply-manually jobs (no draft, no LLM call) and To approve lists them", async () => {
+  const k = manual(1, "Node Backend Developer");
   await send([k]);
   await processAll();
-  const id = row("default", k.key)!.id;
-  assert.equal(row("default", k.key)!.status, "no_email");
+  const id = row(k.key)!.id;
+  assert.equal(row(k.key)!.status, "no_email");
   const view = await call("GET", "/api/posts?status=to_approve");
   assert.ok(view.body.posts.some((p: { urn: string }) => p.urn === k.key), "an undecided Apply-manually job is in To approve");
+  const scores = view.body.posts.map((p: { job: { score: number } }) => p.job.score);
+  assert.deepEqual(scores, [...scores].sort((a, b) => b - a), "best score first");
 
   const calls = llmCalls;
   const r = await call("POST", `/api/posts/${id}/decision`, { decision: "accepted" });
@@ -173,51 +166,12 @@ test("034 Accept works on Apply-manually jobs (no draft, no LLM call) and To app
   assert.equal(r.body.draft, null);
   assert.match(r.body.note, /Apply manually/);
   assert.equal(llmCalls, calls, "nothing to draft: no LLM call");
-  assert.equal(row("default", k.key)!.decision, "accepted");
+  assert.equal(row(k.key)!.decision, "accepted");
   const tab = await call("GET", "/api/posts?status=no_email");
   assert.ok(tab.body.posts.some((p: { urn: string }) => p.urn === k.key), "it stays in Apply manually until you mark it applied");
-  // Bulk accept works on them too (the friend's copy fits them: Noida).
-  const fid = row("friend", k.key)!.id;
-  const bulk = await call("POST", "/api/posts/decisions", { ids: [fid], decision: "accepted" }, "friend");
-  assert.equal(bulk.body.results[0].done, 1);
-});
 
-test("034 pending full JD: accepted snippet-only jobs of one site, every profile, once per key; failures back off", async () => {
-  const NOW = Date.now();
-  const keys = (site: string, now = NOW) => pendingJd(site, 10, now).map((p) => p.key);
-  // nk:300000000001 is accepted (snippet) in both profiles → listed once. nk:200000000001 has its full JD already.
-  assert.deepEqual(keys("naukri"), ["nk:300000000001"]);
-  assert.match(pendingJd("naukri", 10, NOW)[0].url, /^https:\/\/www\.naukri\.com\/job-listings-/);
-  assert.deepEqual(keys("instahyre"), [], "Instahyre jobs have no page of their own");
-  assert.deepEqual(keys("monster"), []);
-  assert.deepEqual((await call("GET", "/api/ingest/jobs/pending-jd?site=naukri")).body.jobs.map((j: { key: string }) => j.key), ["nk:300000000001"]);
-
-  // A failed try: hidden for 30 minutes, then offered again; after 3 tries never again. Logged in each profile.
-  assert.equal(jdFailed("nk:300000000001", "timeout", NOW).attempts, 1);
-  assert.deepEqual(keys("naukri", NOW + 60_000), []);
-  assert.deepEqual(keys("naukri", NOW + JD_COOLDOWN_MS + 1), ["nk:300000000001"]);
-  jdFailed("nk:300000000001", "timeout", NOW + JD_COOLDOWN_MS + 2);
-  const third = await call("POST", "/api/ingest/jobs/jd-failed", { key: "nk:300000000001", reason: "login or captcha page" });
-  assert.equal(third.body.attempts, 3);
-  assert.deepEqual(keys("naukri", NOW + 10 * JD_COOLDOWN_MS), [], "gave up after 3 tries");
-  assert.equal((await call("POST", "/api/ingest/jobs/jd-failed", { key: "bad key", reason: "x" })).status, 400);
-  for (const p of ["default", "friend"]) {
-    const n = withProfile(p, () => (db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'jd_fetch_failed'").get() as { n: number }).n);
-    assert.equal(n, 3);
-  }
-});
-
-test("034 the full JD read in a background tab upgrades the accepted job and keeps the decision", async () => {
-  const k = { ...CARD, key: "nk:300000000002", title: "MERN Developer", url: "https://www.naukri.com/job-listings-mern-developer-acme-labs-noida-300000000002" };
-  await send([k]);
-  await processAll();
-  const id = row("default", k.key)!.id;
-  await call("POST", `/api/posts/${id}/decision`, { decision: "accepted" });
-  assert.deepEqual(pendingJd("naukri").map((p) => p.key), ["nk:300000000002"]);
-  await send([{ ...k, partial: false, description: FULL_JD, via: "jd_fetch" }]);
-  const x = row("default", k.key)!;
+  // Opening the job yourself brings the full description and keeps the decision.
+  await send([{ ...k, partial: false, description: FULL_JD }]);
+  const x = row(k.key)!;
   assert.deepEqual([x.parse_quality, x.decision, x.status], ["ok", "accepted", "no_email"]);
-  const ev = withProfile("default", () => db.prepare("SELECT data FROM events WHERE type = 'ingest_updated' AND post_id = ?").get(id) as { data: string });
-  assert.equal(JSON.parse(ev.data).via, "jd_fetch");
-  assert.deepEqual(pendingJd("naukri"), [], "nothing left to read");
 });

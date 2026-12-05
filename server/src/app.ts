@@ -5,7 +5,6 @@ import { healthRouter } from "./routes/health.js";
 import { ingestRouter } from "./routes/ingest.js";
 import { postsRouter } from "./routes/posts.js";
 import { processRouter } from "./routes/process.js";
-import { profileMiddleware, profilesRouter } from "./routes/profiles.js";
 import { profileRouter } from "./routes/profile.js";
 import { repliesRouter } from "./routes/replies.js";
 import { searchRouter } from "./routes/search.js";
@@ -39,9 +38,7 @@ export function createApp() {
     res.status(403).json({ ok: false, error: `Origin not allowed: ${req.headers.origin}` });
   });
   app.use(express.json({ limit: "2mb" })); // post batches from the extension
-  app.use("/api", profileMiddleware); // 030: X-Profile → which job seeker this request is for
 
-  app.use("/api/profiles", profilesRouter);
   app.use("/api/health", healthRouter);
   app.use("/api/profile", profileRouter);
   app.use("/api/ingest", ingestRouter);

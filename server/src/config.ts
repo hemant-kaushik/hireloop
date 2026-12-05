@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { currentProfileId, profileDirFor, profileEnv } from "./profiles/index.js";
 
 // server/src/config.ts → project root is two levels up (works from dist/ too).
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -23,21 +22,17 @@ function resolveFromRoot(p: string): string {
 
 export const config = {
   port: Number(process.env.PORT ?? 3001),
-  dbPath: resolveFromRoot(process.env.DB_PATH ?? "data/hireloop.db"), // the `default` profile's DB (030)
-  profileRoot: resolveFromRoot(process.env.PROFILE_DIR ?? "profile"), // tests point this at dummy files
-  /** The current profile's folder (030): profile/ for `default`, profile/<id>/ otherwise. */
-  get profileDir(): string {
-    return profileDirFor(currentProfileId());
-  },
+  dbPath: resolveFromRoot(process.env.DB_PATH ?? "data/hireloop.db"),
+  profileDir: resolveFromRoot(process.env.PROFILE_DIR ?? "profile"), // tests point this at dummy files
   envFileLoaded: existsSync(envFile),
-  /** The current profile's Gmail (030): GMAIL_USER, or GMAIL_USER__<ID> for profile <id>. Never another profile's. */
+  /** Read on each use, so a test can change the env. */
   get gmail(): { user: string; appPassword: string } {
     return {
-      user: profileEnv("GMAIL_USER").trim(),
-      appPassword: profileEnv("GMAIL_APP_PASSWORD").replace(/\s+/g, ""), // Google shows it in groups of 4
+      user: (process.env.GMAIL_USER ?? "").trim(),
+      appPassword: (process.env.GMAIL_APP_PASSWORD ?? "").replace(/\s+/g, ""), // Google shows it in groups of 4
     };
   },
-  // 032: Google Jobs through SerpApi (optional). Shared by every profile. The free plan has 250 searches a month.
+  // 032: Google Jobs through SerpApi (optional). The free plan has 250 searches a month.
   sources: {
     serpapiKey: (process.env.SERPAPI_KEY ?? "").trim(),
     serpapiMonthlyCap: num("SERPAPI_MONTHLY_CAP", 200),

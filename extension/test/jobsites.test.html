@@ -120,14 +120,6 @@
       j = r.jobs[0];
       check("instahyre: 'Company - Title' split, experience, skills, description", j && j.company === "Test Co" && j.title === "Node.js Developer" && j.location === "Bangalore" && j.experience === "3-4 Years" && j.skills.join() === "Express,Node" && /- Design and maintain APIs\./.test(j.description) && !/^Job Description/.test(j.description), j);
 
-      // 034: login / captcha pages stop the background reading; job pages don't
-      const blocked = (html, url) => HL_JOBS.isBlocked(docOf(html), new URL(url));
-      check("blocked: Indeed's bot-detection login redirect", blocked("<form><input type=password></form>", "https://www.indeed.com/account/login?from=bot-detection-anonymous"));
-      check("blocked: Naukri login page", blocked("<div>Login</div>", "https://www.naukri.com/nlogin/login?URL=x"));
-      check("blocked: a captcha widget on a job page", blocked('<div class="g-recaptcha"></div>', "https://wellfound.com/jobs/1234-x"));
-      check("blocked: a Cloudflare challenge", blocked('<iframe src="https://challenges.cloudflare.com/x"></iframe>', "https://in.indeed.com/viewjob?jk=0e29499239c0b74b"));
-      check("not blocked: job pages and lists, even mentioning login", !blocked(PAGES.naukriSearch, "https://www.naukri.com/node-js-developer-jobs") && !blocked(PAGES.indeedSearch + "<p>login to apply</p>", "https://in.indeed.com/viewjob?jk=0e29499239c0b74b") && !blocked(PAGES.wellfoundJob, "https://wellfound.com/jobs/4878987-ai-engineer"));
-
       // Other sites are ignored
       r = HL_JOBS.parse(docOf(PAGES.naukriSearch), new URL("https://www.linkedin.com/feed/"));
       check("other sites: nothing read", r.site === null && r.jobs.length === 0, r);

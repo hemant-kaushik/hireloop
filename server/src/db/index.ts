@@ -1,30 +1,24 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
+import { config } from "../config.js";
 import { extractPhones } from "../lib/text.js";
-import { currentProfileId, dbPathFor, listProfileIds, sharedDbPath } from "../profiles/index.js";
-import { MIGRATIONS, SHARED_MIGRATIONS } from "./migrations.js";
+import { MIGRATIONS } from "./migrations.js";
 
-// 030: one SQLite file per profile. `db` keeps the node:sqlite API the code was written against (prepare / exec),
-// but every statement runs on the CURRENT profile's connection (see profiles/context.ts). Statements are prepared
-// lazily and cached per connection, so module-level `const q = { x: db.prepare(...) }` objects keep working.
+mkdirSync(path.dirname(config.dbPath), { recursive: true });
 
-function open(file: string): DatabaseSync {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const conn = new DatabaseSync(file);
-  conn.exec("PRAGMA journal_mode = WAL;");
-  conn.exec("PRAGMA foreign_keys = ON;");
-  conn.exec("PRAGMA busy_timeout = 5000;");
-  return conn;
-}
+export const db = new DatabaseSync(config.dbPath);
+db.exec("PRAGMA journal_mode = WAL;");
+db.exec("PRAGMA foreign_keys = ON;");
+db.exec("PRAGMA busy_timeout = 5000;");
 
 const versionOf = (conn: DatabaseSync): number => (conn.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
-function migrate(conn: DatabaseSync, migrations: string[], label: string): void {
+function migrate(conn: DatabaseSync, migrations: string[]): void {
   const current = versionOf(conn);
   if (current > migrations.length) {
     throw new Error(
-      `Database ${label} schema v${current} is newer than this code (v${migrations.length}). Update the code or use a different DB_PATH.`,
+      `Database schema v${current} is newer than this code (v${migrations.length}). Update the code or use a different DB_PATH.`,
     );
   }
   for (let v = current; v < migrations.length; v++) {
@@ -41,7 +35,7 @@ function migrate(conn: DatabaseSync, migrations: string[], label: string): void 
       }
       conn.exec(`PRAGMA user_version = ${v + 1}`);
       conn.exec("COMMIT");
-      console.log(`[db] ${label} migrated to v${v + 1}`);
+      console.log(`[db] migrated to v${v + 1}`);
     } catch (err) {
       conn.exec("ROLLBACK");
       throw err;
@@ -66,79 +60,36 @@ function backfillPhones(conn: DatabaseSync): void {
   }
 }
 
-const conns = new Map<string, DatabaseSync>();
-
-/** This profile's connection, opened (and migrated) on first use. */
-export function connFor(profile: string): DatabaseSync {
-  let c = conns.get(profile);
-  if (!c) {
-    c = open(dbPathFor(profile));
-    migrate(c, MIGRATIONS, profile);
-    backfillPhones(c);
-    conns.set(profile, c);
-  }
-  return c;
-}
-
-const current = (): DatabaseSync => connFor(currentProfileId());
-
-type Args = SQLInputValue[];
-
-/** A statement that prepares itself on whichever profile's connection runs it. */
-export class ProfileStatement {
-  private readonly cache = new WeakMap<DatabaseSync, StatementSync>();
-  constructor(readonly sql: string) {}
-  /** The prepared statement on a given connection (the current profile's by default). */
-  on(conn: DatabaseSync = current()): StatementSync {
-    let s = this.cache.get(conn);
-    if (!s) this.cache.set(conn, (s = conn.prepare(this.sql)));
-    return s;
-  }
-  run(...a: Args) {
-    return this.on().run(...a);
-  }
-  get(...a: Args) {
-    return this.on().get(...a);
-  }
-  all(...a: Args) {
-    return this.on().all(...a);
+/** 036: the job-source history lived in data/shared.db (removed with profiles). Copied once, when v13 creates the table. */
+function copySharedSourceRuns(conn: DatabaseSync): void {
+  const old = path.join(path.dirname(config.dbPath), "shared.db");
+  if (!existsSync(old)) return;
+  const cols = "run, at, trigger, source, target, found, kept, new_jobs, calls, error";
+  conn.prepare("ATTACH DATABASE ? AS old").run(old);
+  try {
+    if (conn.prepare("SELECT 1 FROM old.sqlite_master WHERE type = 'table' AND name = 'source_runs'").get()) {
+      const { changes } = conn.prepare(`INSERT INTO source_runs (${cols}) SELECT ${cols} FROM old.source_runs ORDER BY id`).run();
+      console.log(`[db] copied ${changes} job-source run(s) from shared.db`);
+    }
+  } finally {
+    conn.exec("DETACH DATABASE old");
   }
 }
 
-/** Sum of a `SELECT COUNT(*) AS n …` over every profile's DB (030: e.g. LLM calls today, since the API keys are shared). */
-export function countAllProfiles(stmt: ProfileStatement, ...a: Args): number {
-  return listProfileIds().reduce((sum, id) => sum + Number((stmt.on(connFor(id)).get(...a) as { n: number } | undefined)?.n ?? 0), 0);
-}
-
-export const db = {
-  prepare: (sql: string): ProfileStatement => new ProfileStatement(sql),
-  exec: (sql: string): void => current().exec(sql),
-};
-
-// ---- shared DB (030): work that doesn't depend on the person, e.g. the LLM extraction cache ----
-
-let shared: DatabaseSync | null = null;
-export function sharedDb(): DatabaseSync {
-  if (!shared) {
-    shared = open(sharedDbPath());
-    migrate(shared, SHARED_MIGRATIONS, "shared");
-  }
-  return shared;
-}
+const before = versionOf(db);
+migrate(db, MIGRATIONS);
+if (before < 13) copySharedSourceRuns(db);
+backfillPhones(db);
 
 export function schemaVersion(): number {
-  return versionOf(current());
+  return versionOf(db);
 }
 
-export function dbHealth(): { ok: boolean; schemaVersion: number; path: string; profile: string; error?: string } {
-  const profile = currentProfileId();
+export function dbHealth(): { ok: boolean; schemaVersion: number; path: string; error?: string } {
   try {
-    current().prepare("SELECT 1").get();
-    return { ok: true, schemaVersion: schemaVersion(), path: dbPathFor(profile), profile };
+    db.prepare("SELECT 1").get();
+    return { ok: true, schemaVersion: schemaVersion(), path: config.dbPath };
   } catch (err) {
-    return { ok: false, schemaVersion: -1, path: dbPathFor(profile), profile, error: String(err) };
+    return { ok: false, schemaVersion: -1, path: config.dbPath, error: String(err) };
   }
 }
-
-// The default profile's DB opens (and migrates) at startup, as before 030; others open on first use.
-connFor("default");

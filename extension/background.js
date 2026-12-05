@@ -184,101 +184,6 @@ function flushJobs() {
   });
 }
 
-// ---------- full JD of approved jobs, in background tabs (034) ----------
-// The driver (jobs-content.js in a visible site tab) asks for one job at a time. Here: open it in an inactive tab next
-// to that one, wait until its own content script delivers the job with the full description (or a login / captcha
-// page, or 25 s), close the tab, answer done / blocked / timeout. Tabs we opened are remembered in session storage,
-// so one left behind by a worker restart is closed.
-
-const JD_TIMEOUT_MS = 25_000;
-const jdWaits = new Map(); // tabId → { key, finish }
-
-async function jdApi(method, path, body) {
-  const res = await fetch(`${API}/api/ingest/jobs${path}`, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || json.ok === false) throw new Error(json.error || `Server error ${res.status}`);
-  return json;
-}
-
-async function rememberJdTab(tabId, on) {
-  const { jdOpenTabs = [] } = await chrome.storage.session.get("jdOpenTabs");
-  const next = on ? [...new Set([...jdOpenTabs, tabId])] : jdOpenTabs.filter((t) => t !== tabId);
-  await chrome.storage.session.set({ jdOpenTabs: next });
-}
-
-function openJdTab(msg, sender) {
-  return new Promise(async (resolve) => {
-    let tab;
-    try {
-      const url = new URL(msg.url);
-      if (url.protocol !== "https:") throw new Error("not an https link");
-      tab = await chrome.tabs.create({ url: url.toString(), active: false, ...(sender.tab ? { openerTabId: sender.tab.id, index: sender.tab.index + 1 } : {}) });
-    } catch (err) {
-      resolve({ ok: false, result: "error", error: err.message });
-      return;
-    }
-    await rememberJdTab(tab.id, true);
-    const finish = async (result) => {
-      const w = jdWaits.get(tab.id);
-      if (!w) return;
-      jdWaits.delete(tab.id);
-      clearTimeout(w.timer);
-      await chrome.tabs.remove(tab.id).catch(() => {});
-      await rememberJdTab(tab.id, false);
-      resolve({ ok: true, result });
-    };
-    jdWaits.set(tab.id, { key: msg.key, finish, timer: setTimeout(() => finish("timeout"), JD_TIMEOUT_MS) });
-  });
-}
-
-/** Jobs captured in one of our background tabs are tagged, and finish the wait once the job arrives in full. */
-function onJdTabJobs(tabId, jobs) {
-  const w = jdWaits.get(tabId);
-  if (!w) return jobs;
-  const tagged = jobs.map((j) => ({ ...j, via: "jd_fetch" }));
-  if (tagged.some((j) => j.key === w.key && !j.partial)) setTimeout(() => w.finish("done"), 500); // after it's queued
-  return tagged;
-}
-
-chrome.tabs.onRemoved.addListener((tabId) => {
-  const w = jdWaits.get(tabId);
-  if (w) w.finish("closed"); // you closed it yourself
-});
-
-// A worker restart loses jdWaits: close tabs we opened and no longer watch.
-(async () => {
-  const { jdOpenTabs = [] } = await chrome.storage.session.get("jdOpenTabs");
-  for (const t of jdOpenTabs) if (!jdWaits.has(t)) await chrome.tabs.remove(t).catch(() => {});
-  await chrome.storage.session.set({ jdOpenTabs: [] });
-})();
-
-function onJdMessage(msg, sender, sendResponse) {
-  const reply = (p) => {
-    p.then(sendResponse, (err) => sendResponse({ ok: false, error: err.message }));
-    return true;
-  };
-  switch (msg.type) {
-    case "hl:jd:pending":
-      return reply(jdApi("GET", `/pending-jd?site=${encodeURIComponent(msg.site || "")}`));
-    case "hl:jd:open":
-      return reply(openJdTab(msg, sender));
-    case "hl:jd:failed":
-      return reply(jdApi("POST", "/jd-failed", { key: msg.key, reason: msg.reason }));
-    case "hl:jd:blocked": {
-      const w = sender.tab && jdWaits.get(sender.tab.id);
-      if (w) w.finish("blocked");
-      return false;
-    }
-    default:
-      return false;
-  }
-}
-
 // ---------- auto search runner (027) ----------
 // The server decides whether a run may start (limits, active hours, halt lock) and which queries it gets.
 // runner.js (in the LinkedIn tab) does the waiting and scrolling and reports back through here.
@@ -401,10 +306,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     enqueue(msg.posts).then(flush);
     return; // no response needed
   }
-  if (msg.type.startsWith("hl:jd:")) return onJdMessage(msg, sender, sendResponse); // 034
   if (msg.type === "hl:jobs" && Array.isArray(msg.jobs)) {
-    const jobs = sender.tab ? onJdTabJobs(sender.tab.id, msg.jobs) : msg.jobs; // 034: from one of our background tabs?
-    enqueueJobs(jobs).then(flushJobs); // 033
+    enqueueJobs(msg.jobs).then(flushJobs); // 033
     return;
   }
   if (msg.type === "hl:flush") {

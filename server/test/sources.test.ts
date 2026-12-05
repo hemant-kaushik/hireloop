@@ -1,8 +1,8 @@
-// 032 server job sources: Greenhouse / Lever / Ashby / SerpApi parsers, the title gate, storing for every profile,
+// 032 server job sources: Greenhouse / Lever / Ashby / SerpApi parsers, the title gate, storing,
 // refetch and cross-source dedupe, the SerpApi monthly cap, the job-board pre-filter, the daily fetch time, the API.
 // A fake fetch and a fake LLM only: nothing leaves this machine.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 process.env.SERPAPI_KEY = "test-serp-key";
 process.env.SERPAPI_MONTHLY_CAP = "3";
 
-const { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } = await import("./helpers.ts");
+const { DUMMY_PREFS, cleanup, profileDir, writeProfile } = await import("./helpers.ts");
 // The fetch tests use the real clock (the board readers date jobs from now); FIXED is a known 11:30 IST for the
 // daily-fetch-time checks.
 const NOW = Date.now();
@@ -19,7 +19,6 @@ const DAY = 86_400_000;
 
 const { createApp } = await import("../src/app.ts");
 const { db } = await import("../src/db/index.ts");
-const { withProfile } = await import("../src/profiles/index.ts");
 const { parseGreenhouse, parseLever, parseAshby, ageLabel } = await import("../src/sources/boards.ts");
 const { parseSerpapi, googleAge, splitQuery, stripTracking } = await import("../src/sources/serpapi.ts");
 const { htmlToText } = await import("../src/sources/html.ts");
@@ -188,17 +187,17 @@ after(() => {
   setProvidersForTest(null);
   cleanup();
 });
-async function call(method: string, url: string, body?: unknown, profile?: string) {
-  const res = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(profile ? { "X-Profile": profile } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function call(method: string, url: string, body?: unknown) {
+  const res = await fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, body: (await res.json()) as Record<string, any> };
 }
 
-const posts = (profile: string) =>
-  withProfile(profile, () => db.prepare("SELECT urn, source, author, url, job_url, posted_label, source_links, status FROM posts ORDER BY id").all()) as {
+const posts = () =>
+  db.prepare("SELECT urn, source, author, url, job_url, posted_label, source_links, status FROM posts ORDER BY id").all() as {
     urn: string; source: string; author: string; url: string; job_url: string; posted_label: string; source_links: string; status: string;
   }[];
 
-test("API: no sources yet → Fetch explains; settings write this profile's sources block", async () => {
+test("API: no sources yet → Fetch explains; settings write the sources block", async () => {
   writeProfile({ ...DUMMY_PREFS, roles: ["backend", "full stack", "node"], locations: ["bangalore", "remote", "pune", "hyderabad"] });
   const none = await call("POST", "/api/sources/fetch");
   assert.equal(none.status, 400);
@@ -214,14 +213,12 @@ test("API: no sources yet → Fetch explains; settings write this profile's sour
   assert.equal(st.body.fetchAt, "08:30");
 });
 
-test("fetch: every board, title gate, every profile, errors don't stop the others; refetch adds nothing", async () => {
-  // A second profile adds its own board and a Google Jobs search.
-  mkdirSync(path.join(profileDir, "friend"), { recursive: true });
-  writeFileSync(path.join(profileDir, "friend", "profile.md"), DUMMY_PROFILE.replace("# Test Candidate", "# Friend"));
-  writeFileSync(
-    path.join(profileDir, "friend", "preferences.yaml"),
-    JSON.stringify({ ...DUMMY_PREFS, roles: ["backend"], sources: { watchlist: ["ashby:initech"], serpapi_queries: ["node developer | India"] } }),
-  );
+test("fetch: every board, title gate, errors don't stop the others; refetch adds nothing", async () => {
+  // Add an Ashby board and a Google Jobs search.
+  writeProfile({
+    ...DUMMY_PREFS, roles: ["backend", "full stack", "node"], locations: ["bangalore", "remote", "pune", "hyderabad"],
+    sources: { watchlist: ["greenhouse:acme", "lever:globex", "ashby:initech"], serpapi_queries: ["node developer | India"] },
+  });
 
   const run = await fetchAll("manual", NOW);
   const by = Object.fromEntries(run.results.map((r) => [`${r.source}:${r.target}`, r]));
@@ -232,13 +229,12 @@ test("fetch: every board, title gate, every profile, errors don't stop the other
   assert.equal(by["serpapi:node developer | India"].calls, 1);
   assert.ok(calls.some((u) => u.includes("serpapi.com") && u.includes("location=India") && u.includes("api_key=test-serp-key")));
 
-  const mine = posts("default");
+  const mine = posts();
   assert.deepEqual(mine.map((p) => p.source).sort(), ["greenhouse", "lever", "serpapi"]);
   const acme = mine.find((p) => p.urn === "gh:acme:4011")!;
   assert.deepEqual([acme.author, acme.url, acme.posted_label], ["Acme", "https://boards.greenhouse.io/acme/jobs/4011", "3d"]);
   assert.deepEqual(JSON.parse(acme.source_links).map((l: { source: string }) => l.source), ["greenhouse", "serpapi"]);
-  assert.deepEqual(posts("friend").map((p) => p.urn), mine.map((p) => p.urn), "stored for every profile");
-  assert.equal(withProfile("friend", () => (db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'source_fetch_done'").get() as { n: number }).n), 4);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'source_fetch_done'").get() as { n: number }).n, 4);
 
   ashbyFails = false;
   const again = await fetchAll("manual", NOW + 60_000);
@@ -260,7 +256,7 @@ test("SerpApi: the monthly cap stops searches before the free quota runs out", a
 test("fetched jobs go through the normal pipeline: pre-filter, LLM extract, rules", async () => {
   startProcessing(100);
   for (let i = 0; i < 300 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));
-  const st = Object.fromEntries(posts("default").map((p) => [p.urn, p.status]));
+  const st = Object.fromEntries(posts().map((p) => [p.urn, p.status]));
   assert.equal(st["gh:acme:4011"], "no_email"); // fits; no HR email in a board posting → Apply manually with the link
   assert.equal(st["lv:globex:lv-1"], "no_email");
   const list = await call("GET", "/api/posts?status=no_email");

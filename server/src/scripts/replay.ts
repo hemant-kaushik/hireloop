@@ -10,10 +10,10 @@
 //   npm run replay -- --json       machine-readable output
 //   npm run replay -- --db <path>  another DB file
 
+import { config } from "../config.js";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { dbPathFor, profileFromArgs, withProfile } from "../profiles/index.js";
 import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile.js";
 import { PER_ROLE_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
 import { prefilter } from "../pipeline/prefilter.js";
@@ -212,13 +212,10 @@ export function formatReport(r: Report): string {
 
 function main() {
   const args = process.argv.slice(2);
-  const profile = profileFromArgs(args); // 030: --profile <id> reads that person's DB and preferences
-  withProfile(profile, () => {
-    const at = args.indexOf("--db");
-    const dbPath = at >= 0 && args[at + 1] ? path.resolve(args[at + 1]) : dbPathFor(profile);
-    const report = buildReport(dbPath, { all: args.includes("--all") });
-    console.log(args.includes("--json") ? JSON.stringify(report, null, 2) : formatReport(report));
-  });
+  const at = args.indexOf("--db");
+  const dbPath = at >= 0 && args[at + 1] ? path.resolve(args[at + 1]) : config.dbPath;
+  const report = buildReport(dbPath, { all: args.includes("--all") });
+  console.log(args.includes("--json") ? JSON.stringify(report, null, 2) : formatReport(report));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

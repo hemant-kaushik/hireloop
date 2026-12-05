@@ -321,12 +321,5 @@
     return { site, jobs: [...byKey.values()] };
   }
 
-  /** 034: a login wall, captcha or security check (by URL path or page structure, never by text). */
-  function isBlocked(doc = globalThis.document, loc = globalThis.location) {
-    const B = S.blocked;
-    if (B.paths.some((re) => re.test(loc.pathname))) return true;
-    return B.elements.some((sel) => !!doc.querySelector(sel));
-  }
-
-  globalThis.HL_JOBS = { parse, siteOf, jobPostings, textOf, fnv, isBlocked };
+  globalThis.HL_JOBS = { parse, siteOf, jobPostings, textOf, fnv };
 })();

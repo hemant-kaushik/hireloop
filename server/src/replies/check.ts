@@ -5,7 +5,6 @@
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
-import { perProfile } from "../profiles/index.js";
 import { openInbox, type Inbox, type InboxMessage } from "./inbox.js";
 
 const LOOKBACK_MS = 90 * 86_400_000;
@@ -115,12 +114,11 @@ export async function scanOne(draftId: number): Promise<{ found: Record<ReplyKin
   return result;
 }
 
-// One check at a time per profile (030): each person's Gmail is checked separately.
-const runningOf = perProfile(() => ({ on: false }));
-export const checkRunning = () => runningOf().on;
+// One check at a time.
+const running = { on: false };
+export const checkRunning = () => running.on;
 
 export async function checkReplies(now = Date.now()): Promise<CheckResult> {
-  const running = runningOf();
   if (running.on) throw Object.assign(new Error("A check is already running"), { status: 409 });
   running.on = true;
   const t0 = Date.now();

@@ -1,4 +1,4 @@
-// 032: job boards + Google Jobs. Status, Fetch now, and the `sources:` block of the current profile's preferences.
+// 032: job boards + Google Jobs. Status, Fetch now, and the `sources:` block of preferences.yaml.
 import { Router } from "express";
 import { parseDocument, Scalar, type YAMLSeq } from "yaml";
 import { loadPreferences, SOURCES_DEFAULTS } from "../lib/profile.js";
@@ -7,7 +7,7 @@ import { sourcesStatus, startFetch } from "../sources/index.js";
 
 export const sourcesRouter = Router();
 
-/** Merged config (every profile), last fetch per board / query, SerpApi usage; plus this profile's own block. */
+/** What will be fetched, the last fetch per board / query, SerpApi usage; plus the `sources:` block itself. */
 sourcesRouter.get("/status", (_req, res) => {
   let mine = null;
   try {
@@ -26,7 +26,7 @@ sourcesRouter.post("/fetch", (_req, res) => {
   res.json({ ok: true, started: true, targets: st.targets.length });
 });
 
-/** Writes this profile's `sources:` block (the rest of preferences.yaml and its comments are kept). */
+/** Writes the `sources:` block (the rest of preferences.yaml and its comments are kept). */
 sourcesRouter.put("/settings", (req, res) => {
   try {
     const v = (req.body as { sources?: unknown } | undefined)?.sources;

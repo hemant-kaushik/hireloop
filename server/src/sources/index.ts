@@ -1,25 +1,33 @@
-// 032: fetches every configured job board and Google Jobs query, keeps the jobs whose titles fit someone, and stores
-// them for every profile (like a capture from the extension). Fetching never calls an LLM: press Process afterwards.
-// One fetch at a time. Each board / query is a row in shared.db `source_runs`; each profile gets `source_fetch_done`.
+// 032: fetches every configured job board and Google Jobs query, keeps the jobs whose titles fit your roles, and stores
+// them like a capture from the extension. Fetching never calls an LLM: press Process afterwards.
+// One fetch at a time. Each board / query is a row in `source_runs` and a `source_fetch_done` event.
 
 import { randomUUID } from "node:crypto";
 import { config } from "../config.js";
-import { sharedDb } from "../db/index.js";
+import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
 import { hasTerm } from "../lib/match.js";
 import { loadPreferences, WATCH_RE, type Preferences } from "../lib/profile.js";
 import { ingestJobs } from "../routes/ingest.js";
-import { DEFAULT_PROFILE, listProfileIds, withProfile } from "../profiles/index.js";
 import { FETCH_BOARD } from "./boards.js";
 import { fetchSerpapi } from "./serpapi.js";
 import type { BoardSource, SourceJob } from "./types.js";
 
 export type Target = { source: BoardSource | "serpapi"; target: string };
-export type Merged = { targets: Target[]; keywords: string[]; fetchAt: string; timezone: string; profiles: string[]; problems: string[] };
+export type SourcesConfig = { targets: Target[]; keywords: string[]; fetchAt: string; timezone: string; problems: string[] };
 
-/** Every profile's `sources:` block combined (default's first). A profile whose preferences don't load is skipped. */
-export function mergedSources(): Merged {
-  const out: Merged = { targets: [], keywords: [], fetchAt: "", timezone: "Asia/Kolkata", profiles: [], problems: [] };
+/** The `sources:` block of preferences.yaml, duplicates dropped. If the file doesn't load, `problems` says why. */
+export function sourcesConfig(): SourcesConfig {
+  const out: SourcesConfig = { targets: [], keywords: [], fetchAt: "", timezone: "Asia/Kolkata", problems: [] };
+  let p: Preferences;
+  try {
+    p = loadPreferences();
+  } catch (err) {
+    out.problems.push(err instanceof Error ? err.message : String(err));
+    return out;
+  }
+  out.fetchAt = p.sources.fetch_at;
+  out.timezone = p.send.timezone;
   const seen = new Set<string>();
   const add = (t: Target) => {
     const k = `${t.source}:${t.target}`.toLowerCase();
@@ -28,31 +36,14 @@ export function mergedSources(): Merged {
       out.targets.push(t);
     }
   };
-  const roles: string[] = [];
-  const titleKeywords: string[] = [];
-  for (const id of listProfileIds()) {
-    let p: Preferences;
-    try {
-      p = withProfile(id, loadPreferences);
-    } catch (err) {
-      out.problems.push(`${id}: ${err instanceof Error ? err.message : String(err)}`);
-      continue;
-    }
-    out.profiles.push(id);
-    if (id === DEFAULT_PROFILE) {
-      out.fetchAt = p.sources.fetch_at;
-      out.timezone = p.send.timezone;
-    }
-    for (const w of p.sources.watchlist) {
-      const m = WATCH_RE.exec(w);
-      if (m) add({ source: m[1] as BoardSource, target: m[2] });
-    }
-    for (const q of p.sources.serpapi_queries) add({ source: "serpapi", target: q });
-    roles.push(...p.roles);
-    titleKeywords.push(...p.sources.title_keywords);
+  for (const w of p.sources.watchlist) {
+    const m = WATCH_RE.exec(w);
+    if (m) add({ source: m[1] as BoardSource, target: m[2] });
   }
-  // Title gate words: everyone's title_keywords if anyone set them, else everyone's roles.
-  out.keywords = [...new Set((titleKeywords.length ? titleKeywords : roles).map((k) => k.trim().toLowerCase()).filter(Boolean))];
+  for (const q of p.sources.serpapi_queries) add({ source: "serpapi", target: q });
+  // Title gate words: title_keywords if set, else your roles.
+  const words = p.sources.title_keywords.length ? p.sources.title_keywords : p.roles;
+  out.keywords = [...new Set(words.map((k) => k.trim().toLowerCase()).filter(Boolean))];
   return out;
 }
 
@@ -69,7 +60,7 @@ const monthStart = (now = Date.now()) => {
 };
 /** SerpApi searches made since the 1st of this month (by this HireLoop). */
 export const serpapiUsedThisMonth = (now = Date.now()): number =>
-  Number((sharedDb().prepare("SELECT COALESCE(SUM(calls), 0) AS n FROM source_runs WHERE source = 'serpapi' AND at >= ?").get(monthStart(now)) as { n: number }).n);
+  Number((db.prepare("SELECT COALESCE(SUM(calls), 0) AS n FROM source_runs WHERE source = 'serpapi' AND at >= ?").get(monthStart(now)) as { n: number }).n);
 
 async function fetchTarget(t: Target): Promise<{ jobs: SourceJob[]; calls: number }> {
   if (t.source !== "serpapi") return { jobs: (await FETCH_BOARD[t.source](t.target)).jobs, calls: 0 };
@@ -87,7 +78,7 @@ async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>): Prom
 /** Runs one fetch (waits for it). Returns the result per board / query. Throws 409 if a fetch is already running. */
 export async function fetchAll(trigger: "manual" | "daily" = "manual", now = Date.now()): Promise<FetchState> {
   if (state.running) throw Object.assign(new Error("A fetch is already running"), { status: 409 });
-  const cfg = mergedSources();
+  const cfg = sourcesConfig();
   Object.assign(state, { running: true, run: randomUUID().slice(0, 8), trigger, startedAt: now, finishedAt: null, results: [] });
   try {
     let serpBudget = Math.max(0, config.sources.serpapiMonthlyCap - serpapiUsedThisMonth(now));
@@ -106,17 +97,15 @@ export async function fetchAll(trigger: "manual" | "daily" = "manual", now = Dat
         r.found = jobs.length;
         const kept = jobs.filter((j) => titleFits(j.title, cfg.keywords));
         r.kept = kept.length;
-        for (const id of listProfileIds()) {
-          const res = withProfile(id, () => ingestJobs(kept));
-          if (id === DEFAULT_PROFILE) r.new_jobs = res.inserted;
-          withProfile(id, () => logEvent(null, "source_fetch_done", { run: state.run, trigger, source: t.source, target: t.target, found: r.found, kept: r.kept, new: res.inserted, also_seen: res.duplicates }));
-        }
+        const res = ingestJobs(kept);
+        r.new_jobs = res.inserted;
+        logEvent(null, "source_fetch_done", { run: state.run, trigger, source: t.source, target: t.target, found: r.found, kept: r.kept, new: res.inserted, also_seen: res.duplicates });
       } catch (err) {
         if (t.source === "serpapi" && !/monthly cap|isn't set/.test(String(err))) r.calls = 1; // a failed search may still count
         r.error = (err instanceof Error ? err.message : String(err)).slice(0, 500);
-        for (const id of listProfileIds()) withProfile(id, () => logEvent(null, "source_fetch_done", { run: state.run, trigger, source: t.source, target: t.target, error: r.error }));
+        logEvent(null, "source_fetch_done", { run: state.run, trigger, source: t.source, target: t.target, error: r.error });
       }
-      sharedDb()
+      db
         .prepare("INSERT INTO source_runs (run, at, trigger, source, target, found, kept, new_jobs, calls, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(state.run, now, trigger, r.source, r.target, r.found, r.kept, r.new_jobs, r.calls, r.error);
       state.results.push(r);
@@ -140,9 +129,9 @@ export function startFetch(trigger: "manual" | "daily" = "manual"): void {
 type RunRow = { run: string; at: number; trigger: string; source: string; target: string; found: number; kept: number; new_jobs: number; calls: number; error: string | null };
 
 export function sourcesStatus(now = Date.now()) {
-  const cfg = mergedSources();
-  const last = sharedDb().prepare("SELECT run FROM source_runs ORDER BY id DESC LIMIT 1").get() as { run: string } | undefined;
-  const lastRows = last ? (sharedDb().prepare("SELECT * FROM source_runs WHERE run = ? ORDER BY id").all(last.run) as RunRow[]) : [];
+  const cfg = sourcesConfig();
+  const last = db.prepare("SELECT run FROM source_runs ORDER BY id DESC LIMIT 1").get() as { run: string } | undefined;
+  const lastRows = last ? (db.prepare("SELECT * FROM source_runs WHERE run = ? ORDER BY id").all(last.run) as RunRow[]) : [];
   return {
     running: state.running,
     startedAt: state.startedAt,
@@ -179,9 +168,9 @@ export function startDailyFetch(): void {
   if (timer) return;
   const check = () => {
     try {
-      const cfg = mergedSources();
+      const cfg = sourcesConfig();
       if (!cfg.fetchAt || !cfg.targets.length || state.running) return;
-      const last = sharedDb().prepare("SELECT MAX(at) AS at FROM source_runs WHERE trigger = 'daily'").get() as { at: number | null };
+      const last = db.prepare("SELECT MAX(at) AS at FROM source_runs WHERE trigger = 'daily'").get() as { at: number | null };
       if (dailyDue(cfg.fetchAt, cfg.timezone, last.at)) startFetch("daily");
     } catch (err) {
       console.error("[sources] daily check", err);

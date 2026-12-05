@@ -2,11 +2,11 @@ import { Router } from "express";
 import { db } from "../db/index.js";
 import { eventsForPost, logEvent } from "../lib/events.js";
 import { LlmBudgetError } from "../llm/gateway.js";
+import { salaryFrom } from "../lib/salary.js";
 import { createDraft, DraftError, EMAILABLE, EMAILABLE_SQL, rejectDraft, setDecision, DRAFTABLE_SQL, type Decision } from "../pipeline/drafts.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { editNote, markApplied, notesFor, writeNote, type NoteRow } from "../pipeline/notes.js";
-import { refreshForDraft, reprocessOne, runState, startProcessing } from "../pipeline/process.js";
-import { currentProfileId, listProfileIds, profileExists, profileName, relProfileDir, withProfile } from "../profiles/index.js";
+import { refreshForDraft, reprocessOne, runState } from "../pipeline/process.js";
 import { LlmUnavailableError } from "../llm/gateway.js";
 
 type PostRow = Record<string, unknown> & { emails: string; phones: string | null };
@@ -58,43 +58,17 @@ function draftsFor(ids: number[]): Map<number, DraftRef[]> {
   return out;
 }
 
-/** 031: statuses that mean "this job fits that person" (Apply manually included: it fits, it just has no email). */
-const FITS = new Set([...EMAILABLE, "no_email"]);
-
-export type OtherFit = { profile: string; name: string; status: string | null; decision: string | null; fits: boolean };
-
-/**
- * 031: how these posts did in every OTHER profile, matched by the post's key (a capture is stored under the same key
- * in each profile). status null = that profile doesn't have the post (e.g. captured before it existed).
- */
-function fitsElsewhere(urns: string[]): Map<string, OtherFit[]> {
-  const out = new Map<string, OtherFit[]>();
-  const others = listProfileIds().filter((id) => id !== currentProfileId());
-  if (!urns.length || !others.length) return out;
-  for (const id of others) {
-    const rows = withProfile(id, () =>
-      db.prepare(`SELECT urn, status, decision FROM posts WHERE urn IN (${inList(urns)})`).all(...urns),
-    ) as { urn: string; status: string; decision: string | null }[];
-    const byUrn = new Map(rows.map((r) => [r.urn, r]));
-    const name = profileName(id);
-    for (const urn of urns) {
-      const r = byUrn.get(urn);
-      out.set(urn, [...(out.get(urn) ?? []), { profile: id, name, status: r?.status ?? null, decision: r?.decision ?? null, fits: !!r && FITS.has(r.status) }]);
-    }
-  }
-  return out;
-}
-
 const withDetails = (rows: PostRow[]) => {
   const ids = rows.map((r) => r.id as number);
   const jobs = jobsFor(ids);
   const flags = flagsFor(ids);
   const drafts = draftsFor(ids);
   const notes = notesFor(ids);
-  const others = fitsElsewhere(rows.map((r) => r.urn as string));
   return rows.map((r) => ({
-    ...toApi(r), job: jobs.get(r.id as number) ?? null, flag: flags.get(r.id as number) ?? null, drafts: drafts.get(r.id as number) ?? [],
-    note: noteApi(notes.get(r.id as number)), others: others.get(r.urn as string) ?? [],
+    ...toApi(r), job: jobs.get(r.id as number) ?? null,
+    // 035: not for job lists, where a number could belong to another role
+    salary: ((jobs.get(r.id as number)?.roles as unknown[] | undefined)?.length ?? 0) > 1 ? null : salaryFrom(String(r.text ?? "")), flag: flags.get(r.id as number) ?? null, drafts: drafts.get(r.id as number) ?? [],
+    note: noteApi(notes.get(r.id as number)),
   }));
 };
 
@@ -118,7 +92,7 @@ const DROPPED = ["filtered_out", "rejected_prefilter", "blocked", "not_job"];
  * to_approve = every job you can still approve (matched + phone + contract, undecided), best score first.
  */
 const VIEW_WHERE: Record<string, string> = {
-  // 034: Apply-manually jobs too (most job-site / job-board jobs have no HR email)
+  // Apply-manually jobs too (most job-site / job-board jobs have no HR email)
   to_approve: `((${OPEN} AND NOT ${EMAILED}) OR (status = 'no_email' AND NOT ${APPLIED})) AND decision IS NULL`,
 };
 const TAB_WHERE: Record<string, string> = {
@@ -199,7 +173,7 @@ postsRouter.get("/:id", (req, res) => {
 
 /** 025: why this post can't take this decision, or null. */
 function cannotDecide(status: string, decision: Decision | null): string | null {
-  // 034: Apply-manually jobs can be accepted too (nothing is drafted for them; a job-site one gets its full JD read)
+  // Apply-manually jobs can be accepted too (nothing is drafted for them)
   if (decision === "accepted" && ![...EMAILABLE, "no_email"].includes(status)) return `Only matched, phone, contract or Apply-manually posts can be accepted (this one is ${status.replace(/_/g, " ")})`;
   if (decision === "rejected" && ![...EMAILABLE, "no_email"].includes(status)) return `Nothing to reject: this post is ${status.replace(/_/g, " ")}`;
   return null;
@@ -213,102 +187,6 @@ function applyDecision(id: number, decision: Decision | null, why: string): numb
   for (const d of live) rejectDraft(d.id);
   return live.length;
 }
-
-/** Accepted posts still without an email draft, in the current profile. */
-const awaitingDraft = (): number =>
-  (db.prepare(`SELECT COUNT(*) AS n FROM posts p WHERE p.decision = 'accepted' AND ${DRAFTABLE_SQL("p")} AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id AND d.kind = 'email')`).get() as { n: number }).n;
-
-/** 031: after a bulk Accept, drafts are written by a background "drafts only" run (same as "Draft accepted posts"). */
-function startDrafting(): { started: boolean; note: string | null } {
-  const n = awaitingDraft();
-  if (!n) return { started: false, note: null };
-  const settings = checkEmailSettings();
-  if (!settings.settings) return { started: false, note: `${n} accepted post(s) wait for a draft: ${relProfileDir()}/email.yaml is ${settings.state}.` };
-  if (runState().running) return { started: false, note: `A run is in progress: use “Draft accepted posts” on Drafts when it's done (${n} waiting).` };
-  try {
-    startProcessing(500, { draftsOnly: true });
-    return { started: true, note: `Drafting ${n} email(s) in the background: they appear on Drafts as they're written.` };
-  } catch (err) {
-    return { started: false, note: `${n} accepted post(s) wait for a draft: ${err instanceof Error ? err.message : String(err)}` };
-  }
-}
-
-export const MAX_BULK = 200;
-
-type BulkResult = { profile: string; name: string; done: number; skipped: { id: number; reason: string }[]; drafting: boolean; note: string | null };
-
-/**
- * POST /api/posts/decisions { ids: number[], decision: "accepted" | "rejected" | null, also_for?: string[] } — 031.
- * Applies one decision to many posts at once. Accept doesn't wait for the drafts: a background run writes them.
- * also_for: the same decision in other profiles, for the same posts (matched by key), only where that profile can
- * take it (Accept only where the job fits them) and hasn't decided yet. Each profile drafts in its own run.
- */
-postsRouter.post("/decisions", (req, res) => {
-  const body = (req.body ?? {}) as { ids?: unknown; decision?: unknown; also_for?: unknown };
-  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : [];
-  if (!ids.length) return void res.status(400).json({ ok: false, error: "ids must be a list of post ids" });
-  if (ids.length > MAX_BULK) return void res.status(413).json({ ok: false, error: `At most ${MAX_BULK} posts at once` });
-  const raw = body.decision ?? null;
-  if (raw !== null && raw !== "accepted" && raw !== "rejected") return void res.status(400).json({ ok: false, error: "decision must be accepted, rejected or null" });
-  const decision = raw as Decision | null;
-  const me = currentProfileId();
-  const alsoFor = Array.isArray(body.also_for) ? [...new Set(body.also_for.map((x) => String(x).trim().toLowerCase()))].filter((x) => x !== me) : [];
-  if (alsoFor.length && decision === null) return void res.status(400).json({ ok: false, error: "also_for works with accepted or rejected, not undo" });
-  const unknown = alsoFor.filter((x) => !profileExists(x));
-  if (unknown.length) return void res.status(404).json({ ok: false, error: `Unknown profile(s): ${unknown.join(", ")}` });
-
-  // This profile: every listed post, each checked like a single decision.
-  const mine: BulkResult = { profile: me, name: profileName(me), done: 0, skipped: [], drafting: false, note: null };
-  const urns: string[] = [];
-  db.exec("BEGIN");
-  try {
-    for (const id of ids) {
-      const p = db.prepare("SELECT status, urn FROM posts WHERE id = ?").get(id) as { status: string; urn: string } | undefined;
-      if (!p) {
-        mine.skipped.push({ id, reason: "Post not found" });
-        continue;
-      }
-      const why = cannotDecide(p.status, decision);
-      if (why) {
-        mine.skipped.push({ id, reason: why });
-        continue;
-      }
-      applyDecision(id, decision, "you (bulk)");
-      urns.push(p.urn);
-      mine.done++;
-    }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
-  if (decision === "accepted") Object.assign(mine, (({ started, note }) => ({ drafting: started, note }))(startDrafting()));
-
-  // Other profiles: the same posts by key, only where they can take it and are still undecided (never overrides theirs).
-  const others: BulkResult[] = alsoFor.map((other) =>
-    withProfile(other, () => {
-      const r: BulkResult = { profile: other, name: profileName(other), done: 0, skipped: [], drafting: false, note: null };
-      for (const urn of urns) {
-        const p = db.prepare("SELECT id, status, decision FROM posts WHERE urn = ?").get(urn) as { id: number; status: string; decision: string | null } | undefined;
-        if (!p) continue; // that profile never got this post
-        if (p.decision !== null) {
-          r.skipped.push({ id: p.id, reason: `already ${p.decision} there` });
-          continue;
-        }
-        const why = cannotDecide(p.status, decision);
-        if (why) {
-          r.skipped.push({ id: p.id, reason: why });
-          continue;
-        }
-        applyDecision(p.id, decision, `${me} (bulk, for both)`);
-        r.done++;
-      }
-      if (decision === "accepted") Object.assign(r, (({ started, note }) => ({ drafting: started, note }))(startDrafting()));
-      return r;
-    }),
-  );
-  res.json({ ok: true, decision, results: [mine, ...others] });
-});
 
 const postStatus = (id: number) =>
   Number.isInteger(id) ? (db.prepare("SELECT status, reject_reason FROM posts WHERE id = ?").get(id) as { status: string; reject_reason: string | null } | undefined) : undefined;
@@ -353,7 +231,7 @@ postsRouter.post("/:id/decision", async (req, res) => {
   if (!needs) {
     const note =
       p.status === "phone" ? "Moved to 📱 Mobile: no email in this post, so call them."
-      : p.status === "no_email" ? "Accepted: apply through its link (Apply manually). A snippet-only Naukri / Indeed / Wellfound job gets its full JD read next time you're on that site."
+      : p.status === "no_email" ? "Accepted: apply through its link (Apply manually). For a snippet-only job, “Open to read full JD” gets the full description."
       : null;
     res.json({ ok: true, decision, draft: null, note });
     return;

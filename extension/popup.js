@@ -67,29 +67,6 @@ async function renderTab() {
 
 $("pause").addEventListener("change", (e) => chrome.storage.local.set({ paused: e.target.checked }));
 
-// ---------- 034: full JD of approved jobs (background tabs) ----------
-const JD_SITES = { naukri: "Naukri", indeed: "Indeed", wellfound: "Wellfound" };
-async function renderJd() {
-  const { jdFetch = true, jdDaily = {}, jdStopped = {} } = await chrome.storage.local.get(["jdFetch", "jdDaily", "jdStopped"]);
-  $("jdFetch").checked = jdFetch !== false;
-  const day = new Date().toLocaleDateString("en-CA");
-  const counts = jdDaily.date === day ? jdDaily.counts || {} : {};
-  const waiting = await Promise.all(
-    Object.keys(JD_SITES).map(async (s) => {
-      try {
-        const r = await fetch(`${API}/api/ingest/jobs/pending-jd?site=${s}`, { signal: AbortSignal.timeout(3000) }).then((x) => x.json());
-        return [s, (r.jobs || []).length];
-      } catch {
-        return [s, null];
-      }
-    }),
-  );
-  const today = Object.entries(JD_SITES).map(([s, n]) => `${n} ${counts[s] || 0}/30${jdStopped[s] === day ? " (stopped today: login/captcha)" : ""}`).join(" · ");
-  const wait = waiting.filter(([, n]) => n).map(([s, n]) => `${JD_SITES[s]} ${n >= 10 ? "10+" : n}`).join(", ");
-  $("jdLine").textContent = `Today: ${today}.${wait ? ` Waiting for their full JD: ${wait}. Open that site to read them.` : ""}`;
-}
-$("jdFetch").addEventListener("change", (e) => chrome.storage.local.set({ jdFetch: e.target.checked }));
-
 $("flush").addEventListener("click", async () => {
   const btn = $("flush");
   btn.disabled = true;
@@ -225,8 +202,6 @@ chrome.storage.onChanged.addListener((_c, area) => {
 checkServer();
 renderStats();
 renderTab();
-renderJd(); // 034
-setInterval(renderJd, 10000);
 loadSearchStatus();
 setInterval(() => {
   checkServer();

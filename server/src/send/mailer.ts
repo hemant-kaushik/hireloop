@@ -3,7 +3,6 @@
 import { createHash } from "node:crypto";
 import nodemailer from "nodemailer";
 import { config } from "../config.js";
-import { envName } from "../profiles/index.js";
 
 /** `html` (021): the same message with **bold** and links formatted; `text` is the plain-text part. */
 export type OutMail = { from: string; to: string; subject: string; text: string; html?: string; inReplyTo?: string; references?: string };
@@ -24,8 +23,8 @@ export function setTransportForTest(t: Transport | null): void {
 
 export const gmailConfigured = (): boolean => !!override || (!!config.gmail.user && !!config.gmail.appPassword);
 
-// One transport per Gmail login (030: each profile sends from its own account). Keyed by a hash, so a changed
-// password gets a new transport and the password itself isn't kept as a map key.
+// One transport per Gmail login. Keyed by a hash, so a changed password gets a new transport and the password itself
+// isn't kept as a map key.
 const cache = new Map<string, Transport>();
 export function transport(): Transport {
   if (override) return override;
@@ -63,7 +62,7 @@ export function classify(err: unknown): SendError {
   const e = err as { code?: string; responseCode?: number; message?: string; response?: string };
   const msg = String(e?.response || e?.message || err).replace(/\s+/g, " ").slice(0, 300);
   if (e?.code === "EAUTH" || e?.responseCode === 535 || e?.responseCode === 534) {
-    return new SendError("auth", `Gmail rejected the login: check ${envName("GMAIL_USER")} and ${envName("GMAIL_APP_PASSWORD")} in server/.env (${msg})`);
+    return new SendError("auth", `Gmail rejected the login: check GMAIL_USER and GMAIL_APP_PASSWORD in server/.env (${msg})`);
   }
   if (/5\.4\.5|sending limit|quota/i.test(msg)) return new SendError("quota", `Gmail's daily sending limit was reached (${msg})`);
   if (typeof e?.responseCode === "number" && e.responseCode >= 500) return new SendError("permanent", msg);

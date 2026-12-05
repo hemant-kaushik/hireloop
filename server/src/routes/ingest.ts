@@ -2,10 +2,8 @@
 // this only stores and dedupes, it never calls an LLM.
 
 import { Router } from "express";
-import { db, sharedDb } from "../db/index.js";
+import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
-import { currentProfileId, listProfileIds, withProfile } from "../profiles/index.js";
-import { requestedProfile } from "./profiles.js";
 import { SOURCE_NAMES, type SiteSource, type SourceJob } from "../sources/types.js";
 import { ageLabel, jobText } from "../sources/boards.js";
 import { googleAge } from "../sources/serpapi.js";
@@ -254,13 +252,13 @@ function upgradeText(id: number, j: SourceJob, text: string): boolean {
   if (reopen) qj.reopen.run(id);
   logEvent(id, "ingest_updated", {
     source: j.source, key: j.key, oldLength: cur.text.length, newLength: text.length,
-    ...(j.via ? { via: j.via } : {}), ...(reopen ? { reprocess: true, was: cur.status } : {}),
+    ...(reopen ? { reprocess: true, was: cur.status } : {}),
   });
   return true;
 }
 
 /**
- * Stores fetched jobs (032) in the current profile. Same key → already stored (seen). Same company + title + city
+ * Stores fetched jobs (032). Same key → already stored (seen). Same company + title + city
  * from another source → its link is added to the stored post (seen), not a second row. Exported for tests.
  */
 export function ingestJobs(jobs: SourceJob[]): IngestResult {
@@ -351,7 +349,6 @@ export function cleanSiteJob(raw: unknown): SourceJob | string {
     publishedAt: Number.isFinite(postedAt) ? postedAt : null,
     postedLabel: Number.isFinite(postedAt) ? ageLabel(postedAt) : googleAge(postedText),
     partial: o.partial === true,
-    ...(o.via === "jd_fetch" ? { via: "jd_fetch" as const } : {}),
     text: jobText({
       title, company, location, applyUrl: url, description,
       details: [experience ? `Experience: ${experience}` : null, salary ? `Salary: ${salary}` : null, skills.length ? `Skills: ${skills.join(", ")}` : null],
@@ -359,8 +356,8 @@ export function cleanSiteJob(raw: unknown): SourceJob | string {
   };
 }
 
-/** Stores extension jobs in every profile (like a capture). Exported for tests. */
-export function ingestSiteJobs(rawJobs: unknown[]): IngestResult & { profiles?: Record<string, IngestResult> } {
+/** Stores extension jobs. Exported for tests. */
+export function ingestSiteJobs(rawJobs: unknown[]): IngestResult {
   const jobs: SourceJob[] = [];
   const errors: string[] = [];
   for (const raw of rawJobs) {
@@ -368,84 +365,10 @@ export function ingestSiteJobs(rawJobs: unknown[]): IngestResult & { profiles?: 
     if (typeof j === "string") errors.push(j);
     else jobs.push(j);
   }
-  const ids = listProfileIds();
-  const byProfile: Record<string, IngestResult> = {};
-  for (const id of ids) byProfile[id] = withProfile(id, () => ingestJobs(jobs));
-  const first = byProfile[ids[0]];
-  return { ...first, received: rawJobs.length, invalid: errors.length, errors: errors.slice(0, 10), ...(ids.length > 1 ? { profiles: byProfile } : {}) };
+  return { ...ingestJobs(jobs), received: rawJobs.length, invalid: errors.length, errors: errors.slice(0, 10) };
 }
 
 export const ingestRouter = Router();
-
-// ---------- 034: full JD for approved job-site jobs (read by the extension while you're on that site) ----------
-
-/** Sites whose jobs have their own page the extension can read (Instahyre's open in a pop-up: none). */
-export const JD_FETCH_SITES = ["naukri", "indeed", "wellfound"] as const;
-export const JD_MAX_ATTEMPTS = 3;
-export const JD_COOLDOWN_MS = 30 * 60_000;
-
-export type PendingJd = { key: string; url: string; title: string; company: string };
-
-/**
- * Approved (accepted), snippet-only jobs of one site, from every profile, one entry per key. Jobs tried
- * JD_MAX_ATTEMPTS times, or tried in the last JD_COOLDOWN_MS, are left out.
- */
-export function pendingJd(site: string, limit = 10, now = Date.now()): PendingJd[] {
-  if (!(JD_FETCH_SITES as readonly string[]).includes(site)) return [];
-  const tries = new Map(
-    (sharedDb().prepare("SELECT key, attempts, last_at FROM jd_fetch").all() as { key: string; attempts: number; last_at: number }[]).map((t) => [t.key, t]),
-  );
-  const out = new Map<string, PendingJd>();
-  for (const id of listProfileIds()) {
-    const rows = withProfile(id, () =>
-      db.prepare(
-        `SELECT urn AS key, url, author AS company, text FROM posts
-         WHERE source = ? AND decision = 'accepted' AND parse_quality = 'truncated' AND url IS NOT NULL ORDER BY decided_at`,
-      ).all(site),
-    ) as { key: string; url: string; company: string; text: string }[];
-    for (const r of rows) {
-      const t = tries.get(r.key);
-      if (out.has(r.key) || (t && (t.attempts >= JD_MAX_ATTEMPTS || now - t.last_at < JD_COOLDOWN_MS))) continue;
-      out.set(r.key, { key: r.key, url: r.url, company: r.company, title: r.text.split("\n")[0] });
-    }
-  }
-  return [...out.values()].slice(0, limit);
-}
-
-/** A failed try: counted (after JD_MAX_ATTEMPTS the job is no longer offered) and logged in each profile that has it. */
-export function jdFailed(keyRaw: unknown, reasonRaw: unknown, now = Date.now()): { attempts: number } {
-  const key = str(keyRaw, 40);
-  if (!key || !Object.values(SITES).some((s) => s.key.test(key))) throw Object.assign(new Error("bad key"), { status: 400 });
-  const reason = (str(reasonRaw, 300) ?? "unknown").slice(0, 300);
-  sharedDb()
-    .prepare(
-      `INSERT INTO jd_fetch (key, attempts, last_at, last_error) VALUES (?, 1, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET attempts = attempts + 1, last_at = excluded.last_at, last_error = excluded.last_error`,
-    )
-    .run(key, now, reason);
-  const { attempts } = sharedDb().prepare("SELECT attempts FROM jd_fetch WHERE key = ?").get(key) as { attempts: number };
-  for (const id of listProfileIds()) {
-    withProfile(id, () => {
-      const p = qj.byKey.get(key) as { id: number } | undefined;
-      if (p) logEvent(p.id, "jd_fetch_failed", { key, reason, attempts, gave_up: attempts >= JD_MAX_ATTEMPTS });
-    });
-  }
-  return { attempts };
-}
-
-ingestRouter.get("/jobs/pending-jd", (req, res) => {
-  const site = typeof req.query.site === "string" ? req.query.site : "";
-  res.json({ ok: true, site, jobs: pendingJd(site) });
-});
-
-ingestRouter.post("/jobs/jd-failed", (req, res) => {
-  try {
-    const b = (req.body ?? {}) as { key?: unknown; reason?: unknown };
-    res.json({ ok: true, ...jdFailed(b.key, b.reason) });
-  } catch (err) {
-    res.status((err as { status?: number }).status ?? 400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
-  }
-});
 
 ingestRouter.post("/jobs", (req, res) => {
   const jobs = (req.body as { jobs?: unknown })?.jobs;
@@ -468,19 +391,9 @@ ingestRouter.post("/", (req, res) => {
     res.status(413).json({ ok: false, error: `At most ${MAX_BATCH} posts per request` });
     return;
   }
-  // 030: the extension sends no X-Profile, so a capture is stored for every profile (each filters it its own way).
-  // A request that names a profile stores it there only.
-  const ids = requestedProfile(req) ? [currentProfileId()] : listProfileIds();
-  const byProfile: Record<string, IngestResult> = {};
-  for (const id of ids) {
-    const result = withProfile(id, () => ingestPosts(posts as IncomingPost[]));
-    byProfile[id] = result;
-    if (result.inserted || result.updated || result.duplicates || result.invalid) {
-      console.log(
-        `[ingest${ids.length > 1 ? `:${id}` : ""}] ${result.received} received · ${result.inserted} new · ${result.updated} updated · ${result.duplicates} dup · ${result.seen} seen · ${result.invalid} invalid`,
-      );
-    }
+  const r = ingestPosts(posts as IncomingPost[]);
+  if (r.inserted || r.updated || r.duplicates || r.invalid) {
+    console.log(`[ingest] ${r.received} received · ${r.inserted} new · ${r.updated} updated · ${r.duplicates} dup · ${r.seen} seen · ${r.invalid} invalid`);
   }
-  // The counts the extension shows are the first profile's (`default` for the extension); every profile's are in `profiles`.
-  res.json({ ok: true, ...byProfile[ids[0]], ...(ids.length > 1 ? { profiles: byProfile } : {}) });
+  res.json({ ok: true, ...r });
 });

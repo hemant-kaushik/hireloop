@@ -29,25 +29,17 @@ On first run, the UI opens a **setup wizard**: LLM keys → profile → preferen
 - The **Setup** page lets you edit `profile.md` and `email.yaml` as text, and `preferences.yaml` as a form. Changes are checked as you type, and the last 10 versions are kept in `profile/.backups/`.
 - API keys and the Gmail app password are **never typed in the browser**. They stay in `server/.env`; the wizard shows the lines to add and has free **Test** buttons.
 
-## Two job seekers, one HireLoop (030)
-- **Setup → Profiles → Add profile** creates `profile/<id>/` for a second person. The setup wizard then runs for that profile.
-- Switch profiles at the top of the side menu. Each profile has its own files, database (`data/profiles/<id>.db`), filters, Accept / Reject, drafts, send limits and Gmail (`GMAIL_USER__<ID>` / `GMAIL_APP_PASSWORD__<ID>` in `server/.env`, never another profile's).
-- The extension's captures go to **every** profile; each one filters them with its own preferences. With two profiles, the LLM extraction of a post is cached in `data/shared.db`, so the second profile pays no extra call. The LLM daily budget counts both.
-- The auto search runner is one per browser: its limits come from the default profile, and each run searches every profile's queries.
-- Scripts: `npm run replay -- --profile <id>` and `npm run db:reset -- --profile <id>`.
-- Separate copies on separate laptops also work: a copy with only the default profile behaves exactly as before.
-- **Posts → To approve** (031): every job you can still approve, best score first. Tick several and Approve / Reject them at once (emails are drafted in the background). Each row shows whether the job also fits the other profile; tick "Also approve for …" to accept it in their profile too (only where it fits them and they haven't decided; rejections are never copied).
-
 ## Job boards and Google Jobs (032)
 - **Setup → Job sources**: company job boards as `board:slug` (Greenhouse, Lever, Ashby; public APIs, no key), and optional Google Jobs searches (needs `SERPAPI_KEY` in `server/.env`; free plan 250 searches a month, capped by `SERPAPI_MONTHLY_CAP`, default 200).
 - **Posts → Fetch jobs now** (or a daily `sources.fetch_at`) reads them all; nothing is sent to an LLM until you press **Process**. A job's title must match one of your `roles` (or `sources.title_keywords`) to be kept.
-- Jobs are stored for every profile and filtered like posts. The same job found in two sources is stored once, with links to both. Most have no HR email, so they land in **Apply manually** with the apply link.
+- Jobs are filtered like posts. The same job found in two sources is stored once, with links to both. Most have no HR email, so they land in **Apply manually** with the apply link.
 
 ## Naukri, Indeed, Wellfound, Instahyre (033)
 - Reload the extension (`chrome://extensions` → HireLoop → ↻) once after updating. Then just browse: the extension reads the jobs on search lists and job pages you open on these sites (it never clicks, scrolls or applies).
 - They appear on Posts with the site's badge and go through the same filters. A job read only from a list is "snippet only": open it once and its full description replaces the snippet.
 - The same job on two sites (or a site and a job board) is stored once, with links to both.
-- **Approve a snippet-only job and its full JD is read for you** (034): next time you're on that site, the extension opens it in a background tab, reads it and closes the tab (max 10 per visit, 30 per site per day, stops on a login / captcha page; switch in the popup). Accept now works on Apply-manually jobs too, and To approve lists them.
+- **Accept** works on Apply-manually jobs too. For a snippet-only one, use **Open to read full JD**: the extension reads the page you opened.
+- **Posts → To approve** (031): every job you can still approve, best score first.
 
 ## Set up your profile (by hand)
 ```bash
@@ -163,18 +155,14 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 ## API
 | Route | Purpose |
 |---|---|
-| `GET /api/health` | API, DB and profile status (for the profile in `X-Profile`) |
-| `GET /api/profiles` | Profiles (030): id, name, ready, and the current one. `POST { id }` adds one. Every route reads `X-Profile` (default: `default`) |
+| `GET /api/health` | API, DB and profile status |
 | `GET /api/profile/status` | Profile files: ok / missing / template / invalid, with fixes |
-| `POST /api/ingest` | `{ posts: [...] }` from the extension (max 100). Dedupes by key and text hash. Without `X-Profile` it's stored for every profile |
+| `POST /api/ingest` | `{ posts: [...] }` from the extension (max 100). Dedupes by key and text hash. |
 | `GET /api/posts` | `?status=all\|new\|duplicate…&q=&flagged=1&sort=recent\|score&limit=&offset=` with counts per status |
-| `GET /api/sources/status` | 032: job sources (every profile merged), last fetch per board / search, SerpApi usage; `mine` = this profile's block |
+| `GET /api/sources/status` | 032: job sources, last fetch per board / search, SerpApi usage; `mine` = the `sources:` block |
 | `POST /api/sources/fetch` | 032: fetch every job board and Google Jobs search now (background) |
-| `PUT /api/sources/settings` | 032: `{ sources: { watchlist, serpapi_queries, title_keywords, fetch_at } }` into this profile's preferences.yaml |
-| `POST /api/ingest/jobs` | 033: `{ jobs: [...] }` from the extension's job-site capture (max 100); checked per site, stored for every profile |
-| `GET /api/ingest/jobs/pending-jd?site=` | 034: approved snippet-only jobs of a site (every profile) waiting for their full JD |
-| `POST /api/ingest/jobs/jd-failed` | 034: `{ key, reason }` a failed read (3 tries, 30 min apart, then skipped) |
-| `POST /api/posts/decisions` | 031: `{ ids, decision: accepted\|rejected\|null, also_for?: [profile] }`: one decision for up to 200 posts; drafts are written by a background run |
+| `PUT /api/sources/settings` | 032: `{ sources: { watchlist, serpapi_queries, title_keywords, fetch_at } }` into preferences.yaml |
+| `POST /api/ingest/jobs` | 033: `{ jobs: [...] }` from the extension's job-site capture (max 100); checked per site |
 | `GET /api/posts/:id` | One post with its extracted job (roles included), flag and event log |
 | `POST /api/posts/:id/reextract` | Pre-filter → LLM → rules on one post (1 LLM call) |
 | `PUT /api/posts/:id/flag` / `DELETE` | `{ note }`: mark a decision as wrong / remove the flag |
