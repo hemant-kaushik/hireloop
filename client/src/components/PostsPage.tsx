@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { TailoredResume } from "./TailoredResume";
 import { postsApi, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
 import { PhoneLinks } from "../lib/format";
 import { ProcessBar } from "./ProcessBar";
@@ -462,6 +463,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
       <DropReason post={post} />
       {post.job && SHOWS_JOB.has(post.status) && <JobSummary job={post.job} status={post.status} />}
       {post.status === "no_email" && <NoteControl post={post} onChange={onChange} />}
+      {post.status === "no_email" && post.decision === "accepted" && post.job && <TailoredResume postId={post.id} role={post.job.best_role ?? 0} download onChange={onChange} />}
 
       <div className={`post-text ${expanded || !long ? "" : "collapsed"}`}>{post.text || <em className="muted">No text captured.</em>}</div>
       {long && (

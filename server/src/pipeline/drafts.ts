@@ -18,6 +18,8 @@ import {
 import { NO_APPLY_INFO, type ApplyInfo } from "./extract-prompt.js";
 import { rowToExtraction, type JobRow } from "./job-row.js";
 import type { RoleResult } from "./rules.js";
+import { tailoringOn } from "../resume/source.js";
+import { attachmentsOnDisk, enqueue, readyAttachment, resumeBlock } from "../resume/store.js";
 
 const DAY = 86_400_000;
 
@@ -69,6 +71,8 @@ export type DraftRow = {
   parent_id: number | null; // followup → the email it follows up
   replied_at: number | null; // 014
   outcome: string | null;
+  resume_mode: "link" | "attach"; // 039
+  attachments: string | null; // JSON, frozen at approval
 };
 
 type PostRow = { id: number; author: string | null; author_headline: string | null; emails: string; status: string; text: string };
@@ -91,8 +95,8 @@ const q = {
   ),
   insert: db.prepare(`
     INSERT INTO drafts (post_id, role_index, role_title, to_email, subject, body, status, skip_reason, resume, hr_name, parts,
-                        warnings, edited, provider, model, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`),
+                        warnings, edited, provider, model, created_at, updated_at, resume_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`),
   del: db.prepare("DELETE FROM drafts WHERE id = ?"),
 };
 
@@ -279,6 +283,9 @@ export function signatureFor(c: Contact, title: string | null): string {
 
 type Values = Record<Placeholder, string>;
 
+/** 039: fills {{resume_attached}} when the tailored PDF is attached; empty (line dropped) when the email links the resume. */
+export const RESUME_ATTACHED = "I've attached my resume.";
+
 /** Placeholders whose line is kept when empty: "Hi {{hr_name}}," → "Hi," (021). */
 const KEEP_LINE: string[] = ["hr_name"];
 
@@ -374,7 +381,7 @@ export function recontactReason(email: string, days: number, excludeDraftId = -1
 const hrNameFor = (to: string, post: Pick<PostRow, "author" | "text"> | undefined, company?: string | null) =>
   greetingFromEmail(to, { text: post?.text, author: post?.author, company });
 
-function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrName: string) {
+function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrName: string, mode: DraftRow["resume_mode"]) {
   const name = ctx.contact.name ?? "";
   // The LLM never sees your name; if it made one up instead of writing [MY_NAME], put [MY_NAME] back (→ your name).
   const fixedIntro = fixInventedName(llmParts.intro, ctx.contact.name);
@@ -396,7 +403,8 @@ function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrNa
     details: d.lines.join("\n"),
     relevant_experience: resume.relevant_experience ?? "",
     resume_stack: resume.stack ?? "",
-    resume_link: resume.link,
+    resume_link: mode === "attach" ? "" : resume.link, // 039: an empty value drops the template line
+    resume_attached: mode === "attach" ? RESUME_ATTACHED : "", // 039: only when the PDF goes with the email
     signature: signatureFor(ctx.contact, ctx.settings.title),
   };
   const warnings = checkClaims(parts, ctx.profileMd, t.role.tech_stack);
@@ -483,7 +491,7 @@ export async function createDraft(postId: number, roleIndex?: number): Promise<D
       db.prepare("UPDATE drafts SET skip_reason = ?, updated_at = ? WHERE id = ?").run(skip, now, existing.id);
       return getDraft(existing.id)!;
     }
-    const { lastInsertRowid } = q.insert.run(postId, t.roleIndex, t.role.title, to, "", "", "skipped", skip, resume.name, hrName, "{}", "[]", null, null, now, now);
+    const { lastInsertRowid } = q.insert.run(postId, t.roleIndex, t.role.title, to, "", "", "skipped", skip, resume.name, hrName, "{}", "[]", null, null, now, now, "link");
     logEvent(postId, "draft_skipped", { to, reason: skip });
     return getDraft(Number(lastInsertRowid))!;
   }
@@ -491,15 +499,17 @@ export async function createDraft(postId: number, roleIndex?: number): Promise<D
 
   const res = await writeParts(ctx, t, null);
   const chosen = autoResume(ctx, t, res.data);
-  const c = compose(ctx, t, res.data, chosen, hrName);
+  const mode = tailoringOn() ? "attach" : "link";
+  const c = compose(ctx, t, res.data, chosen, hrName, mode);
   const { lastInsertRowid } = q.insert.run(
     postId, t.roleIndex, t.role.title, to, c.subject, c.body, "drafted", null, chosen.name, hrName, JSON.stringify({ ...res.data, resume: chosen.name }),
-    JSON.stringify(c.warnings), res.provider, res.model, now, now,
+    JSON.stringify(c.warnings), res.provider, res.model, now, now, mode,
   );
   logEvent(postId, "draft_created", {
     draft: Number(lastInsertRowid), role: t.role.title, to, resume: chosen.name, llm_resume: res.data.resume ?? null,
     details_missing: hasFillIn(`${c.subject}\n${c.body}`) || undefined, provider: res.provider, model: res.model, warnings: c.warnings.length,
   });
+  if (mode === "attach") enqueue(postId, t.roleIndex); // 038: the resume is prepared in the background
   return getDraft(Number(lastInsertRowid))!;
 }
 
@@ -525,7 +535,7 @@ export async function regenerateDraft(id: number, hint: string | null): Promise<
   const res = await writeParts(ctx, t, h);
   const auto = autoResume(ctx, t, res.data);
   const resume = current && current.name !== autoPicked ? current : auto;
-  const c = compose(ctx, t, res.data, resume, d.hr_name ?? "");
+  const c = compose(ctx, t, res.data, resume, d.hr_name ?? "", d.resume_mode);
   db.prepare(
     `UPDATE drafts SET subject = ?, body = ?, parts = ?, warnings = ?, edited = 0, hint = ?, resume = ?, provider = ?, model = ?, updated_at = ?
      WHERE id = ?`,
@@ -567,7 +577,7 @@ export function editDraft(id: number, input: DraftEdit): DraftRow {
     const prev = ctx.settings.resumes.find((r) => r.name === d.resume);
     if (!edited && d.parts !== "{}") {
       const t = targetFor(d.post_id, d.role_index);
-      const c = compose(ctx, t, JSON.parse(d.parts) as DraftParts, next, hrName);
+      const c = compose(ctx, t, JSON.parse(d.parts) as DraftParts, next, hrName, d.resume_mode);
       [subject, body] = [c.subject, c.body];
     } else if (prev) {
       body = body.replaceAll(prev.link, next.link);
@@ -634,6 +644,44 @@ function queueBlock(d: DraftRow): string | null {
   return recontactReason(d.to_email, preferences.send.recontact_after_days, d.id);
 }
 
+/** 039: the PDF(s) an attach-mode draft is approved with. A follow-up repeats the first email's file. */
+function filesFor(d: DraftRow) {
+  if (d.kind === "followup") {
+    const files = attachmentsOnDisk(d.attachments);
+    if (!files) throw new DraftError(409, "The resume attached to the first email is missing.");
+    return files;
+  }
+  const why = resumeBlock(d.post_id, d.role_index);
+  if (why) throw new DraftError(409, why);
+  return [readyAttachment(d.post_id, d.role_index)!];
+}
+
+/** 039: a draft in To review that links the resume switches to attaching a tailored PDF. */
+export function attachInstead(id: number): DraftRow {
+  const d = mustBe(id, ["drafted"]);
+  if (d.kind !== "email") throw new DraftError(400, "A follow-up repeats what the first email had.");
+  if (!tailoringOn()) throw new DraftError(409, "Check profile/resume.yaml first and set `checked: true` (Setup page).");
+  if (d.resume_mode === "attach") return d;
+  const settings = loadEmailSettings();
+  const links = settings.resumes.map((r) => r.link);
+  // The link line goes; if the template has {{resume_attached}}, its sentence takes the first link line's place.
+  const say = placeholdersIn(settings.body).includes("resume_attached") && !d.body.includes(RESUME_ATTACHED);
+  let replaced = false;
+  const body = d.body
+    .split("\n")
+    .flatMap((l) => {
+      if (!links.some((x) => l.includes(x))) return [l];
+      if (say && !replaced) return (replaced = true), [RESUME_ATTACHED];
+      return [];
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  db.prepare("UPDATE drafts SET resume_mode = 'attach', body = ?, updated_at = ? WHERE id = ?").run(body, Date.now(), id);
+  logEvent(d.post_id, "draft_attach_mode", { draft: id });
+  return getDraft(id)!;
+}
+
 /** Approve = ready for the sender (013). Re-checks the re-contact rule against other approved/sent drafts. */
 export function approveDraft(id: number): DraftRow {
   const d = mustBe(id, ["drafted"]);
@@ -641,9 +689,10 @@ export function approveDraft(id: number): DraftRow {
   if (hasFillIn(`${d.subject}\n${d.body}`)) throw new DraftError(400, `Replace every ${FILL_IN} with your answer first (the post asks for those details).`);
   const why = queueBlock(d);
   if (why) throw new DraftError(409, why);
+  const files = d.resume_mode === "attach" ? filesFor(d) : null;
   const now = Date.now();
-  db.prepare("UPDATE drafts SET status = 'approved', approved_at = ?, updated_at = ? WHERE id = ?").run(now, now, id);
-  logEvent(d.post_id, "draft_approved", { draft: id, to: d.to_email, edited: d.edited === 1 });
+  db.prepare("UPDATE drafts SET status = 'approved', approved_at = ?, attachments = ?, updated_at = ? WHERE id = ?").run(now, files && JSON.stringify(files), now, id);
+  logEvent(d.post_id, "draft_approved", { draft: id, to: d.to_email, edited: d.edited === 1, ...(files && { attached: files.map((f) => f.path) }) });
   return getDraft(id)!;
 }
 
@@ -674,7 +723,7 @@ export function setDecision(postId: number, decision: Decision | null, why: stri
 export function reopenDraft(id: number): DraftRow {
   const d = mustBe(id, ["approved", "rejected", "failed", "test_sent"]);
   db.prepare(
-    "UPDATE drafts SET status = 'drafted', skip_reason = NULL, approved_at = NULL, sent_at = NULL, message_id = NULL, error = NULL, attempts = 0, retry_at = NULL, updated_at = ? WHERE id = ?",
+    "UPDATE drafts SET status = 'drafted', skip_reason = NULL, approved_at = NULL, sent_at = NULL, message_id = NULL, error = NULL, attempts = 0, retry_at = NULL, attachments = CASE WHEN kind = 'followup' THEN attachments END, updated_at = ? WHERE id = ?",
   ).run(Date.now(), id);
   logEvent(d.post_id, "draft_reopened", { draft: id, was: d.status });
   if (d.kind === "email") setDecision(d.post_id, "accepted", "email reopened"); // 025: back out of Rejected on Posts
@@ -687,6 +736,7 @@ function requeue(id: number, from: "failed" | "test_sent", event: string): Draft
   const { preferences } = loadProfile();
   const why = d.kind === "followup" ? followupStop(d) : recontactReason(d.to_email, preferences.send.recontact_after_days, id);
   if (why) throw new DraftError(409, why);
+  if (d.resume_mode === "attach" && !attachmentsOnDisk(d.attachments)) throw new DraftError(409, "The attached resume is missing: move it back to review and approve again.");
   const now = Date.now();
   db.prepare(
     "UPDATE drafts SET status = 'approved', approved_at = ?, sent_at = NULL, message_id = NULL, error = NULL, attempts = 0, retry_at = NULL, updated_at = ? WHERE id = ?",

@@ -185,6 +185,48 @@ async function sendJSON<T>(method: string, path: string, body: unknown = {}): Pr
 }
 const postJSON = <T>(path: string, body: unknown = {}) => sendJSON<T>("POST", path, body);
 
+// ---------- tailored resume (039) ----------
+
+export type ResumeEdit = { summary: string; sections: { id: string; title: string; bullets: { id: string; text: string; on: boolean }[] }[] };
+export type ResumeView = {
+  ok: boolean;
+  tailoring: boolean;
+  queue: { state: "waiting_jd" | "queued" | "running" | "failed"; error: string | null; note: string | null } | null;
+  resume: {
+    variant: string; status: "ready" | "needs_review"; pages: number; provider: string | null; created_at: number; note: string | null;
+    changes: string[]; gaps: string[]; warnings: string[]; file: string; edit: ResumeEdit | null;
+  } | null;
+};
+export type ResumeStatus = {
+  ok: boolean;
+  file: FileStatus & { checked: boolean };
+  variants: { id: string; name: string }[];
+  claude: { enabled: boolean; model: string; found: boolean; version: string | null; error: string | null; usedToday: number; limit: number; pausedUntil: number | null; lastError: string | null };
+  chrome: boolean;
+  queue: Record<string, number>;
+};
+
+const one_ = (post: number, role: number) => `/api/resumes/${post}/${role}`;
+export const resumeApi = {
+  status: () => getJSON<ResumeStatus>("/api/resumes/status"),
+  get: async (post: number, role: number) => {
+    const r = await getJSON<ResumeView & { error?: string }>(one_(post, role));
+    if (!r.ok) throw new Error(r.error ?? "Could not load the resume");
+    return r;
+  },
+  tailor: (post: number, role: number, note: string) => postJSON<ResumeView>(`${one_(post, role)}/tailor`, { note }),
+  base: (post: number, role: number) => postJSON<ResumeView>(`${one_(post, role)}/base`),
+  accept: (post: number, role: number) => postJSON<ResumeView>(`${one_(post, role)}/accept`),
+  save: (post: number, role: number, e: ResumeEdit) =>
+    sendJSON<ResumeView>("PUT", one_(post, role), {
+      summary: e.summary,
+      sections: e.sections.map((s) => ({ id: s.id, bullets: s.bullets.filter((b) => b.on).map((b) => ({ id: b.id, text: b.text })) })),
+    }),
+  pdfUrl: (post: number, role: number, version?: number) => `${one_(post, role)}/pdf?v=${version ?? 0}`,
+  previewUrl: (variant: string) => `/api/resumes/preview/${variant}`,
+  attachAll: () => postJSON<{ ok: boolean; switched: number }>("/api/drafts/attach-all"),
+};
+
 // ---------- drafts (012) ----------
 
 export type Draft = {
@@ -226,6 +268,9 @@ export type Draft = {
   } | null;
   /** 023: how the post asks to apply (null when it gives only an address or link). */
   apply: { instructions: string | null; subject_format: string | null; details_requested: string[] } | null;
+  resume_mode: "link" | "attach"; // 039
+  attached: string[]; // file names frozen at approval
+  tailored: Omit<ResumeView, "ok" | "tailoring"> | null;
   other_roles: { index: number; title: string | null; score: number | null; emails: string[]; same_email: boolean; draft: { id: number; status: string } | null }[];
 };
 
@@ -234,6 +279,8 @@ export type DraftList = {
   drafts: Draft[];
   counts: Record<string, number>;
   pending: number;
+  linking: number; // 039: emails in To review that still link the resume
+  tailoring: boolean;
   from: string | null;
   resumes: { name: string; link: string }[];
   settings: { state: FileState; reason: string | null; warnings: string[] };
@@ -299,7 +346,7 @@ export const statsApi = { get: (days: number) => getJSON<Stats>(`/api/stats?days
 
 // ---------- settings + wizard (018) ----------
 
-export type SettingsName = "profile" | "preferences" | "email";
+export type SettingsName = "profile" | "preferences" | "email" | "resume";
 export type PrefsValues = {
   roles: string[];
   my_experience_years: number;

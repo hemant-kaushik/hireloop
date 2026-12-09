@@ -4,7 +4,7 @@ import { checkEmailSettings } from "../lib/email-settings.js";
 import { contactFromProfile, loadProfile } from "../lib/profile.js";
 import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import {
-  approveDraft, createDraft, DraftError, editDraft, getDraft, pendingDraftIds, regenerateDraft, rejectDraft, reopenDraft, retryDraft, sendRealDraft,
+  approveDraft, attachInstead, createDraft, DraftError, editDraft, getDraft, pendingDraftIds, regenerateDraft, rejectDraft, reopenDraft, retryDraft, sendRealDraft,
   type DraftRow,
 } from "../pipeline/drafts.js";
 import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
@@ -12,13 +12,22 @@ import { refreshForDraft, runState, startProcessing } from "../pipeline/process.
 import { setOutcome } from "../replies/check.js";
 import { createDueFollowups } from "../pipeline/followups.js";
 import type { RoleResult } from "../pipeline/rules.js";
+import { PrepareError, resumeView } from "../pipeline/prepare.js";
+import { tailoringOn } from "../resume/source.js";
+import { enqueue, parseAttachments, resumeFile } from "../resume/store.js";
 
 export const draftsRouter = Router();
 
 const STATUSES = ["drafted", "approved", "sending", "skipped", "rejected", "sent", "test_sent", "failed"];
 
-/** 023: drafts in To review that still have a [FILL IN] (listed under "Needs details"). */
-const NEEDS = "(status = 'drafted' AND (body LIKE '%[FILL IN]%' OR subject LIKE '%[FILL IN]%'))";
+/**
+ * Drafts in To review that can't be approved yet (listed under "Needs details"): a [FILL IN] (023), or an email that
+ * attaches the resume and has no ready PDF (039).
+ */
+const NEEDS = `(status = 'drafted' AND (body LIKE '%[FILL IN]%' OR subject LIKE '%[FILL IN]%'
+  OR (resume_mode = 'attach' AND kind = 'email' AND (
+    NOT EXISTS (SELECT 1 FROM tailored_resumes t WHERE t.post_id = drafts.post_id AND t.role_index = drafts.role_index AND t.status = 'ready')
+    OR EXISTS (SELECT 1 FROM prepare_queue w WHERE w.post_id = drafts.post_id AND w.role_index = drafts.role_index AND w.state != 'done')))))`;
 
 /** [EMAIL2] → the post's 2nd email (the LLM only saw placeholders; you see the real address). */
 const unmask = (s: string | null, emails: string[]) => s?.replace(/\[EMAIL(\d+)\]/g, (m, n: string) => emails[Number(n) - 1] ?? m) ?? null;
@@ -61,9 +70,11 @@ function withContext(rows: DraftRow[]) {
           draft: other ? { id: other.id, status: other.status } : null,
         };
       });
-    const { parts: _parts, ...rest } = d;
+    const { parts: _parts, attachments, ...rest } = d;
     return {
       ...rest,
+      attached: parseAttachments(attachments).map((a) => a.filename), // 039: frozen at approval
+      tailored: d.kind === "email" ? resumeView(d.post_id, d.role_index) : null,
       warnings: JSON.parse(d.warnings) as string[],
       replies: replies.filter((r) => r.draft_id === d.id).map(({ draft_id: _d, ...r }) => r),
       parent,
@@ -130,7 +141,9 @@ draftsRouter.get("/", (req, res) => {
     drafts: withContext(rows),
     counts,
     pending: pendingDraftIds().length,
+    linking: tailoringOn() ? Number((db.prepare("SELECT COUNT(*) AS n FROM drafts WHERE status = 'drafted' AND kind = 'email' AND resume_mode = 'link'").get() as { n: number }).n) : 0,
     from,
+    tailoring: tailoringOn(),
     resumes: email.settings?.resumes.map((r) => ({ name: r.name, link: r.link })) ?? [],
     settings: { state: email.state, reason: email.reason ?? null, warnings: email.warnings ?? [] },
   });
@@ -138,7 +151,7 @@ draftsRouter.get("/", (req, res) => {
 
 function fail(res: Response, err: unknown) {
   const msg = err instanceof Error ? err.message : String(err);
-  const status = err instanceof DraftError ? err.status : err instanceof LlmBudgetError ? 429 : err instanceof LlmUnavailableError ? 502 : 400;
+  const status = err instanceof DraftError || err instanceof PrepareError ? err.status : err instanceof LlmBudgetError ? 429 : err instanceof LlmUnavailableError ? 502 : 400;
   res.status(status).json({ ok: false, error: msg });
 }
 
@@ -190,6 +203,30 @@ draftsRouter.get("/:id", (req, res) => {
     return;
   }
   res.json({ ok: true, draft: one(d) });
+});
+
+/** GET /api/drafts/:id/attachment — 039: the PDF frozen with an approved or sent email. */
+draftsRouter.get("/:id/attachment", (req, res) => {
+  const file = parseAttachments(getDraft(Number(req.params.id))?.attachments)[0];
+  if (!file) return void res.status(404).json({ ok: false, error: "No attachment" });
+  res.type("application/pdf").setHeader("Content-Disposition", `inline; filename="${file.filename}"`);
+  res.sendFile(resumeFile(file.path), (err) => {
+    if (err && !res.headersSent) res.status(404).json({ ok: false, error: "The file is missing" });
+  });
+});
+
+/** POST /api/drafts/attach-all — 039: every email in To review that still links the resume gets a tailored PDF instead. */
+draftsRouter.post("/attach-all", (_req, res) => {
+  try {
+    const rows = db.prepare("SELECT id FROM drafts WHERE status = 'drafted' AND kind = 'email' AND resume_mode = 'link'").all() as { id: number }[];
+    for (const r of rows) {
+      const d = attachInstead(r.id);
+      enqueue(d.post_id, d.role_index);
+    }
+    res.json({ ok: true, switched: rows.length });
+  } catch (err) {
+    fail(res, err);
+  }
 });
 
 /** PUT /api/drafts/:id/outcome { outcome: interview|rejected|other|bounced|null } — your tag for a sent email (014). */

@@ -7,7 +7,7 @@ import { loadEmailSettings, type Placeholder } from "../lib/email-settings.js";
 import { logEvent } from "../lib/events.js";
 import { contactFromProfile, loadProfile } from "../lib/profile.js";
 import { dayKey, type SendWindow } from "../send/window.js";
-import { renderTemplate, signatureFor, type DraftRow } from "./drafts.js";
+import { RESUME_ATTACHED, renderTemplate, signatureFor, type DraftRow } from "./drafts.js";
 import { rowToExtraction, type JobRow } from "./job-row.js";
 
 const DAY = 86_400_000;
@@ -33,8 +33,8 @@ const candidates = db.prepare(`
 
 const insert = db.prepare(`
   INSERT INTO drafts (post_id, role_index, role_title, to_email, subject, body, status, resume, hr_name, parts, warnings,
-                      edited, created_at, updated_at, kind, parent_id)
-  VALUES (?, ?, ?, ?, ?, ?, 'drafted', ?, ?, '{}', '[]', 0, ?, ?, 'followup', ?)
+                      edited, created_at, updated_at, kind, parent_id, resume_mode, attachments)
+  VALUES (?, ?, ?, ?, ?, ?, 'drafted', ?, ?, '{}', '[]', 0, ?, ?, 'followup', ?, ?, ?)
   ON CONFLICT DO NOTHING`);
 
 export const followupSubject = (s: string) => (/^\s*re:/i.test(s) ? s.trim() : `Re: ${s.trim()}`);
@@ -68,11 +68,12 @@ export function createDueFollowups(now = Date.now()): number {
       details: "",
       relevant_experience: resume.relevant_experience ?? "",
       resume_stack: resume.stack ?? "",
-      resume_link: resume.link,
+      resume_link: d.resume_mode === "attach" ? "" : resume.link, // 039: the PDF goes with it again
+      resume_attached: d.resume_mode === "attach" ? RESUME_ATTACHED : "",
       signature: signatureFor(ctx.contact, ctx.settings.title),
     };
     const body = renderTemplate(ctx.followup.body, values);
-    const info = insert.run(d.post_id, d.role_index, d.role_title, d.to_email, followupSubject(d.subject), body, resume.name, d.hr_name, now, now, d.id);
+    const info = insert.run(d.post_id, d.role_index, d.role_title, d.to_email, followupSubject(d.subject), body, resume.name, d.hr_name, now, now, d.id, d.resume_mode, d.attachments);
     if (Number(info.changes) === 1) {
       made++;
       logEvent(d.post_id, "followup_drafted", { draft: Number(info.lastInsertRowid), parent: d.id, to: d.to_email, sent_at: d.sent_at });

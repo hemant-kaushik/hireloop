@@ -1,6 +1,7 @@
 import { EmailPreview, PhoneLinks } from "../lib/format";
 import { useCallback, useEffect, useState } from "react";
-import { draftsApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
+import { TailoredResume } from "./TailoredResume";
+import { draftsApi, resumeApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
 
 const POLL_MS = 5000;
 const TABS = [
@@ -97,7 +98,7 @@ function JobLine({ d }: { d: Draft }) {
 }
 
 /** One editable draft: To, resume, subject, body; Save / Approve / Reject / Regenerate. */
-function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["resumes"]; onChange: () => void }) {
+function DraftEditor({ d, resumes, tailoring, onChange }: { d: Draft; resumes: DraftList["resumes"]; tailoring: boolean; onChange: () => void }) {
   const [to, setTo] = useState(d.to_email);
   const [subject, setSubject] = useState(d.subject);
   const [body, setBody] = useState(d.body);
@@ -107,6 +108,8 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
   const [error, setError] = useState<string | null>(null);
   const dirty = to !== d.to_email || subject !== d.subject || body !== d.body;
   const needsDetails = FILL_IN.test(`${subject}\n${body}`); // 023: approve stays off until every [FILL IN] is replaced
+  const attaches = d.resume_mode === "attach" && d.kind === "email"; // 039: …and until the PDF is ready
+  const noPdf = attaches && (!!d.tailored?.queue || d.tailored?.resume?.status !== "ready");
 
   // Take the server's version when it changes, unless you're in the middle of an edit.
   useEffect(() => {
@@ -115,7 +118,7 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
     setSubject(d.subject);
     setBody(d.body);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d.id, d.updated_at]);
+  }, [d.id, d.updated_at, d.resume_mode]);
 
   /** Runs an action; if it returns the updated draft, show the server's text (drops local edits it already saved). */
   const act = async (name: string, fn: () => Promise<{ draft: Draft } | void>) => {
@@ -187,6 +190,24 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
         <EmailPreview body={body} />
       </details>
 
+      {attaches && <TailoredResume key={`${d.post_id}-${d.role_index}`} postId={d.post_id} role={d.role_index} refreshKey={JSON.stringify(d.tailored)} onChange={onChange} />}
+      {d.kind === "followup" && d.attached.length > 0 && (
+        <div className="small">
+          📎 Attaches the same resume as the first email:{" "}
+          <a href={`/api/drafts/${d.id}/attachment`} target="_blank" rel="noreferrer">
+            {d.attached[0]}
+          </a>
+        </div>
+      )}
+      {tailoring && d.kind === "email" && d.resume_mode === "link" && (
+        <div className="small">
+          <span className="state-warn">This email links your resume.</span>{" "}
+          <button type="button" className="linkish" disabled={!!busy || dirty} title={dirty ? "Save your edits first" : undefined} onClick={() => act("attach", async () => void (await resumeApi.tailor(d.post_id, d.role_index, "")))}>
+            Attach a tailored PDF instead
+          </button>
+        </div>
+      )}
+
       {d.warnings.length > 0 && !d.edited && (
         <ul className="warnings small state-warn">
           {d.warnings.map((w) => (
@@ -203,7 +224,7 @@ function DraftEditor({ d, resumes, onChange }: { d: Draft; resumes: DraftList["r
       )}
 
       <div className="post-foot small">
-        <button className="btn primary" onClick={approve} disabled={!!busy || needsDetails} data-hotkey="approve" title={needsDetails ? "Replace every [FILL IN] first" : undefined}>
+        <button className="btn primary" onClick={approve} disabled={!!busy || needsDetails || noPdf} data-hotkey="approve" title={needsDetails ? "Replace every [FILL IN] first" : noPdf ? "The tailored resume isn't ready" : undefined}>
           {busy === "approve" ? "Approving…" : dirty ? "Save + approve" : "Approve"}
         </button>
         {dirty && (
@@ -397,7 +418,16 @@ function DraftReadOnly({ d, onChange }: { d: Draft; onChange: () => void }) {
     <div className="draft-form">
       <div className="small">
         <span className="muted">To</span> <span className="mono">{d.to_email}</span>
-        {d.resume && <span className="muted"> · resume: {d.resume}</span>}
+        {d.resume && d.resume_mode === "link" && <span className="muted"> · resume: {d.resume} (link)</span>}
+        {d.attached.length > 0 && (
+          <span>
+            {" "}
+            · 📎{" "}
+            <a href={`/api/drafts/${d.id}/attachment`} target="_blank" rel="noreferrer">
+              {d.attached[0]}
+            </a>
+          </span>
+        )}
         {d.status === "approved" && d.approved_at && <span className="muted"> · approved {fmt(d.approved_at)}</span>}
         {(d.status === "sent" || d.status === "test_sent") && <span className="muted"> · {d.status === "sent" ? "sent" : "test sent to you"} {fmt(d.sent_at)}</span>}
       </div>
@@ -632,6 +662,14 @@ export function DraftsPage() {
       </section>
       <section className="card process">
         <div className="process-row">
+          {data && data.linking > 0 && (
+            <button
+              className="btn"
+              onClick={() => confirm(`Switch ${data.linking} email(s) in To review from the resume link to a tailored PDF? (${data.linking} Claude run(s)). Queued and sent emails aren't touched.`) && resumeApi.attachAll().then(load, (err) => setRunMsg(errText(err)))}
+            >
+              Tailor resumes for {data.linking} email{data.linking === 1 ? "" : "s"} in To review
+            </button>
+          )}
           {data && data.pending > 0 && (
             <button className="btn primary" onClick={draftAll} disabled={running || !settingsOk}>
               {running ? `Drafting ${run!.done}/${run!.total}…` : `Draft ${data.pending} accepted post${data.pending === 1 ? "" : "s"} (${data.pending} LLM call${data.pending === 1 ? "" : "s"})`}
@@ -709,7 +747,7 @@ export function DraftsPage() {
               </div>
             )}
             <JobLine d={selected} />
-            {selected.status === "drafted" ? <DraftEditor d={selected} resumes={data.resumes} onChange={load} /> : <DraftReadOnly d={selected} onChange={load} />}
+            {selected.status === "drafted" ? <DraftEditor d={selected} resumes={data.resumes} tailoring={!!data?.tailoring} onChange={load} /> : <DraftReadOnly d={selected} onChange={load} />}
             {selected.status === "drafted" && selected.kind !== "followup" && <OtherRoles d={selected} onChange={load} />}
           </article>
         </div>

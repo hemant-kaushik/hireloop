@@ -5,7 +5,7 @@ import nodemailer from "nodemailer";
 import { config } from "../config.js";
 
 /** `html` (021): the same message with **bold** and links formatted; `text` is the plain-text part. */
-export type OutMail = { from: string; to: string; subject: string; text: string; html?: string; inReplyTo?: string; references?: string };
+export type OutMail = { from: string; to: string; subject: string; text: string; html?: string; inReplyTo?: string; references?: string; attachments?: { filename: string; path: string; contentType: string }[] };
 export type Transport = { send(m: OutMail): Promise<{ messageId: string }> };
 
 export type SendErrorKind = "auth" | "quota" | "temporary" | "permanent";
@@ -46,6 +46,7 @@ export function transport(): Transport {
         const info = await smtp.sendMail({
           from: m.from, to: m.to, subject: m.subject, text: m.text,
           ...(m.html ? { html: m.html } : {}),
+          ...(m.attachments ? { attachments: m.attachments } : {}), // 039
           ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.references ?? m.inReplyTo } : {}), // 016: same Gmail thread
         });
         return { messageId: String(info.messageId ?? "") };

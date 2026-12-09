@@ -24,7 +24,7 @@ export type EmailSettings = {
 
 /** Filled locally. `intro` and `highlights` are the only slots the LLM writes. `details` (023): the details the post asks for. */
 export const PLACEHOLDERS = [
-  "hr_name", "my_name", "role", "company", "intro", "highlights", "details", "relevant_experience", "resume_stack", "resume_link", "signature",
+  "hr_name", "my_name", "role", "company", "intro", "highlights", "details", "relevant_experience", "resume_stack", "resume_link", "resume_attached", "signature",
 ] as const;
 export type Placeholder = (typeof PLACEHOLDERS)[number];
 export const LLM_SLOTS = ["intro", "highlights"] as const;

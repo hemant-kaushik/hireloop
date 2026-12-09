@@ -37,6 +37,19 @@ export const config = {
     serpapiKey: (process.env.SERPAPI_KEY ?? "").trim(),
     serpapiMonthlyCap: num("SERPAPI_MONTHLY_CAP", 200),
   },
+  /** 038: Claude Code in headless mode, using its own login (never an API key). Read on each use (tests change it). */
+  get claude() {
+    return {
+      enabled: !/^(0|false|off|no)$/i.test(process.env.CLAUDE_ENABLED ?? ""),
+      bin: process.env.CLAUDE_BIN || "claude",
+      model: process.env.CLAUDE_MODEL || "sonnet",
+      concurrency: Math.min(num("CLAUDE_CONCURRENCY", 1), 4),
+      dailyJobs: num("CLAUDE_DAILY_JOBS", 15),
+      timeoutMs: num("CLAUDE_TIMEOUT_MS", 180_000),
+    };
+  },
+  /** 039: tailored resume PDFs, next to the database. */
+  resumesDir: path.join(path.dirname(resolveFromRoot(process.env.DB_PATH ?? "data/hireloop.db")), "resumes"),
   llm: {
     // Providers are tried in this order; one without a key/model is skipped.
     order: (process.env.LLM_ORDER ?? "gemini,groq,ollama").split(",").map((s) => s.trim()).filter(Boolean),

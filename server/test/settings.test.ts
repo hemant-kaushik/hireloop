@@ -45,7 +45,7 @@ test("read: the file, or its example when missing; unknown names are 404", async
   assert.equal(p.check.state, "ok");
   const e = (await call("GET", "/files/email")).body;
   assert.deepEqual([e.exists, e.fromExample, e.content], [false, true, "# example\nresumes: []\n"]);
-  assert.equal((await call("GET", "/files/resume")).status, 404);
+  assert.equal((await call("GET", "/files/resume-pdf")).status, 404);
   assert.equal((await call("GET", "/files/..%2F..%2Fserver%2F.env")).status, 404);
 });
 

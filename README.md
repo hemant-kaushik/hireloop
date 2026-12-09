@@ -99,6 +99,29 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
 - An address already approved or emailed within `send.recontact_after_days` is **skipped**, with no LLM call.
 - Approved drafts join the send queue (below).
 
+## Tailored resume, attached (038, 039)
+Each accepted job gets a one-page resume tailored to it, and that PDF is attached to the email.
+
+1. **Check `profile/resume.yaml`** (Setup → Resume source; template: `profile/resume.example.yaml`). It is the only
+   source a tailored resume may use. Open the preview of each variant, then set `checked: true`. Until then nothing
+   changes: emails keep linking your resume.
+2. **Claude** (optional): install Claude Code (`npm install -g @anthropic-ai/claude-code`), run `claude` once and log
+   in, then `npm run claude:check -w server -- --call`. No API key. Not on PATH or another login folder: set
+   `CLAUDE_BIN` / `CLAUDE_CONFIG_DIR` in `server/.env`. Without Claude, Gemini / Groq tailor the resume.
+3. **Accept a job** → the email is drafted and its resume is queued. It waits in **Drafts → Needs details** until the
+   PDF is ready, then moves to **To review**.
+4. **Review:** View PDF, what changed, gaps. **Regenerate…** (with a note), **Use base resume** (no AI), **Edit**.
+   Amber warnings mean a rewrite contains something `resume.yaml` doesn't: fix it, or **Use it anyway**.
+5. **Approve** freezes that PDF. The email, and its follow-up, attach it. No file → not sent.
+
+- Apply-manually jobs: after Accept, the post's card has **Download PDF**.
+- A job-site job with only a snippet waits until you open its page.
+- Emails approved before you ticked the file still send with the link. To change one: **Back to review**, then
+  **Attach a tailored PDF instead**.
+- The model sees `resume.yaml` without your name and contact details, and the job with emails and phones masked.
+  Claude gets no tools.
+- Limits: `CLAUDE_CONCURRENCY` (1), `CLAUDE_DAILY_JOBS` (15). PDFs: `data/resumes/`. Needs Chrome or Chromium.
+
 ## Sending through Gmail (Phase 3)
 1. Create an app password at https://myaccount.google.com/apppasswords (needs 2-step verification) and add it to `server/.env`:
    ```
@@ -181,7 +204,10 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `POST /api/posts/:id/note` · `PUT` | `{ hint? }` write the Apply-manually note (1 LLM call) / `{ body }` save edits |
 | `POST /api/replies/check` · `GET /api/replies/status` | Check Gmail for replies to sent emails (read-only) / the last check's result |
 | `GET /api/stats` | `?days=7\|30\|90\|0`: funnel, tiles, per-day series, per-resume rows, drop reasons, LLM usage |
-| `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email`: read (or the example), save (checked, backed up), check without saving |
+| `GET /api/resumes/status` · `/preview/:variant` | 038/039: resume.yaml, Claude and queue status; a variant's PDF |
+| `GET/PUT /api/resumes/:post/:role` · `POST …/tailor` `/base` `/accept` · `GET …/pdf` | Tailored resume of one role: view / edit, queue it, use the base one, accept warnings, the PDF |
+| `POST /api/drafts/attach-all` · `GET /api/drafts/:id/attachment` | Switch linking drafts to a tailored PDF / the PDF frozen with an email |
+| `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email` / `resume`: read (or the example), save (checked, backed up), check without saving |
 | `GET/PUT /api/settings/preferences` | Preferences as form values; only changed lines are rewritten |
 | `GET /api/settings/secrets` · `POST /api/settings/test/llm` · `/test/gmail` | Which keys are set (never their values); free key test (lists models); Gmail login test |
 | `GET /api/search/status` · `POST /api/search/start` · `/event` · `/unlock` · `PUT /api/search/settings` | Auto search runner (027): limits and why a run can't start, start a run (rotating queries), progress from the extension, unlock 24 h after a halt, edit the `search:` block |

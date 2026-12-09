@@ -7,6 +7,7 @@ import { PreferencesForm } from "./components/PreferencesForm";
 import { ProfileCard } from "./components/ProfileCard";
 import { SearchCard } from "./components/SearchCard";
 import { SourcesCard } from "./components/SourcesCard";
+import { ResumeSetup } from "./components/ResumeSetup";
 import { TextFileEditor } from "./components/SettingsEditors";
 import { Sidebar, type View } from "./components/Sidebar";
 import { StatsPage } from "./components/StatsPage";
@@ -91,6 +92,7 @@ export function App() {
                 <SearchCard />
                 <SourcesCard />
                 <TextFileEditor name="email" title="Email template & resumes" />
+                <ResumeSetup />
               </>
             )}
           </main>

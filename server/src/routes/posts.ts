@@ -3,6 +3,8 @@ import { db } from "../db/index.js";
 import { eventsForPost, logEvent } from "../lib/events.js";
 import { LlmBudgetError } from "../llm/gateway.js";
 import { salaryFrom } from "../lib/salary.js";
+import { tailoringOn } from "../resume/source.js";
+import { dequeuePost, enqueue, queueRow, tailoredRow } from "../resume/store.js";
 import { createDraft, DraftError, EMAILABLE, EMAILABLE_SQL, rejectDraft, setDecision, DRAFTABLE_SQL, type Decision } from "../pipeline/drafts.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { editNote, markApplied, notesFor, writeNote, type NoteRow } from "../pipeline/notes.js";
@@ -183,6 +185,7 @@ function cannotDecide(status: string, decision: Decision | null): string | null 
 function applyDecision(id: number, decision: Decision | null, why: string): number {
   setDecision(id, decision, why);
   if (decision !== "rejected") return 0;
+  dequeuePost(id); // 038
   const live = db.prepare("SELECT id FROM drafts WHERE post_id = ? AND kind = 'email' AND status IN ('drafted', 'approved', 'failed')").all(id) as { id: number }[];
   for (const d of live) rejectDraft(d.id);
   return live.length;
@@ -224,6 +227,13 @@ postsRouter.post("/:id/decision", async (req, res) => {
   if (decision !== "accepted") {
     res.json({ ok: true, decision });
     return;
+  }
+
+  // 038: a job you apply to by hand has no draft, so its resume is queued here.
+  if (p.status === "no_email" && tailoringOn()) {
+    const job = db.prepare("SELECT best_role FROM jobs WHERE post_id = ?").get(id) as { best_role: number | null } | undefined;
+    const role = job?.best_role ?? 0;
+    if (job && !tailoredRow(id, role) && !queueRow(id, role)) enqueue(id, role);
   }
 
   // Accepted: draft it now if it needs one.

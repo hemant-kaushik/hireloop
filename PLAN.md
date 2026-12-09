@@ -404,14 +404,14 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 
 **Done when:** a reply shows up as Replied with your outcome tag, and an unanswered email gets one follow-up in the same thread.
 
-### Phases 5–9 — Approve list, more sources, tailored resume, referrals, Japan (planned, `docs/029`)
+### Phases 5–9 — Approve list, more sources, tailored resume, referrals, Japan (`docs/029`; 5–7 built)
 These are the five phases of the 029 plan, numbered after the four phases above.
 - **Phase 5 · Approve list:** 031 ✅ built: one **To approve** list across sources (its bulk Approve / Reject was removed in 037). (030, multiple profiles, was built and then removed in 036.)
 - **Phase 6 · More sources:** 032 ✅ built: server sources (Greenhouse / Lever / Ashby company watchlist, optional SerpApi Google Jobs, cross-source dedupe, Fetch all + daily schedule). 033 ✅ built: extension capture of Naukri, Indeed, Wellfound, Instahyre, only on pages you open (no auto-scroll, no server fetching); search snippets upgraded by the job page's full description. Accept works on Apply-manually jobs. (034, reading approved jobs in background tabs, was built and then removed in 036.)
 - 035 ✅ built (outside the five phases): experience / location / salary / stack on Posts rows.
-- 036 ✅ built: **removed** multiple profiles (030) and the background full-JD reader (034). One person, one database; no job page is opened for you. 
-- 037 ✅ built: compact Posts rows with highlighted source / experience / location / salary / stack; bulk Approve / Reject removed. The planned changes below moved up again.
-- **Phase 7 · Claude + resume:** 038 the server runs `claude -p` (your Claude Code Pro login, WebSearch / WebFetch only) through a prepare queue with daily caps and a Gemini fallback. 039 `resume.yaml` source of truth → reorder / cut / reword only + claim check → one-page PDF (Playwright), attached to the email.
+- 036 ✅ built: **removed** multiple profiles (030) and the background full-JD reader (034). One person, one database; no job page is opened for you.
+- 037 ✅ built: compact Posts rows with highlighted source / experience / location / salary / stack; bulk Approve / Reject removed. 
+- **Phase 7 · Claude + resume:** 038 ✅ built: the server runs `claude -p` (your Claude Code login, **no tools**) through a prepare queue with daily caps and a Gemini fallback; a snippet-only job waits there until you open it. 039 ✅ built: `resume.yaml` is the source of truth (from your three resumes) → reorder / cut / reword only + claim check → one-page PDF (headless Chrome), attached to the email once you set `checked: true`.
 - **Phase 8 · Referrals + skills:** 040 company research + 3–5 referral people per approved job (LinkedIn links, copy-paste messages). 041 Claude Code skills `/apply-help`, `/reply`, `/skill-gaps` (`/research` and `/tailor` are built into the pipeline instead).
 - **Phase 9 · Japan:** 042 Japan Dev + TokyoDev sources. 043 Japan filters (Japanese level, visa, apply from abroad, JPY salary) and Japan-first ranking. 044 Japanese-format resume (職務経歴書 tailored per job + 履歴書 with photo, birth date and address filled from local profile files, never sent to an LLM).
 - **Later:** 045 Hunter.io work emails for referral people; referral emails go through Drafts → approve → send.

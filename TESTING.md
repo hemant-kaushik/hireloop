@@ -1,4 +1,4 @@
-# HireLoop test checklist (everything built so far: docs 002–037)
+# HireLoop test checklist (everything built so far: docs 002–039)
 
 > **Warning:** your real settings (`profile/preferences.yaml`) has `send.dry_run: false`. Approving a draft in the
 > real app (port 5173) emails a real HR address. Do Part B in the sandbox. Before Part C, set Dry run **on**.
@@ -8,13 +8,14 @@
 | A | terminal + 2 HTML pages | automated tests | 5 min |
 | B | sandbox, UI http://localhost:5183 | every pipeline and UI case on dummy data | 60–90 min |
 | C | your real app, http://localhost:5173 | extension, job sites, job boards, Gmail | spread over a few days |
+| D | sandbox, then your real app | Claude worker, tailored resume, attachment | 45 min |
 
 ---
 
 ## A. Automated tests
 
 - [ ] `npm run typecheck` → no errors
-- [ ] `npm test` → 180 pass, 0 fail
+- [ ] `npm test` → 194 pass, 0 fail
 - [ ] `npm run build` → server and client build
 - [ ] Open `extension/test/parse.test.html` in Chrome → "All N passed"
 - [ ] Open `extension/test/jobsites.test.html` in Chrome → all 15 pass
@@ -191,6 +192,45 @@ Real sending and follow-ups have already happened in your database, so this is a
 - [ ] Reply from that address → Drafts → **Check now** → Replied with a snippet → set an outcome.
 - [ ] Follow-up: set `followup → after_working_days: 1`; next working day a card appears; approve → same Gmail thread. Set it back to 5.
 - [ ] Reply before approving a follow-up → it is skipped.
+
+---
+
+## D. Claude worker and tailored resume (038, 039)
+
+### D1. Setup (terminal)
+- [ ] `npm install -g @anthropic-ai/claude-code`, run `claude`, log in with your Pro account.
+- [ ] `npm run claude:check -w server` → installed: yes, PDF printer found, resume.yaml "not checked yet".
+- [ ] `npm run claude:check -w server -- --call` → test run: OK. (Check the login: `server/.env` `CLAUDE_CONFIG_DIR` picks another one.)
+
+### D2. Check your resume source
+- [ ] Setup → **Tailored resume**: "off: emails link your resume". Open all three previews: one page each.
+- [ ] Read every line. LinkedIn and GitHub in the header open **your** profiles.
+- [ ] Add a typo like `bullets: { omnisync: [nope] }` → the editor refuses to save. Revert.
+
+### D3. Sandbox run (dry run, dummy HR addresses)
+```bash
+data/sandbox/setup.sh        # also copies your resume.yaml; set checked: true on the sandbox's Setup page
+data/sandbox/run.sh --gmail  # --gmail so the dry-run email reaches you
+node data/sandbox/seed.mjs posts
+```
+- [ ] **Process**, then Accept a job with an email → Drafts → **Needs details**: "Tailoring the resume…".
+- [ ] Within a minute it moves to **To review**; the email has no resume link; the card says "by Claude".
+- [ ] **View PDF**: one page, facts all true, order fits the job. Read **What changed** and **Gaps**.
+- [ ] **Regenerate…** with "lead with the MCP server" → a new PDF.
+- [ ] **Edit**: add "Built with Kafka." to a bullet, Save + reprint → ready, with a warning about Kafka. Remove it.
+- [ ] **Use base resume** → "your base resume, unchanged".
+- [ ] **Approve** → your inbox: `[DRY RUN → …]` with `Hemant_Kaushik_Resume.pdf` attached and no Drive link. Open it.
+- [ ] Accept 3 jobs at once → they're tailored one after another.
+- [ ] Accept an Apply-manually job → on its card: **Download PDF**.
+- [ ] Accept a snippet-only job-site job (if you have one) → "Needs the full job description".
+- [ ] Add `CLAUDE_BIN=/nowhere` to the sandbox run (`CLAUDE_BIN=/nowhere data/sandbox/run.sh`) → resumes say "by gemini".
+- [ ] Reject a job while its resume is queued → it leaves the queue.
+
+### D4. Switch it on in your real app
+- [ ] Drafts → decide what to do with anything **Queued**: it still sends with the old link.
+- [ ] Preferences → **Dry run on**. Setup → Resume source → `checked: true` → Save.
+- [ ] Accept one real job → check the PDF → Approve → read the dry-run email and attachment in your inbox.
+- [ ] Only then turn Dry run off.
 
 ---
 
