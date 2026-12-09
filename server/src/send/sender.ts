@@ -11,6 +11,7 @@ import { logEvent } from "../lib/events.js";
 import { contactFromProfile, loadProfile, type Preferences } from "../lib/profile.js";
 import { followupStop, getDraft, recontactReason, type DraftRow } from "../pipeline/drafts.js";
 import { createDueFollowups } from "../pipeline/followups.js";
+import { attachmentsOnDisk, resumeFile } from "../resume/store.js";
 import { scanOne } from "../replies/check.js";
 import { classify, gmailConfigured, transport } from "./mailer.js";
 import { isOpen, label, nextOpen, startOfDay, type SendWindow } from "./window.js";
@@ -173,6 +174,14 @@ export async function tick(now = Date.now()): Promise<string> {
       const again = recontactReason(d.to_email, ctx.prefs.send.recontact_after_days, d.id);
       if (again) return skip(again);
     }
+    // 039: an email that was approved with a resume never goes out without it.
+    const files = d.resume_mode === "attach" ? attachmentsOnDisk(d.attachments) : null;
+    if (d.resume_mode === "attach" && !files) {
+      const msg = "Not sent: the attached resume file is missing. Move it back to review and approve again.";
+      q.fail.run(d.attempts, msg, now, d.id);
+      logEvent(d.post_id, "email_failed", { draft: d.id, kind: "attachment_missing", error: msg });
+      return "failed: attachment";
+    }
     if (Number(q.claim.run(now, d.id).changes) !== 1) return "raced";
 
     const mail = {
@@ -181,6 +190,7 @@ export async function tick(now = Date.now()): Promise<string> {
       subject: dry ? `[DRY RUN → ${d.to_email}] ${d.subject}` : d.subject,
       text: toPlainText(d.body),
       html: toHtml(d.body), // 021: **bold** and links
+      ...(files ? { attachments: files.map((a) => ({ filename: a.filename, path: resumeFile(a.path), contentType: "application/pdf" })) } : {}),
       ...(parent?.message_id ? { inReplyTo: parent.message_id, references: parent.message_id } : {}),
     };
     try {

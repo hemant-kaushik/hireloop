@@ -1,4 +1,4 @@
-// Settings in the browser (018): read / check / save exactly three profile files. No other path is reachable.
+// Settings in the browser (018, 039): read / check / save exactly four profile files. No other path is reachable.
 // Saves are atomic (temp + rename, mode 600) and keep the previous version in profile/.backups/ (last 10 per file).
 // Every save is logged to `events` (file name and size only, never the content).
 
@@ -8,12 +8,14 @@ import { isMap, isNode, parse as parseYaml, parseDocument, Scalar, type Node, ty
 import { config } from "../config.js";
 import { emailContentStatus } from "./email-settings.js";
 import { logEvent } from "./events.js";
+import { resumeContentStatus } from "../resume/source.js";
 import { preferencesContentStatus, profileContentStatus, type FileStatus, type Preferences } from "./profile.js";
 
 export const SETTINGS_FILES = {
   profile: { file: "profile.md", example: "profile.example.md" },
   preferences: { file: "preferences.yaml", example: "preferences.example.yaml" },
   email: { file: "email.yaml", example: "email.example.yaml" },
+  resume: { file: "resume.yaml", example: "resume.example.yaml" },
 } as const;
 export type SettingsName = keyof typeof SETTINGS_FILES;
 export const isSettingsName = (n: string): n is SettingsName => Object.hasOwn(SETTINGS_FILES, n);
@@ -40,7 +42,8 @@ export function readSettings(name: SettingsName): { content: string; exists: boo
 
 /** Same checks as the Setup card, on text that isn't saved yet. */
 export function checkSettings(name: SettingsName, content: string): FileStatus {
-  const full = name === "profile" ? profileContentStatus(content) : name === "preferences" ? preferencesContentStatus(content) : emailContentStatus(content);
+  const checks = { profile: profileContentStatus, preferences: preferencesContentStatus, email: emailContentStatus, resume: resumeContentStatus };
+  const full: FileStatus = checks[name](content);
   const { state, path: p, reason, fix, warnings } = full;
   return { state, path: p, ...(reason && { reason }), ...(fix && { fix }), ...(warnings && { warnings }) };
 }

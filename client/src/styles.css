@@ -412,3 +412,13 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
 .mini-table th, .mini-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .mini-table th { font-weight: 600; color: var(--muted); font-size: 12px; }
 .mini-table td:nth-child(2), .mini-table td:nth-child(3), .mini-table td:nth-child(4) { font-variant-numeric: tabular-nums; }
+
+/* ---- Tailored resume (039) ---- */
+.tailored { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
+.tailored ul { margin: 2px 0 0; padding-left: 18px; }
+.resume-edit { display: flex; flex-direction: column; gap: 10px; }
+.resume-edit label { display: flex; flex-direction: column; gap: 4px; }
+.resume-edit textarea { width: 100%; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; resize: vertical; }
+.resume-edit fieldset { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.resume-bullet { display: flex; gap: 8px; align-items: flex-start; }
+.resume-bullet input { margin-top: 8px; }

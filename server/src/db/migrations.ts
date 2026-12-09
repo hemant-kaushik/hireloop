@@ -282,4 +282,41 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_source_runs_at ON source_runs(at DESC);
   `,
+
+  // v14 — 038 + 039: the Prepare queue, tailored resumes, and emails that attach the PDF.
+  `
+  CREATE TABLE prepare_queue (
+    id          INTEGER PRIMARY KEY,
+    post_id     INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    role_index  INTEGER NOT NULL,
+    state       TEXT NOT NULL,                 -- waiting_jd | queued | running | done | failed
+    note        TEXT,                          -- your "regenerate" note
+    error       TEXT,
+    rev         INTEGER NOT NULL DEFAULT 1,    -- bumped on every new request: an older run's result is dropped
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    UNIQUE (post_id, role_index)
+  );
+  CREATE TABLE tailored_resumes (
+    id          INTEGER PRIMARY KEY,
+    post_id     INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    role_index  INTEGER NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'resume_en',
+    variant     TEXT NOT NULL,
+    status      TEXT NOT NULL,                 -- ready | needs_review
+    choices     TEXT NOT NULL,                 -- JSON: what was picked from resume.yaml, with reworded text
+    changes     TEXT NOT NULL DEFAULT '[]',
+    gaps        TEXT NOT NULL DEFAULT '[]',
+    warnings    TEXT NOT NULL DEFAULT '[]',
+    pdf_path    TEXT NOT NULL,                 -- relative to data/resumes/
+    pages       INTEGER NOT NULL,
+    provider    TEXT,                          -- claude | gemini | groq | base | you
+    model       TEXT,
+    note        TEXT,
+    created_at  INTEGER NOT NULL,
+    UNIQUE (post_id, role_index, kind)
+  );
+  ALTER TABLE drafts ADD COLUMN resume_mode TEXT NOT NULL DEFAULT 'link';  -- link | attach
+  ALTER TABLE drafts ADD COLUMN attachments TEXT;                          -- JSON [{path, filename}], frozen at approval
+  `,
 ];

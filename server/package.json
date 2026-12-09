@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "node --import tsx --test test/*.test.ts",
     "llm:check": "tsx src/scripts/llm-check.ts",
+    "claude:check": "tsx src/scripts/claude-check.ts",
     "replay": "tsx src/scripts/replay.ts",
     "db:reset": "tsx src/scripts/reset-db.ts"
   },

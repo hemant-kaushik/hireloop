@@ -1,0 +1,54 @@
+# Copy to profile/resume.yaml (gitignored). This is the ONLY source a tailored resume is built from: write only true facts.
+# Read it, open the previews on the Setup page, then set `checked: true`. Until then emails keep linking your resume.
+checked: false
+
+name: Your Name
+contact:
+  phone: "+91-0000000000"
+  email: you@example.com
+  linkedin: https://www.linkedin.com/in/your-handle/
+  github: https://github.com/your-handle
+  # portfolio: https://example.com
+
+# Printed in each variant's order. Tailoring only reorders the groups; it never adds a skill.
+skills:
+  - { id: backend, label: Backend, items: [Node.js, Express.js, REST APIs] }
+  - { id: frontend, label: Frontend, items: [React.js, Next.js] }
+  - { id: languages, label: Languages, items: [JavaScript, TypeScript] }
+
+experience:
+  - id: example-co
+    title: Software Engineer
+    company: Example Co
+    dates: 2024 – Present
+    projects:
+      - id: shop
+        name: Shop – an online store
+        tech: [React.js, Express.js, PostgreSQL]
+        bullets:
+          - { id: shop-built, text: "Designed and built the store from scratch, now used by 3 teams." }
+          - { id: shop-cache, label: Caching, text: "Added Redis caching to the busiest pages." }
+  - id: intern
+    title: Developer Intern
+    company: Another Co
+    dates: Jan 2023 – Apr 2023
+    bullets:
+      - { id: intern-pages, text: "Built responsive web pages." }
+
+education:
+  - { degree: B.Tech in Computer Science, school: Example University, dates: 2020 – 2024 }
+
+# One per resume you use today. `name` should match a resume name in email.yaml.
+variants:
+  - id: full-stack
+    name: Full stack
+    match: [full stack, react, node]
+    summary: "Full stack developer with 2 years of experience building web applications with Node.js and React."
+    skills: [frontend, backend, languages]
+    bullets: # which bullets, in order; a job or project left out shows all of its bullets
+      shop: [shop-built, shop-cache]
+  - id: backend
+    name: Backend
+    match: [backend, api]
+    summary: "Backend developer with 2 years of experience building Node.js services."
+    skills: [backend, languages, frontend]

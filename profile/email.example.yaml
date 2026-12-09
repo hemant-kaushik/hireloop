@@ -49,7 +49,8 @@ subject: "Application for {{role}} | {{my_name}}"
 #                           Without {{details}} in the body, they go right after {{highlights}}.
 #   {{relevant_experience}} from the chosen resume
 #   {{resume_stack}}        the chosen resume's `stack` line
-#   {{resume_link}}         the chosen resume's link
+#   {{resume_link}}         the chosen resume's link (left out once the tailored PDF is attached, 039)
+#   {{resume_attached}}     "I've attached my resume." when the tailored PDF is attached; otherwise the line is left out
 #   {{signature}}           name, title, phone
 # A line whose placeholder has no value is left out (except the greeting).
 # **text** is sent in bold. The LLM may also bold 2–3 key phrases in intro/highlights.
@@ -72,6 +73,7 @@ body: |
   {{details}}
 
   **Resume:** {{resume_link}}
+  {{resume_attached}}
 
   If my profile matches the **{{role}}** role or any other current or upcoming opportunities, I'd love to connect.
 
@@ -90,6 +92,7 @@ followup:
     I hope you're doing well. I'm following up on my application for the **{{role}}** role that I sent last week. I'm still very interested and would be glad to share anything else you need.
 
     **Resume:** {{resume_link}}
+    {{resume_attached}}
 
     Thank you for your time!
 
