@@ -20,6 +20,13 @@ import { enqueue, parseAttachments, resumeFile } from "../prepare/resume/store.j
 export const draftsRouter = Router();
 
 const STATUSES = ["drafted", "approved", "sending", "skipped", "rejected", "sent", "test_sent", "failed"];
+/** 046: the Ready page's three segments. */
+const GROUPS: Record<string, string[]> = {
+  review: ["drafted"],
+  queue: ["approved", "sending", "failed"],
+  done: ["sent", "test_sent", "skipped"],
+};
+const inStatuses = (list: string[]) => `status IN (${list.map((x) => `'${x}'`).join(", ")})`;
 
 /**
  * Drafts in To review that can't be approved yet (listed under "Needs details"): a [FILL IN] (023), or an email that
@@ -105,7 +112,7 @@ function withContext(rows: DraftRow[]) {
   });
 }
 
-/** GET /api/drafts?status=drafted|approved|skipped|rejected|all */
+/** GET /api/drafts?status=drafted|approved|skipped|rejected|all, or (046) review|queue|done: the Ready segments. */
 draftsRouter.get("/", (req, res) => {
   createDueFollowups(); // 016: follow-ups that came due since the last look (free, no LLM)
   const status = typeof req.query.status === "string" ? req.query.status : "drafted";
@@ -115,10 +122,12 @@ draftsRouter.get("/", (req, res) => {
     status === "replied" ? "WHERE status = 'sent' AND replied_at IS NOT NULL"
     : status === "needs_details" ? `WHERE ${NEEDS}`
     : status === "drafted" ? `WHERE status = 'drafted' AND NOT ${NEEDS}`
+    : GROUPS[status] ? `WHERE ${inStatuses(GROUPS[status])}`
     : STATUSES.includes(status) ? "WHERE status = ?" : "";
   const order =
-    status === "drafted" || status === "needs_details" ? "ORDER BY created_at ASC, id ASC"
-    : status === "approved" ? "ORDER BY approved_at ASC, id ASC"
+    status === "drafted" || status === "needs_details" || status === "review" ? "ORDER BY created_at ASC, id ASC"
+    : status === "approved" || status === "queue" ? "ORDER BY approved_at ASC, id ASC"
+    : status === "done" ? "ORDER BY COALESCE(sent_at, updated_at) DESC, id DESC"
     : status === "replied" ? "ORDER BY replied_at DESC, id DESC"
     : status === "sent" ? "ORDER BY sent_at DESC, id DESC"
     : "ORDER BY updated_at DESC, id DESC";
@@ -130,6 +139,7 @@ draftsRouter.get("/", (req, res) => {
   counts.replied = (db.prepare("SELECT COUNT(*) AS n FROM drafts WHERE status = 'sent' AND replied_at IS NOT NULL").get() as { n: number }).n;
   counts.needs_details = (db.prepare(`SELECT COUNT(*) AS n FROM drafts WHERE ${NEEDS}`).get() as { n: number }).n;
   counts.drafted = (counts.drafted ?? 0) - counts.needs_details;
+  for (const [g, list] of Object.entries(GROUPS)) counts[g] = (db.prepare(`SELECT COUNT(*) AS n FROM drafts WHERE ${inStatuses(list)}`).get() as { n: number }).n;
   const email = checkEmailSettings();
   let from: string | null = null;
   try {

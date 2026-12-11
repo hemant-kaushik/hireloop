@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { processApi, type RunState } from "../lib/api";
 
 /** Process (LLM) and Re-apply rules (no LLM) buttons, with live progress. */
-export function ProcessBar({ pending, onChange }: { pending: number; onChange: () => void }) {
+/** 046: `extra` (the Fetch jobs button) sits in the same row, so the Inbox has one bar on top. */
+export function ProcessBar({ pending, onChange, extra }: { pending: number; onChange: () => void; extra?: ReactNode }) {
   const [state, setState] = useState<RunState | null>(null);
   const [legacy, setLegacy] = useState(0); // posts extracted before per-role support (010)
   const [message, setMessage] = useState<string | null>(null);
@@ -79,7 +80,8 @@ export function ProcessBar({ pending, onChange }: { pending: number; onChange: (
             Re-extract {legacy} older post{legacy === 1 ? "" : "s"}
           </button>
         )}
-        <span className="muted small">New and failed posts. The LLM is used only for posts that pass the free pre-filter.</span>
+        <span className="spacer" />
+        {extra}
       </div>
       {running && (
         <div className="progress" aria-label="progress">

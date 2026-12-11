@@ -1,20 +1,20 @@
 import { EmailPreview, PhoneLinks } from "../lib/format";
 import { useCallback, useEffect, useState } from "react";
 import { TailoredResume } from "./TailoredResume";
-import { draftsApi, resumeApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
+import { draftsApi, postsApi, resumeApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type PostList, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
+import { PostRow } from "./PostParts";
 
 const POLL_MS = 5000;
-const TABS = [
-  { id: "drafted", label: "To review" },
-  { id: "needs_details", label: "Needs details" }, // 023: drafts with a [FILL IN] the post asks for
-  { id: "approved", label: "Queued" },
-  { id: "sent", label: "Sent" },
-  { id: "replied", label: "Replied" },
-  { id: "test_sent", label: "Test sent" },
-  { id: "failed", label: "Failed" },
-  { id: "skipped", label: "Skipped" },
-  { id: "rejected", label: "Rejected" },
+const PAGE = 50;
+
+// Ready (046): what Claude prepared for the jobs you approved, in three segments.
+type Seg = "review" | "queue" | "done";
+const SEGS: { id: Seg; label: string; empty: string }[] = [
+  { id: "review", label: "To review", empty: "Nothing to review. Approve jobs in the Inbox: Claude drafts their emails here." },
+  { id: "queue", label: "Queued", empty: "Nothing queued. Approved emails wait here for your send hours." },
+  { id: "done", label: "Sent", empty: "Nothing sent yet." },
 ];
+const DRAFT_BADGE: Record<string, string> = { failed: "Failed", sending: "Sending", test_sent: "Test sent", skipped: "Skipped" };
 
 const FILL_IN = /\[FILL IN\]/i;
 
@@ -219,7 +219,7 @@ function DraftEditor({ d, resumes, tailoring, onChange }: { d: Draft; resumes: D
       {needsDetails && (
         <div className="reason small state-warn">
           <strong>Needs details:</strong> replace each <span className="mono">[FILL IN]</span> with your answer, then Save. To fill them
-          automatically next time, add them under <span className="mono">details:</span> in <a href="#/setup">email.yaml</a>.
+          automatically next time, add them under <span className="mono">details:</span> in <a href="#/settings">email.yaml</a>.
         </div>
       )}
 
@@ -560,8 +560,40 @@ function SendPanel() {
   );
 }
 
-export function DraftsPage() {
-  const [tab, setTab] = useState("drafted");
+/** 046: approved jobs with no email to send (apply yourself, or call), or the ones you marked done. */
+function ManualJobs({ view, title, hint }: { view: "ready_manual" | "done_manual"; title: string; hint: string }) {
+  const [data, setData] = useState<PostList | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [limit, setLimit] = useState(PAGE);
+  const load = useCallback(() => postsApi.list({ status: view, limit }).then(setData, () => null), [view, limit]);
+  useEffect(() => {
+    load();
+    const id = setInterval(load, POLL_MS);
+    return () => clearInterval(id);
+  }, [load]);
+  if (!data || data.total === 0) return null;
+  return (
+    <section className="card rows" aria-label={title}>
+      <div className="card-head" style={{ padding: "14px 20px 4px" }}>
+        <h2>
+          {title} <span className="count">{data.total}</span>
+        </h2>
+        <span className="muted small">{hint}</span>
+      </div>
+      {data.posts.map((p) => (
+        <PostRow key={p.id} post={p} open={openId === p.id} onToggle={() => setOpenId(openId === p.id ? null : p.id)} onChange={load} />
+      ))}
+      {data.total > data.posts.length && (
+        <button className="more" onClick={() => setLimit(limit + PAGE)}>
+          Show more ({data.total - data.posts.length} left)
+        </button>
+      )}
+    </section>
+  );
+}
+
+export function ReadyPage() {
+  const [seg, setSeg] = useState<Seg>("review");
   const [data, setData] = useState<DraftList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [run, setRun] = useState<RunState | null>(null);
@@ -569,13 +601,13 @@ export function DraftsPage() {
 
   const load = useCallback(async () => {
     try {
-      const d = await draftsApi.list(tab);
+      const d = await draftsApi.list(seg);
       setData(d);
       setError(null);
     } catch (err) {
       setError(errText(err));
     }
-  }, [tab]);
+  }, [seg]);
 
   useEffect(() => {
     load();
@@ -645,99 +677,120 @@ export function DraftsPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [move]);
 
+  const segInfo = SEGS.find((x) => x.id === seg)!;
   return (
     <div className="main">
       <header className="page-head">
         <div>
-          <h1>Drafts</h1>
-          <p>Review, edit and approve. Approved emails go out in your send hours.</p>
+          <h1>Ready</h1>
+          <p>What Claude prepared for the jobs you approved. Check it, then send: approved emails go out in your send hours.</p>
         </div>
-        <span className="kbd-hint">
-          <kbd>J</kbd>/<kbd>K</kbd> next · <kbd>A</kbd> approve · <kbd>R</kbd> reject
-        </span>
-      </header>
-      <SendPanel />
-      <section className="card process">
-        <RepliesBar onChange={load} />
-      </section>
-      <section className="card process">
-        <div className="process-row">
-          {data && data.linking > 0 && (
-            <button
-              className="btn"
-              onClick={() => confirm(`Switch ${data.linking} email(s) in To review from the resume link to a tailored PDF? (${data.linking} Claude run(s)). Queued and sent emails aren't touched.`) && resumeApi.attachAll().then(load, (err) => setRunMsg(errText(err)))}
-            >
-              Tailor resumes for {data.linking} email{data.linking === 1 ? "" : "s"} in To review
-            </button>
-          )}
-          {data && data.pending > 0 && (
-            <button className="btn primary" onClick={draftAll} disabled={running || !settingsOk}>
-              {running ? `Drafting ${run!.done}/${run!.total}…` : `Draft ${data.pending} accepted post${data.pending === 1 ? "" : "s"} (${data.pending} LLM call${data.pending === 1 ? "" : "s"})`}
-            </button>
-          )}
-          <span className="muted small">
-            {data?.pending === 0 ? "Every accepted post has a draft. " : ""}
-            Accept a match on Posts to draft its email. Approved emails join the send queue.
-            {data?.from && (
-              <>
-                {" "}
-                From: <span className="mono">{data.from}</span>
-              </>
-            )}
+        {seg === "review" && (
+          <span className="kbd-hint">
+            <kbd>J</kbd>/<kbd>K</kbd> next · <kbd>A</kbd> approve · <kbd>R</kbd> reject
           </span>
-        </div>
-        {data && !settingsOk && (
-          <div className="small state-warn">
-            ⚠ <span className="mono">profile/email.yaml</span> is {data.settings.state}
-            {data.settings.reason ? `: ${data.settings.reason}` : ""} <a href="#/setup">Open Setup</a>
-          </div>
         )}
-        {data?.settings.warnings.map((w) => (
-          <div key={w} className="small state-warn">
-            ⚠ {w}
-          </div>
-        ))}
-        {runMsg && <div className="small">{runMsg}</div>}
-      </section>
+      </header>
 
-      <div className="tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)}>
-            {t.label} <span className="count">{counts[t.id] ?? 0}</span>
+      <div className="segments" role="tablist" aria-label="Ready">
+        {SEGS.map((x) => (
+          <button
+            key={x.id}
+            role="tab"
+            aria-selected={seg === x.id}
+            className={`seg ${seg === x.id ? "active" : ""}`}
+            onClick={() => {
+              setSeg(x.id);
+              setSelectedId(null);
+            }}
+          >
+            {x.label} <span className="count">{counts[x.id] ?? 0}</span>
           </button>
         ))}
       </div>
 
-      {error && <div className="card state-bad small">Could not load drafts: {error}. Is the API running?</div>}
-      {data && data.drafts.length === 0 && (
-        <section className="card muted small">
-          {tab === "needs_details" ? "No drafts waiting for details." : tab === "drafted" ? "No drafts to review. Matched posts get a draft when you Process them, or with the button above." : "Nothing here."}
+      {seg === "queue" && <SendPanel />}
+      {seg === "done" && (
+        <section className="card process">
+          <RepliesBar onChange={load} />
+        </section>
+      )}
+      {seg === "review" && data && (data.pending > 0 || data.linking > 0 || !settingsOk || data.settings.warnings.length > 0 || runMsg) && (
+        <section className="card process">
+          <div className="process-row">
+            {data.pending > 0 && (
+              <button className="btn primary" onClick={draftAll} disabled={running || !settingsOk}>
+                {running ? `Drafting ${run!.done}/${run!.total}…` : `Draft them (${data.pending} Claude run${data.pending === 1 ? "" : "s"})`}
+              </button>
+            )}
+            {data.linking > 0 && (
+              <button
+                className="btn"
+                onClick={() =>
+                  confirm(`Switch ${data.linking} email(s) in To review from the resume link to a tailored PDF? (${data.linking} Claude run(s)). Queued and sent emails aren't touched.`) &&
+                  resumeApi.attachAll().then(load, (err) => setRunMsg(errText(err)))
+                }
+              >
+                Tailor resumes for {data.linking} email{data.linking === 1 ? "" : "s"}
+              </button>
+            )}
+            <span className="muted small">
+              {data.pending > 0 ? `${data.pending} approved job${data.pending === 1 ? "" : "s"} still waiting for a draft. ` : ""}
+              {data.from && (
+                <>
+                  From: <span className="mono">{data.from}</span>
+                </>
+              )}
+            </span>
+          </div>
+          {!settingsOk && (
+            <div className="small state-warn">
+              ⚠ <span className="mono">profile/email.yaml</span> is {data.settings.state}
+              {data.settings.reason ? `: ${data.settings.reason}` : ""} <a href="#/settings">Open Settings → Email</a>
+            </div>
+          )}
+          {data.settings.warnings.map((w) => (
+            <div key={w} className="small state-warn">
+              ⚠ {w}
+            </div>
+          ))}
+          {runMsg && <div className="small">{runMsg}</div>}
         </section>
       )}
 
+      {error && <div className="card state-bad small">Could not load: {error}. Is the API running?</div>}
+      {data && list.length === 0 && <section className="card muted small">{segInfo.empty}</section>}
+
       {data && list.length > 0 && selected && (
         <div className="panes">
-          <nav className="card pane-list" aria-label="Drafts in this tab">
-            {list.map((d) => (
-              <button
-                key={d.id}
-                id={`draft-item-${d.id}`}
-                type="button"
-                className={`pane-item ${d.id === selected.id ? "selected" : ""}`}
-                aria-pressed={d.id === selected.id}
-                onClick={() => setSelectedId(d.id)}
-              >
-                <span className={`score-box ${(d.job?.score ?? 0) >= 80 ? "hi" : ""}`} style={{ width: 38, height: 38, fontSize: 14 }}>
-                  {d.kind === "followup" ? "↩" : (d.job?.score ?? "–")}
-                </span>
-                <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                  <span className="t">{d.role_title ?? "Untitled role"}</span>
-                  <span className="s">{[d.job?.company, d.job?.location].filter(Boolean).join(" · ") || d.to_email}</span>
-                  {d.kind === "followup" && <span className="tiny" style={{ color: "var(--accent-text)", fontWeight: 600 }}>FOLLOW-UP</span>}
-                  {d.replied_at && <span className="tiny" style={{ color: "var(--ok)", fontWeight: 600 }}>REPLIED</span>}
-                </span>
-              </button>
-            ))}
+          <nav className="card pane-list" aria-label={segInfo.label}>
+            {list.map((d) => {
+              const needs = d.status === "drafted" && FILL_IN.test(`${d.subject}\n${d.body}`);
+              return (
+                <button
+                  key={d.id}
+                  id={`draft-item-${d.id}`}
+                  type="button"
+                  className={`pane-item ${d.id === selected.id ? "selected" : ""}`}
+                  aria-pressed={d.id === selected.id}
+                  onClick={() => setSelectedId(d.id)}
+                >
+                  <span className={`score-box ${(d.job?.score ?? 0) >= 80 ? "hi" : ""}`} style={{ width: 38, height: 38, fontSize: 14 }}>
+                    {d.kind === "followup" ? "↩" : (d.job?.score ?? "–")}
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                    <span className="t">{d.role_title ?? "Untitled role"}</span>
+                    <span className="s">{[d.job?.company, d.job?.location].filter(Boolean).join(" · ") || d.to_email}</span>
+                    <span className="pane-badges">
+                      {d.kind === "followup" && <span className="badge followup">Follow-up</span>}
+                      {needs && <span className="badge warn">Needs details</span>}
+                      {DRAFT_BADGE[d.status] && <span className={`badge draft-${d.status}`}>{DRAFT_BADGE[d.status]}</span>}
+                      {d.outcome ? <span className="badge ok">{d.outcome.replace(/_/g, " ")}</span> : d.replied_at && <span className="badge ok">Replied</span>}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
           </nav>
           <article key={selected.id} className="card post pane-detail">
             {selected.kind === "followup" && (
@@ -752,6 +805,9 @@ export function DraftsPage() {
           </article>
         </div>
       )}
+
+      {seg === "review" && <ManualJobs view="ready_manual" title="Apply yourself / Call" hint="Approved jobs with no email to send. Mark each one done when you've applied or called." />}
+      {seg === "done" && <ManualJobs view="done_manual" title="Applied / called yourself" hint="Undo on a job puts it back in To review." />}
     </div>
   );
 }

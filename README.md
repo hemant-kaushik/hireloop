@@ -25,33 +25,33 @@ Open **Guide** in the side menu. It walks through the real test (setup → Gmail
 **Fresh start:** stop `npm run dev`, then `npm run db:reset`. The database moves to `data/backups/` (nothing is erased), and the next `npm run dev` creates an empty one. Profile files and `server/.env` are kept.
 
 ## Set up in the browser (018)
-On first run, the UI opens a **setup wizard**: LLM keys → profile → preferences → email & resumes → Gmail. You can also open it any time from **Setup → Run setup wizard**.
+On first run, the UI opens a **setup wizard**: LLM keys → profile → preferences → email & resumes → Gmail. You can also open it any time from **Settings → Run setup wizard**.
 - The **Setup** page lets you edit `profile.md` and `email.yaml` as text, and `preferences.yaml` as a form. Changes are checked as you type, and the last 10 versions are kept in `profile/.backups/`.
 - API keys and the Gmail app password are **never typed in the browser**. They stay in `server/.env`; the wizard shows the lines to add and has free **Test** buttons.
 
 ## Job boards and Google Jobs (032)
-- **Setup → Job sources**: company job boards as `board:slug` (Greenhouse, Lever, Ashby; public APIs, no key), and optional Google Jobs searches (needs `SERPAPI_KEY` in `server/.env`; free plan 250 searches a month, capped by `SERPAPI_MONTHLY_CAP`, default 200).
-- **Posts → Fetch jobs now** (or a daily `sources.fetch_at`) reads them all; nothing is sent to an LLM until you press **Process**. A job's title must match one of your `roles` (or `sources.title_keywords`) to be kept.
+- **Settings → Sources**: company job boards as `board:slug` (Greenhouse, Lever, Ashby; public APIs, no key), and optional Google Jobs searches (needs `SERPAPI_KEY` in `server/.env`; free plan 250 searches a month, capped by `SERPAPI_MONTHLY_CAP`, default 200).
+- **Inbox → Fetch jobs now** (or a daily `sources.fetch_at`) reads them all; nothing is sent to an LLM until you press **Process**. A job's title must match one of your `roles` (or `sources.title_keywords`) to be kept.
 - Jobs are filtered like posts. The same job found in two sources is stored once, with links to both. Most have no HR email, so they land in **Apply manually** with the apply link.
 
 ## Naukri, Indeed, Wellfound, Instahyre, TokyoDev (033, 040)
 - Reload the extension (`chrome://extensions` → HireLoop → ↻) once after updating. Then just browse: the extension reads the jobs on search lists and job pages you open on these sites (it never clicks, scrolls or applies).
-- They appear on Posts with the site's badge and go through the same filters. A job read only from a list is "snippet only": open it once and its full description replaces the snippet.
+- They appear in the Inbox (after Process) with the site's badge and go through the same filters. A job read only from a list is "snippet only": open it once and its full description replaces the snippet.
 - The same job on two sites (or a site and a job board) is stored once, with links to both.
 - **Accept** works on Apply-manually jobs too. For a snippet-only one, use **Open to read full JD**: the extension reads the page you opened.
-- **Posts → To approve** (031): every job you can still approve, best score first.
+- **Inbox** (031; 046): every job you can still approve, best score first.
 
 ## Japan jobs (040, 041)
-- Tick **Japan Dev** on Setup → Job sources. **Fetch jobs now** (or the daily fetch) reads its job list and downloads
+- Tick **Japan Dev** on Settings → Sources. **Fetch jobs now** (or the daily fetch) reads its job list and downloads
   only new jobs whose title fits your title keywords / roles: one page every 2–4 s, at most 40 per fetch
   (`JAPANDEV_MAX_JOBS`).
 - Each job's text starts with its Japanese level, visa sponsorship, whether you can apply from abroad and the salary in yen.
-- **Setup → Preferences → Countries**: tick 🇯🇵 Japan. A **Japan jobs** section appears, with the same filters as
+- **Settings → What jobs I want → Countries**: tick 🇯🇵 Japan. A **Japan jobs** section appears, with the same filters as
   India (roles, locations, experience range, must mention, drop if mentioning, minimum score) plus a minimum salary in
   yen. Jobs that need you to already live in Japan are dropped unless you untick that box.
 - **Posts**: the **All / 🇯🇵 Japan / 🇮🇳 India** switch above the tabs narrows every tab and its count. Japan jobs show
   their Japanese level, visa sponsorship and "lives in JP only" as badges. These never drop a job.
-- After changing preferences, press **Re-apply rules** on Posts.
+- After changing preferences, press **Re-apply rules** in the Inbox.
 
 ## Set up your profile (by hand)
 ```bash
@@ -75,7 +75,7 @@ npm run llm:check -w server -- --call   # + one real test call per provider on a
 Order and models: `LLM_ORDER` (default `gemini,groq`), `GEMINI_MODEL`, `GROQ_MODEL` in `server/.env` (see `.env.example`). Ollama was removed in 045.
 Batches (045): `SCREEN_BATCH_SIZE` posts per call (default 10, max 20). A post missing from the answer, or with an invalid answer, is asked again alone.
 Speed (028): a run sends `LLM_CONCURRENCY` screening calls at once (default 4) and sends each call to whichever provider's rate-limit slot is free first, so Gemini and Groq work together. Set `GEMINI_RPM` / `GROQ_RPM` and the daily caps `GEMINI_RPD` / `GROQ_RPD` to your free-tier limits (on Groq the 8K tokens/min limit means `GROQ_RPM=3`). On free tiers that's ~17 calls/min; with batches of 10, 300 posts take about 2 minutes.
-Processing is manual: click **Process** on the Posts page. Only post text is sent to the LLM, with emails (`[EMAIL1]`, `[EMAIL2]`…) and phone numbers masked.
+Processing is manual: click **Process** in the Inbox. Only post text is sent to the LLM, with emails (`[EMAIL1]`, `[EMAIL2]`…) and phone numbers masked.
 
 ## Post age (015)
 `max_post_age_days: 7` in `preferences.yaml` keeps only posts LinkedIn labels as less than 7 days old ("6d" passes, "1w" doesn't; posts without a label pass). It's a free pre-filter on the server; **Re-apply rules** applies it to posts you already saved.
@@ -88,24 +88,24 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
 
 ## Email drafts (Phase 3)
 - `profile/email.yaml` holds your resumes (Google Drive links, each with `match` words), your signature title, and the subject/body template with `{{placeholders}}`.
-- **Nothing is drafted until you Accept the post** (Posts → Matched / 📞 Phone / Contract). Accept drafts it right away, for its best role, to that role's own email (1 LLM call). Reject moves it to **Rejected**. If drafting can't run then (no LLM budget, email.yaml not ready), **Draft N accepted posts** on Drafts does it later.
+- **Nothing is drafted until you Approve the job** (in the Inbox). Approve drafts it right away, for its best role, to that role's own email (1 LLM call). Reject moves it to **Rejected**. If drafting can't run then (no LLM budget, email.yaml not ready), **Draft N accepted posts** on Drafts does it later.
 - The LLM writes only two parts of your template: `{{intro}}` and `{{highlights}}`. It sees `profile.md` without your Contact section and with your name replaced by `[MY_NAME]`, plus the job's extracted facts. It never sees the post, the author or any email address.
 - The app fills in the greeting (the first name in the HR email address, else "Hi,"), the resume link and `stack` line, and the signature (name, title, phone).
 - **Following the post (023).** The same LLM calls also read what the post asks for:
   - **Good-to-have skills.** For example, a MERN role with "good to have: LLM, RAG". These steer the resume choice and get a short mention in the highlights when your profile has them.
   - **How to apply.** When the post gives a subject format, the draft uses it. Instructions the email can't follow (attach a PDF, apply on a form) show as warnings on the card, along with the post's own instructions.
   - **Details asked for** ("share current CTC, expected CTC, notice period"). These are added as `**Label:** value` lines from the `details:` answers in `email.yaml`. Only the labels go to the LLM.
-  - A detail with no answer reads `[FILL IN]`. That draft waits in **Drafts → Needs details** and can't be approved until you replace it.
+  - A detail with no answer reads `[FILL IN]`. That draft waits in **Ready → To review (Needs details badge)** and can't be approved until you replace it.
   - Posts processed before 023: use **Re-extract** on the post, then **Regenerate** the draft.
 - **Resume choice:** the LLM picks the resume that fits the whole post, with the required stack first and the good-to-have skills next. When it can't, the resume whose `match` words fit best is used. A resume you change by hand is kept when you Regenerate.
 - Write `**text**` in the template for bold: emails are sent as formatted HTML with a plain-text copy. The LLM may bold 2–3 key phrases.
-- **Posts → Matched / 📞 Phone / Contract** show only posts you haven't decided on. Accepted ones are under **Accepted** until their email is queued, sent or skipped (you already emailed that address recently): then they move to **✉ Emailed**. Posts you reject, or whose email you reject on Drafts, are under **Rejected**. Apply-manually posts you mark applied move to **✓ Applied**.
+- **Inbox** shows only jobs you haven't decided on (046: a type badge instead of the old tabs). Approved ones move to **Ready**; their email is queued, sent or skipped (you already emailed that address recently): then they move to **✉ Emailed**. Posts you reject, or whose email you reject on Drafts, are under **Rejected**. Apply-manually posts you mark applied move to **✓ Applied**.
 - **Contract** lists fitting contract / C2H / freelance jobs (`disable_rules: [contract]` puts them back in Matched). `min_score` in preferences.yaml sends fitting posts that score below it to Filtered out. Click **Re-apply rules** after changing either.
-- On Drafts, **Show full post** shows the whole post next to its email.
-- Accepting a 📞 Phone post that has no email puts it in **📱 Mobile**, your call list. **Filtered out** lists every dropped post (pre-filtered, blocked, not a job, or your rules), and each row says why.
-- **Posts → 📞 Phone** lists posts that passed every filter and have an HR phone number (phone only, or phone + email: those still get an email draft). Email-only posts stay in Matched, with tap-to-call numbers on the post and its draft.
+- In Ready, **Show full post** shows the whole post next to its email.
+- Approving a 📞 Phone post that has no email puts it in **Ready → To review → Apply yourself / Call**, with **Mark called**. **Inbox → History → Filtered out** lists every dropped post (pre-filtered, blocked, not a job, or your rules), and each row says why.
+- The **📞 Phone** badge in the Inbox marks posts that passed every filter and have an HR phone number (phone only, or phone + email: those still get an email draft). Email-only posts have the ✉ Email badge, with tap-to-call numbers on the post and its draft.
 - Words or numbers in the draft that aren't in `profile.md` are flagged on the card.
-- **Drafts** page:
+- **Ready** page (046: To review · Queued · Sent; Needs details, Failed, Replied and Follow-up are badges):
   - Edit the To address, the resume, the subject and the body.
   - **Approve**, **Reject**, or **Regenerate** with an optional hint (1 LLM call).
   - For job lists, **Draft this role** for other fitting roles that use a different address.
@@ -115,13 +115,13 @@ Processing is manual: click **Process** on the Posts page. Only post text is sen
 ## Tailored resume, attached (038, 039)
 Each accepted job gets a one-page resume tailored to it, and that PDF is attached to the email.
 
-1. **Check `profile/resume.yaml`** (Setup → Resume source; template: `profile/resume.example.yaml`). It is the only
+1. **Check `profile/resume.yaml`** (Settings → Profile → Resume source; template: `profile/resume.example.yaml`). It is the only
    source a tailored resume may use. Open the preview of each variant, then set `checked: true`. Until then nothing
    changes: emails keep linking your resume.
 2. **Claude** (optional): install Claude Code (`npm install -g @anthropic-ai/claude-code`), run `claude` once and log
    in, then `npm run claude:check -w server -- --call`. No API key. Not on PATH or another login folder: set
    `CLAUDE_BIN` / `CLAUDE_CONFIG_DIR` in `server/.env`. Without Claude, Gemini / Groq tailor the resume.
-3. **Accept a job** → the email is drafted and its resume is queued. It waits in **Drafts → Needs details** until the
+3. **Approve a job** → the email is drafted and its resume is queued. It waits in **Ready → To review (Needs details badge)** until the
    PDF is ready, then moves to **To review**.
 4. **Review:** View PDF, what changed, gaps. **Regenerate…** (with a note), **Use base resume** (no AI), **Edit**.
    Amber warnings mean a rewrite contains something `resume.yaml` doesn't: fix it, or **Use it anyway**.
@@ -145,7 +145,7 @@ The model instructions are skill files in `.claude/skills/`: `screen-jobs` (sent
    GMAIL_USER=you@gmail.com           # must be the Email in profile/profile.md
    GMAIL_APP_PASSWORD=abcd efgh ijkl mnop
    ```
-   Restart `npm run dev`. The Setup page's Gmail line turns green; **Drafts → Send test email** checks the password.
+   Restart `npm run dev`. Settings → System's Gmail line turns green; **Ready → Queued → Send test email** checks the password.
 2. **Dry run first** (`send.dry_run: true`, the default): approved emails go to **you** as `[DRY RUN → hr@…]` and land in **Test sent**. **Send for real** queues one for HR once `dry_run: false`.
 3. **When emails go out:**
    - one at a time, only on `send.days` between `send.hours` (default Mon–Fri 09:30–18:30, Asia/Kolkata)
@@ -154,7 +154,7 @@ The model instructions are skill files in `.claude/skills/`: `screen-jobs` (sent
 4. **Pause** stops the queue; it stays paused after a restart. A wrong password or Gmail's daily limit pauses it automatically.
 5. If the server stops mid-send, that draft becomes **Failed**: check your Gmail Sent folder before you click Retry.
 
-**Replies (Phase 4):** Drafts → **Check now** reads your Gmail over IMAP: read-only, with the same app password, and only when you click.
+**Replies (Phase 4):** Ready → Sent → **Check now** reads your Gmail over IMAP: read-only, with the same app password, and only when you click.
 - It looks at the Gmail thread of each email HireLoop sent, plus messages from those HR addresses.
 - Replies move the email to the **Replied** tab, with a short snippet. Auto-replies and bounces are labelled.
 - You tag the outcome: interview / rejected / other / bounced.
@@ -226,7 +226,7 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email` / `resume`: read (or the example), save (checked, backed up), check without saving |
 | `GET/PUT /api/settings/preferences` | Preferences as form values; only changed lines are rewritten |
 | `GET /api/settings/secrets` · `POST /api/settings/test/llm` · `/test/gmail` | Which keys are set (never their values); free key test (lists models); Gmail login test |
-| `GET /api/today` | Today page + side-menu counts: what needs you, 7-day funnel, up next, recent activity, send status |
+| `GET /api/today` | Overview drawer (Today) + side-menu counts: what needs you, 7-day funnel, up next, recent activity, send status |
 | `PUT /api/drafts/:id/outcome` | `{ outcome: interview\|rejected\|other\|bounced\|null }` |
 | `POST /api/posts/:id/applied` | `{ applied: true\|false }` mark that you applied |
 | `POST /api/posts/:id/decision` | `{ decision: "accepted"\|"rejected"\|null }`: Accept drafts the email (1 LLM call); Reject rejects its unsent emails |

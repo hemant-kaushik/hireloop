@@ -27,7 +27,7 @@ function useSourcesStatus() {
   return { st, load };
 }
 
-/** Posts page: one button, and what the last fetch found. */
+/** Inbox (046): one button, and what the last fetch found. */
 export function FetchJobsButton({ onDone }: { onDone?: () => void }) {
   const { st, load } = useSourcesStatus();
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +59,7 @@ export function FetchJobsButton({ onDone }: { onDone?: () => void }) {
         {st.running
           ? "Reading job boards…"
           : last
-            ? `Last fetch ${when(last.at)}: ${newJobs} new${errors ? `, ${errors} source(s) failed (see Setup)` : ""}`
+            ? `Last fetch ${when(last.at)}: ${newJobs} new${errors ? `, ${errors} source(s) failed (see Settings → Sources)` : ""}`
             : "Not fetched yet"}
       </span>
       {error && <span className="small state-bad">{error}</span>}
@@ -67,7 +67,7 @@ export function FetchJobsButton({ onDone }: { onDone?: () => void }) {
   );
 }
 
-/** Setup page: your lists, the last fetch per source, SerpApi usage. */
+/** Settings → Sources: your lists, the last fetch per source, SerpApi usage. */
 export function SourcesCard() {
   const { st, load } = useSourcesStatus();
   const [v, setV] = useState<SourcesSettings | null>(null);
