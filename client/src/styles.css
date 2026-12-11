@@ -340,6 +340,15 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
 .post-row .what .fact.loc { flex-shrink: 0; max-width: 30%; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); }
 .post-row .what .fact.pay { flex-shrink: 0; max-width: 28%; background: var(--ok-soft); color: var(--ok); }
 .post-row .what .fact.stack { background: var(--warn-soft); color: var(--warn); }
+/* 041: Japan facts, shown only */
+.post-row .what .fact.jp { flex-shrink: 0; background: var(--accent-soft); color: var(--accent-text); }
+.post-row .what .fact.jp.yes { background: var(--ok-soft); color: var(--ok); }
+.post-row .what .fact.jp.no { background: var(--warn-soft); color: var(--warn); }
+/* 041: All / Japan / India switch above the Posts tabs */
+.country-switch { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; flex-wrap: wrap; }
+.country-switch .chip { border: 1px solid var(--line); background: var(--surface, transparent); color: var(--ink); border-radius: 999px; padding: 3px 12px; font-size: 13px; cursor: pointer; }
+.country-switch .chip.active { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+.country-switch .chip .count { margin-left: 6px; color: var(--muted); font-size: 12px; }
 .post-row .age { justify-self: start; font-size: 11px; padding: 1px 7px; }
 .post-row .decision { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; }
 .post-row .decision .badge { font-size: 11px; font-weight: 500; padding: 0 7px; }

@@ -143,7 +143,7 @@ export function maskContacts(text: string): string {
     .replace(PHONE_RE, "[PHONE]");
 }
 
-export const SYSTEM_PROMPT = `You extract structured data from one LinkedIn post for a software developer in India who is looking for a job.
+export const SYSTEM_PROMPT = `You extract structured data from one job post (a LinkedIn post or a job board listing) for a software developer who is looking for a job in India or Japan.
 Reply with ONE JSON object and nothing else. Use only facts written in the post; never guess or invent. Use null when something isn't stated.
 Emails in the post are replaced by numbered placeholders [EMAIL1], [EMAIL2]…, and phone numbers by [PHONE].`;
 

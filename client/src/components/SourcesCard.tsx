@@ -119,7 +119,7 @@ export function SourcesCard() {
         </button>
       </div>
       <p className="small muted">
-        Company job boards and Google Jobs, read by the server (no browser, no LinkedIn). Jobs go through the same filters as posts; press Process after a
+        Company job boards, Google Jobs and Japan Dev, read by the server (no browser, no LinkedIn). Jobs go through the same filters as posts; press Process after a
         fetch.
       </p>
 
@@ -139,6 +139,16 @@ export function SourcesCard() {
           {st.serpapi.configured
             ? `SerpApi: ${st.serpapi.usedThisMonth} of ${st.serpapi.cap} searches used this month (one per search per fetch).`
             : `Needs a free SerpApi key: add SERPAPI_KEY to server/.env, then restart.`}
+        </span>
+      </label>
+
+      <label className="small">
+        <input type="checkbox" checked={!!v.japandev} onChange={(e) => setV({ ...v, japandev: e.target.checked })} /> <strong>Japan Dev</strong> (japan-dev.com, jobs in
+        Japan)
+        <span className="tiny muted">
+          {" "}
+          · only new jobs whose title fits the keywords below are downloaded, one every few seconds. TokyoDev is read by the extension from pages you
+          open.
         </span>
       </label>
 

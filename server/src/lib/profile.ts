@@ -5,6 +5,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { config } from "../config.js";
+import { COUNTRIES, type Country } from "./country.js";
+import type { Currency } from "./salary.js";
 import { RULE_IDS } from "../pipeline/prefilter.js";
 import { checkEmailSettings } from "./email-settings.js";
 
@@ -45,7 +47,48 @@ export type Preferences = {
   };
   search: SearchPrefs; // 027: auto search runner (optional block; defaults fill every gap)
   sources: SourcesPrefs; // 032: job boards + Google Jobs fetched by the server (optional block)
+  countries: Country[]; // 041: which countries you want jobs from; missing = [india]
+  min_salary_lpa: number; // 041: India jobs stating a yearly salary below this are filtered out; 0 = off
+  japan: JapanPrefs; // 041: the job filters for Japan jobs (the top-level ones are India's)
 };
+
+/** 041: Japan's job filters. Same meaning as the top-level (India) fields. */
+export type JapanPrefs = {
+  roles: string[]; // empty = your India roles
+  locations: string[];
+  accept_exp_range: [number, number];
+  must_have_any: string[];
+  avoid: string[];
+  min_score: number;
+  min_salary_jpy: number; // yen a year; 0 = off
+  drop_residents_only: boolean; // drop jobs that need you to already live in Japan
+};
+const JAPAN_KEYS = ["roles", "locations", "accept_exp_range", "must_have_any", "avoid", "min_score", "min_salary_jpy", "drop_residents_only"];
+
+/** 041: the filter fields rules.ts uses for a job in this country. */
+export type CountryPrefs = Pick<Preferences, "roles" | "my_experience_years" | "accept_exp_range" | "locations" | "must_have_any" | "avoid" | "disable_rules" | "min_score"> & {
+  min_salary: { amount: number; currency: Currency } | null;
+};
+
+/** Older callers (tests, replay) may pass preferences without the 041 fields: Japan then uses the India filters. */
+export type PrefsInput = Pick<Preferences, "roles" | "my_experience_years" | "accept_exp_range" | "locations" | "must_have_any" | "avoid" | "disable_rules" | "min_score"> &
+  Partial<Pick<Preferences, "japan" | "min_salary_lpa">>;
+
+export function prefsFor(p: PrefsInput, country: Country): CountryPrefs {
+  const shared = { my_experience_years: p.my_experience_years, disable_rules: p.disable_rules };
+  if (country === "japan" && p.japan) {
+    const j = p.japan;
+    return {
+      ...shared, roles: j.roles.length ? j.roles : p.roles, locations: j.locations, accept_exp_range: j.accept_exp_range,
+      must_have_any: j.must_have_any, avoid: j.avoid, min_score: j.min_score,
+      min_salary: j.min_salary_jpy > 0 ? { amount: j.min_salary_jpy, currency: "JPY" } : null,
+    };
+  }
+  return {
+    ...shared, roles: p.roles, locations: p.locations, accept_exp_range: p.accept_exp_range, must_have_any: p.must_have_any,
+    avoid: p.avoid, min_score: p.min_score, min_salary: (p.min_salary_lpa ?? 0) > 0 ? { amount: (p.min_salary_lpa ?? 0) * 1e5, currency: "INR" } : null,
+  };
+}
 
 /** 032: server-fetched job sources. */
 export type SourcesPrefs = {
@@ -53,8 +96,9 @@ export type SourcesPrefs = {
   serpapi_queries: string[]; // Google Jobs searches; "query | location" sets a location
   title_keywords: string[]; // keep a job only if its title has one; empty = use `roles`
   fetch_at: string; // "HH:MM" daily fetch in send.timezone; "" = button only
+  japandev: boolean; // 040: fetch Japan Dev (japan-dev.com) too
 };
-export const SOURCES_DEFAULTS: SourcesPrefs = { watchlist: [], serpapi_queries: [], title_keywords: [], fetch_at: "" };
+export const SOURCES_DEFAULTS: SourcesPrefs = { watchlist: [], serpapi_queries: [], title_keywords: [], fetch_at: "", japandev: false };
 export const BOARDS = ["greenhouse", "lever", "ashby"] as const;
 export const WATCH_RE = /^(greenhouse|lever|ashby):([A-Za-z0-9][A-Za-z0-9._-]{0,79})$/;
 
@@ -209,7 +253,7 @@ function range(v: unknown, key: string, issues: Issues, opts: { def?: [number, n
   return [lo, hi];
 }
 
-const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send", "search", "sources"];
+const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send", "search", "sources", "countries", "min_salary_lpa", "japan"];
 const SEND_KEYS = ["daily_cap", "gap_seconds", "recontact_after_days", "dry_run", "days", "hours", "timezone"];
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -363,6 +407,52 @@ export function sourcesPrefs(raw: unknown, warnings: string[]): SourcesPrefs {
     if (HHMM.test(t)) out.fetch_at = t;
     else warnings.push(`\`sources.fetch_at\` must be a quoted time like "08:30" (or empty); the daily fetch is off.`);
   }
+  if (o.japandev !== undefined && o.japandev !== null) {
+    if (typeof o.japandev === "boolean") out.japandev = o.japandev;
+    else warnings.push("`sources.japandev` must be true or false; Japan Dev isn't fetched.");
+  }
+  return out;
+}
+
+/** 041: `countries:`. Missing = [india] (how it worked before Japan). */
+function countriesOf(v: unknown, issues: Issues): Country[] {
+  if (v === undefined || v === null) return ["india"];
+  if (!Array.isArray(v)) {
+    issues.errors.push("`countries` must be a list, e.g. [india, japan].");
+    return ["india"];
+  }
+  const raw = [...new Set(v.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+  const bad = raw.filter((c) => !(COUNTRIES as readonly string[]).includes(c));
+  if (bad.length) issues.errors.push(`\`countries\`: unknown ${bad.join(", ")}. Use ${COUNTRIES.join(", ")}.`);
+  const out = raw.filter((c): c is Country => (COUNTRIES as readonly string[]).includes(c));
+  if (!out.length && !bad.length) issues.errors.push("`countries` must have at least one of india, japan.");
+  return out.length ? out : ["india"];
+}
+
+/** 041: the `japan:` block. Missing = no location / skill filters, your India roles and experience range. */
+function japanPrefs(raw: unknown, india: { accept_exp_range: [number, number] }, issues: Issues): JapanPrefs {
+  const out: JapanPrefs = {
+    roles: [], locations: [], accept_exp_range: india.accept_exp_range, must_have_any: [], avoid: [], min_score: 0, min_salary_jpy: 0, drop_residents_only: true,
+  };
+  if (raw === undefined || raw === null) return out;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    issues.errors.push("`japan` must be a mapping (roles:, locations:, …).");
+    return out;
+  }
+  const o = raw as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!JAPAN_KEYS.includes(k)) issues.warnings.push(`Unknown key \`japan.${k}\` is ignored.`);
+  const list = (k: string) => stringList({ [`japan.${k}`]: o[k] }, `japan.${k}`, issues);
+  out.roles = list("roles");
+  out.locations = list("locations");
+  out.must_have_any = list("must_have_any");
+  out.avoid = list("avoid");
+  if (o.accept_exp_range !== undefined && o.accept_exp_range !== null) out.accept_exp_range = range(o.accept_exp_range, "japan.accept_exp_range", issues, { min: 0 });
+  out.min_score = num(o.min_score, "japan.min_score", issues, { def: 0, min: 0, max: 100 });
+  out.min_salary_jpy = num(o.min_salary_jpy, "japan.min_salary_jpy", issues, { def: 0, min: 0, max: 100_000_000 });
+  if (o.drop_residents_only !== undefined && o.drop_residents_only !== null) {
+    if (typeof o.drop_residents_only === "boolean") out.drop_residents_only = o.drop_residents_only;
+    else issues.errors.push("`japan.drop_residents_only` must be true or false.");
+  }
   return out;
 }
 
@@ -409,7 +499,17 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
     },
     search: searchPrefs(obj.search, issues.warnings),
     sources: sourcesPrefs(obj.sources, issues.warnings),
+    countries: countriesOf(obj.countries, issues),
+    min_salary_lpa: num(obj.min_salary_lpa, "min_salary_lpa", issues, { def: 0, min: 0, max: 1000 }),
+    japan: { roles: [], locations: [], accept_exp_range: [0, 0], must_have_any: [], avoid: [], min_score: 0, min_salary_jpy: 0, drop_residents_only: true },
   };
+  prefs.japan = japanPrefs(obj.japan, prefs, issues);
+  if (prefs.sources.japandev && !prefs.countries.includes("japan")) {
+    issues.warnings.push("Japan Dev is on but `countries` has no japan, so its jobs are dropped as Outside your countries.");
+  }
+  if (prefs.countries.includes("japan") && obj.japan && prefs.japan.locations.length === 0) {
+    issues.warnings.push("`japan.locations` is empty, so Japan jobs won't be filtered by location.");
+  }
   const badRules = prefs.disable_rules.filter((r) => !(RULE_IDS as readonly string[]).includes(r));
   if (badRules.length) issues.errors.push(`\`disable_rules\`: unknown rule(s) ${badRules.join(", ")}. Valid: ${RULE_IDS.join(", ")}.`);
   if (prefs.locations.length === 0) issues.warnings.push("`locations` is empty, so posts won't be filtered by location.");

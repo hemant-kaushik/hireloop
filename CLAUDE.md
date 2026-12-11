@@ -19,8 +19,8 @@ Read `PLAN.md` first. It has the architecture, data model and phases.
 
 ## Conventions
 - Secrets only in `server/.env`; the client never sees a key.
-- All DOM selectors (LinkedIn and the job sites: Naukri, Indeed, Wellfound, Instahyre) live in `extension/selectors.js`.
+- All DOM selectors (LinkedIn and the job sites: Naukri, Indeed, Wellfound, Instahyre, TokyoDev) live in `extension/selectors.js`.
 - Never add automation that clicks, connects or messages on LinkedIn. The only automation allowed is the scrolling in the auto search runner (`docs/027`), within its limits and kill switches.
-- On Naukri, Indeed, Wellfound and Instahyre the extension only reads pages. Never open pages by itself, click, apply or message there.
+- On Naukri, Indeed, Wellfound, Instahyre and TokyoDev the extension only reads pages. Never open pages by itself, click, apply or message there.
 - Real profile files (`profile/profile.md`, `profile/preferences.yaml`, `profile/resume.pdf`) are gitignored; `*.example.*` templates are committed.
 - Every pipeline decision is logged to the `events` table.

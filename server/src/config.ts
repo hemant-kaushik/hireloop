@@ -37,6 +37,12 @@ export const config = {
     serpapiKey: (process.env.SERPAPI_KEY ?? "").trim(),
     serpapiMonthlyCap: num("SERPAPI_MONTHLY_CAP", 200),
   },
+  /** 040: Japan Dev job pages downloaded per fetch (only new jobs), and the average wait before each one in ms
+   *  (±1 s at random; tests set 0). Read on each use (tests change it). */
+  get japandev() {
+    const delay = Number(process.env.JAPANDEV_DELAY_MS ?? "");
+    return { maxJobs: num("JAPANDEV_MAX_JOBS", 40), delayMs: process.env.JAPANDEV_DELAY_MS?.trim() && Number.isFinite(delay) && delay >= 0 ? delay : 3000 };
+  },
   /** 038: Claude Code in headless mode, using its own login (never an API key). Read on each use (tests change it). */
   get claude() {
     return {

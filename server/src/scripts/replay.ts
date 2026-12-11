@@ -14,7 +14,8 @@ import { config } from "../config.js";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile.js";
+import { countryOf } from "../lib/country.js";
+import { loadProfile, prefsFor, skillsFromProfile, type Preferences } from "../lib/profile.js";
 import { PER_ROLE_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
 import { prefilter } from "../pipeline/prefilter.js";
 import { applyRules } from "../pipeline/rules.js";
@@ -68,7 +69,7 @@ function group(reasons: string[]): { reason: string; count: number }[] {
   return [...m].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
 }
 
-export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<Preferences, "send" | "search" | "sources">; skills?: string[] } = {}): Report {
+export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<Preferences, "send" | "search" | "sources" | "countries" | "min_salary_lpa" | "japan"> & Partial<Pick<Preferences, "countries" | "min_salary_lpa" | "japan">>; skills?: string[] } = {}): Report {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const posts = db.prepare("SELECT id, status, reject_reason, author, text, raw_text, emails, posted_label, phones, source FROM posts ORDER BY id").all() as PostRow[];
@@ -129,7 +130,8 @@ export function buildReport(dbPath: string, opts: { all?: boolean; prefs?: Omit<
             to = "new";
             reason = "passes the pre-filter now; needs Process (LLM)";
           } else {
-            const out = applyRules({ text: body, extraction: rowToExtraction(j), prefs, skills: skills ?? [], emails: JSON.parse(p.emails), phones: JSON.parse(p.phones ?? "[]") });
+            const country = countryOf({ source: p.source, text: body }); // 041
+            const out = applyRules({ text: body, extraction: rowToExtraction(j), prefs: prefsFor(prefs, country), skills: skills ?? [], emails: JSON.parse(p.emails), phones: JSON.parse(p.phones ?? "[]") });
             to = out.status;
             reason = out.filterReasons.join("; ") || null;
           }

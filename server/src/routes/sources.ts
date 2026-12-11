@@ -21,7 +21,7 @@ sourcesRouter.get("/status", (_req, res) => {
 sourcesRouter.post("/fetch", (_req, res) => {
   const st = sourcesStatus();
   if (st.running) return void res.status(409).json({ ok: false, error: "A fetch is already running" });
-  if (!st.targets.length) return void res.status(400).json({ ok: false, error: "No job sources yet: add a board or a Google Jobs search on Setup → Job sources." });
+  if (!st.targets.length) return void res.status(400).json({ ok: false, error: "No job sources yet: add a board or a Google Jobs search, or tick Japan Dev, on Setup → Job sources." });
   startFetch("manual");
   res.json({ ok: true, started: true, targets: st.targets.length });
 });
@@ -43,6 +43,8 @@ sourcesRouter.put("/settings", (req, res) => {
         node.flow = val.length <= 4;
         for (const it of node.items) if (it instanceof Scalar && typeof it.value === "string") it.type = Scalar.QUOTE_DOUBLE;
         doc.setIn(["sources", k], node);
+      } else if (typeof val === "boolean") {
+        doc.setIn(["sources", k], val); // 040: japandev
       } else {
         const node = doc.createNode(String(val ?? "").trim()) as Scalar;
         node.type = Scalar.QUOTE_DOUBLE;

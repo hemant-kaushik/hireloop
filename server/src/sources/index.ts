@@ -10,15 +10,16 @@ import { hasTerm } from "../lib/match.js";
 import { loadPreferences, WATCH_RE, type Preferences } from "../lib/profile.js";
 import { ingestJobs } from "../routes/ingest.js";
 import { FETCH_BOARD } from "./boards.js";
+import { fetchJapanDev } from "./japandev.js";
 import { fetchSerpapi } from "./serpapi.js";
 import type { BoardSource, SourceJob } from "./types.js";
 
-export type Target = { source: BoardSource | "serpapi"; target: string };
-export type SourcesConfig = { targets: Target[]; keywords: string[]; fetchAt: string; timezone: string; problems: string[] };
+export type Target = { source: BoardSource | "serpapi" | "japandev"; target: string };
+export type SourcesConfig = { targets: Target[]; keywords: string[]; japanKeywords: string[]; fetchAt: string; timezone: string; problems: string[] };
 
 /** The `sources:` block of preferences.yaml, duplicates dropped. If the file doesn't load, `problems` says why. */
 export function sourcesConfig(): SourcesConfig {
-  const out: SourcesConfig = { targets: [], keywords: [], fetchAt: "", timezone: "Asia/Kolkata", problems: [] };
+  const out: SourcesConfig = { targets: [], keywords: [], japanKeywords: [], fetchAt: "", timezone: "Asia/Kolkata", problems: [] };
   let p: Preferences;
   try {
     p = loadPreferences();
@@ -41,9 +42,13 @@ export function sourcesConfig(): SourcesConfig {
     if (m) add({ source: m[1] as BoardSource, target: m[2] });
   }
   for (const q of p.sources.serpapi_queries) add({ source: "serpapi", target: q });
+  if (p.sources.japandev) add({ source: "japandev", target: "japan-dev.com" }); // 040
   // Title gate words: title_keywords if set, else your roles.
   const words = p.sources.title_keywords.length ? p.sources.title_keywords : p.roles;
-  out.keywords = [...new Set(words.map((k) => k.trim().toLowerCase()).filter(Boolean))];
+  const clean = (list: string[]) => [...new Set(list.map((k) => k.trim().toLowerCase()).filter(Boolean))];
+  out.keywords = clean(words);
+  // 041: Japan Dev uses your Japan roles when they're set (title_keywords still wins for every source).
+  out.japanKeywords = clean(p.sources.title_keywords.length ? p.sources.title_keywords : p.japan.roles.length ? p.japan.roles : p.roles);
   return out;
 }
 
@@ -62,7 +67,24 @@ const monthStart = (now = Date.now()) => {
 export const serpapiUsedThisMonth = (now = Date.now()): number =>
   Number((db.prepare("SELECT COALESCE(SUM(calls), 0) AS n FROM source_runs WHERE source = 'serpapi' AND at >= ?").get(monthStart(now)) as { n: number }).n);
 
-async function fetchTarget(t: Target): Promise<{ jobs: SourceJob[]; calls: number }> {
+const knownKey = db.prepare("SELECT 1 FROM posts WHERE urn = ?");
+
+async function fetchTarget(t: Target, keywords: string[]): Promise<{ jobs: SourceJob[]; calls: number; found?: number; note?: string }> {
+  if (t.source === "japandev") {
+    // 040: only new jobs whose link fits your keywords are downloaded, one at a time with a pause.
+    const { maxJobs, delayMs } = config.japandev;
+    const r = await fetchJapanDev({
+      isKnown: (key) => !!knownKey.get(key),
+      fits: (title) => titleFits(title, keywords),
+      maxJobs,
+      delayMs: () => (delayMs > 0 ? Math.max(0, delayMs - 1000 + Math.random() * 2000) : 0),
+    });
+    const notes = [
+      r.skipped ? `${r.skipped} more new job(s) next fetch (JAPANDEV_MAX_JOBS = ${maxJobs})` : "",
+      r.failed.length ? `${r.failed.length} page(s) failed: ${r.failed[0]}` : "",
+    ].filter(Boolean);
+    return { jobs: r.jobs, calls: 0, found: r.found, note: notes.join("; ") || undefined };
+  }
   if (t.source !== "serpapi") return { jobs: (await FETCH_BOARD[t.source](t.target)).jobs, calls: 0 };
   if (!config.sources.serpapiKey) throw new Error("SERPAPI_KEY isn't set in server/.env, so Google Jobs searches are skipped");
   return { jobs: await fetchSerpapi(t.target, config.sources.serpapiKey), calls: 1 };
@@ -92,14 +114,16 @@ export async function fetchAll(trigger: "manual" | "daily" = "manual", now = Dat
           if (serpBudget <= 0) throw new Error(`SerpApi monthly cap reached (${config.sources.serpapiMonthlyCap} searches, SERPAPI_MONTHLY_CAP); next month it starts again`);
           serpBudget--;
         }
-        const { jobs, calls } = await fetchTarget(t);
+        const keywords = t.source === "japandev" ? cfg.japanKeywords : cfg.keywords;
+        const { jobs, calls, found, note } = await fetchTarget(t, keywords);
         r.calls = calls;
-        r.found = jobs.length;
-        const kept = jobs.filter((j) => titleFits(j.title, cfg.keywords));
+        r.found = found ?? jobs.length;
+        if (note) r.error = note.slice(0, 500); // 040: shown in the last-fetch table; the jobs that came in are kept
+        const kept = jobs.filter((j) => titleFits(j.title, keywords));
         r.kept = kept.length;
         const res = ingestJobs(kept);
         r.new_jobs = res.inserted;
-        logEvent(null, "source_fetch_done", { run: state.run, trigger, source: t.source, target: t.target, found: r.found, kept: r.kept, new: res.inserted, also_seen: res.duplicates });
+        logEvent(null, "source_fetch_done", { run: state.run, trigger, source: t.source, target: t.target, found: r.found, kept: r.kept, new: res.inserted, also_seen: res.duplicates, ...(note ? { note } : {}) });
       } catch (err) {
         if (t.source === "serpapi" && !/monthly cap|isn't set/.test(String(err))) r.calls = 1; // a failed search may still count
         r.error = (err instanceof Error ? err.message : String(err)).slice(0, 500);

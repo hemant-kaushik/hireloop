@@ -6,7 +6,8 @@
 // avoid words found anywhere in the post) are used only for single-role posts.
 
 import { canonical, findTerms, hasTerm } from "../lib/match.js";
-import type { Preferences } from "../lib/profile.js";
+import type { CountryPrefs, Preferences } from "../lib/profile.js";
+import { formatAmount, yearlyAmount } from "../lib/salary.js";
 import type { Extraction, Role } from "./extract-prompt.js";
 
 /** Score weights (sum 100). Not-stated fields get half of their weight. */
@@ -18,7 +19,7 @@ export type RulesInput = {
   text: string;
   extraction: Extraction;
   prefs: Pick<Preferences, "roles" | "my_experience_years" | "accept_exp_range" | "locations" | "must_have_any" | "avoid"> &
-    Partial<Pick<Preferences, "disable_rules" | "min_score">>;
+    Partial<Pick<Preferences, "disable_rules" | "min_score">> & Partial<Pick<CountryPrefs, "min_salary">>;
   skills: string[]; // from profile.md "## Skills" (local only)
   emails: string[]; // from the server regex over the post text, numbered [EMAIL1]… in the prompt
   phones?: string[]; // 022: HR phone numbers in the post (never sent to the LLM)
@@ -170,6 +171,15 @@ function evalRole(r: Role, text: string, multi: boolean, input: RulesInput): Omi
         ? `Stack: ${matched.join(", ")} (${matched.length}/${r.tech_stack.length})`
         : `Stack: no overlap with your skills (0/${r.tech_stack.length})`,
     );
+  }
+
+  // ---- minimum salary (041): only a yearly salary the post states, in your currency; single-role posts only ----
+  if (prefs.min_salary && text) {
+    const pay = yearlyAmount(text, prefs.min_salary.currency);
+    if (pay !== null && pay < prefs.min_salary.amount) {
+      const c = prefs.min_salary.currency;
+      filter.push(`Salary up to ${formatAmount(pay, c)}: below your minimum of ${formatAmount(prefs.min_salary.amount, c)}`);
+    }
   }
 
   // ---- minimum score (025) ----
