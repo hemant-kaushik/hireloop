@@ -2,6 +2,7 @@ import { Router, type Response } from "express";
 import { db } from "../db/index.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { contactFromProfile, loadProfile } from "../lib/profile.js";
+import { ClaudeRunError, ClaudeUnavailableError } from "../skills/claude.js";
 import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import {
   approveDraft, attachInstead, createDraft, DraftError, editDraft, getDraft, pendingDraftIds, regenerateDraft, rejectDraft, reopenDraft, retryDraft, sendRealDraft,
@@ -151,7 +152,7 @@ draftsRouter.get("/", (req, res) => {
 
 function fail(res: Response, err: unknown) {
   const msg = err instanceof Error ? err.message : String(err);
-  const status = err instanceof DraftError || err instanceof PrepareError ? err.status : err instanceof LlmBudgetError ? 429 : err instanceof LlmUnavailableError ? 502 : 400;
+  const status = err instanceof DraftError || err instanceof PrepareError ? err.status : err instanceof LlmBudgetError ? 429 : err instanceof LlmUnavailableError || err instanceof ClaudeRunError ? 502 : err instanceof ClaudeUnavailableError ? 503 : 400;
   res.status(status).json({ ok: false, error: msg });
 }
 

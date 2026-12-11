@@ -5,7 +5,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } from "./helpers.ts";
+import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile, useFakeModel } from "./helpers.ts";
 
 const CONTACT = `## Contact
 - Email: test.candidate@example.com
@@ -197,7 +197,7 @@ async function run(opts = {}) {
 
 before(async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm);
   ingestPosts([
     { key: "ck:draft-one-00000000001", author: "Divya Sharma", text: "[T:one] We're hiring a Full Stack Developer at Example Labs, Noida, 2-4 yrs. Mail hr@labs.example or call 98765 43210" },
     { key: "ck:draft-same-0000000002", author: "Example Careers", text: "[T:same] We're hiring a Backend Developer, Noida, 2-4 yrs. Send CV to hr@labs.example" },
@@ -399,4 +399,26 @@ test("022: a phone-only post gets no email draft; older matched / Apply-manually
   assert.equal((db.prepare("SELECT status FROM posts WHERE id = ?").get(callId) as { status: string }).status, "phone");
   assert.ok((await call("GET", `/api/posts/${callId}`)).body.events.some((e: any) => e.type === "phone_lead"));
   assert.equal(movePhoneLeads(), 0); // once
+});
+
+test("045: Claude off → Draft answers 503 with the reason; the Process run's drafting step waits, nothing is lost", async () => {
+  const { pendingDraftIds } = await import("../src/prepare/drafts.ts");
+  db.prepare("DELETE FROM drafts WHERE post_id = ?").run(ids.one);
+  db.prepare("UPDATE posts SET decision = 'accepted' WHERE id = ?").run(ids.one);
+  const before = pendingDraftIds().length;
+  assert.ok(before >= 1);
+  process.env.CLAUDE_ENABLED = "false";
+  try {
+    const r = await call("POST", "/api/drafts", { post_id: ids.one });
+    assert.equal(r.status, 503);
+    assert.match(r.body.error, /Claude is turned off/);
+    const st = await run({ draftsOnly: true });
+    assert.match(st.stoppedReason ?? "", /^Drafts wait: Claude is turned off/);
+    assert.equal(pendingDraftIds().length, before, "the accepted posts still wait for a draft");
+  } finally {
+    delete process.env.CLAUDE_ENABLED;
+  }
+  const st = await run({ draftsOnly: true });
+  assert.equal(st.stoppedReason, null);
+  assert.equal(pendingDraftIds().length, 0);
 });

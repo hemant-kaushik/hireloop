@@ -27,11 +27,11 @@ Scroll feed → Extension captures → Server filters → Summary + draft → Yo
 │                                     │   │  Express API :3001                         React UI :5173    │   │                       │
 │  LinkedIn feed tab (you scroll)     │   │                                                              │   │  Gemini API (primary) │
 │        │                            │   │  POST /api/ingest ── dedupe (URN + text hash)                │   │  Groq API (fallback)  │
-│        ▼                            │   │        │                                                     │   │  Ollama (optional,    │
-│  Content script                     │   │        ▼                                                     │   │   local, no limits)   │
+│        ▼                            │   │        │                                                     │   │  Claude Code (drafts, │
+│  Content script                     │   │        ▼                                                     │   │   resumes; 045)       │
 │   MutationObserver → parse posts    │   │  1. Keyword gate      (regex, free)                          │   │        ▲              │
 │        │                            │   │        ▼                                                     │   │        │              │
-│        ▼                            │   │  2. Classify+extract  (1 LLM call → JSON) ──► LLM gateway ───┼───┼────────┘              │
+│        ▼                            │   │  2. Screen (10 posts per LLM call, 045) ──► LLM gateway ─────┼───┼────────┘              │
 │  Background service worker ─────────┼──►│        ▼                                                     │   │                       │
 │   batches, retries, counters        │   │  3. Filter + score    (your rules, free)                     │   │                       │
 │                                     │   │        ▼                                                     │   │                       │
@@ -55,7 +55,7 @@ Scroll feed → Extension captures → Server filters → Summary + draft → Yo
 | **Human approval before any send** | One bad email (wrong name, invented skill) to an HR inbox costs more than it gains. Nothing leaves without your click. |
 | **Express API + React UI** | Express owns the pipeline, DB and secrets. React is only the UI and never sees a key. The extension, the UI and scripts all use the same API. `npm run dev` starts both. |
 | **SQLite (built-in `node:sqlite`)** | Unique keys (never process a post twice, never email the same HR twice) and status queries like "drafts waiting". One file, and nothing native to compile, because it ships with Node ≥ 22.13. |
-| **Swappable LLM providers** | Free tiers change without notice. A gateway with Gemini → Groq → Ollama fallback means a quota cut never stops the job search. |
+| **Swappable LLM providers** | Free tiers change without notice. A gateway with Gemini → Groq fallback means a quota cut never stops screening. Since 045 it only screens posts; drafts, notes and resumes are written by Claude (your Claude Code login) and simply wait while Claude is unavailable. |
 
 ### The filtering funnel (illustrative numbers for one scroll session)
 
@@ -112,7 +112,7 @@ LinkedIn now serves a server-driven UI with **hashed class names, no `data-urn`,
 | Validation | Zod | free | Rejects malformed LLM JSON (phase 2). |
 | LLM primary | Google Gemini API (one Flash-Lite model extracts and drafts) | free tier | Native JSON output. AI Studio key, no card needed. |
 | LLM fallback | Groq (`openai/gpt-oss-120b`, an open-weights model hosted by Groq) | free tier | Fast, separate quota. |
-| LLM offline | Ollama + 7–8B model (optional) | free | No limits if you have ~8 GB of RAM free. |
+| LLM offline | (Ollama, removed in 045) | — | — |
 | Email | Nodemailer + Gmail SMTP + App Password | free | Sends from your real address. Needs 2-step verification. |
 
 > Free-tier limits change. Before relying on any number, check the official pages: https://ai.google.dev/gemini-api/docs/rate-limits and https://console.groq.com/docs/rate-limits. Google may use free-tier prompts to improve its models, and your profile is in those prompts.
@@ -418,10 +418,10 @@ These are the five phases of the 029 plan, numbered after the four phases above.
 - 035 ✅ built (outside the five phases): experience / location / salary / stack on Posts rows.
 - 036 ✅ built: **removed** multiple profiles (030) and the background full-JD reader (034). One person, one database; no job page is opened for you.
 - 037 ✅ built: compact Posts rows with highlighted source / experience / location / salary / stack; bulk Approve / Reject removed. 
-- **Phase 7 · Claude + resume:** 038 ✅ built: the server runs `claude -p` (your Claude Code login, **no tools**) through a prepare queue with daily caps and a Gemini fallback; a snippet-only job waits there until you open it. 039 ✅ built: `resume.yaml` is the source of truth (from your three resumes) → reorder / cut / reword only + claim check → one-page PDF (headless Chrome), attached to the email once you set `checked: true`.
+- **Phase 7 · Claude + resume:** 038 ✅ built: the server runs `claude -p` (your Claude Code login, **no tools**) through a prepare queue with daily caps (the Gemini fallback was removed in 045); a snippet-only job waits there until you open it. 039 ✅ built: `resume.yaml` is the source of truth (from your three resumes) → reorder / cut / reword only + claim check → one-page PDF (headless Chrome), attached to the email once you set `checked: true`.
 - **Phase 8 · Japan (next):** 040 ✅ built: Japan Dev (server: sitemap → new fitting job pages → JobPosting + Japanese level / visa / apply from abroad / yen salary in the job text) + TokyoDev (extension, pages you open) + Google Jobs `gl=jp`. 041 ✅ built: separate Japan and India preferences in Setup (`countries:` + a `japan:` block: roles, locations, experience range, minimum score and salary), each job's country stored in `posts.country` (plain code), Japanese level and visa **shown** on each job (never filtered), jobs that need you to already live in Japan dropped (can be turned off), "Outside India" → "Outside your countries", and an **All / Japan / India switch** on the Posts tabs (no ranking). 042 Japanese-format resume (職務経歴書 tailored per job + 履歴書 with photo, birth date and address entered on the Setup page, saved to local profile files, never sent to an LLM), made only for Japanese jobs that ask for them.
 - **Phase 9 · Referrals + skills:** 048+ (renumbered by 042): company research + 3–5 referral people per approved job (LinkedIn links, copy-paste messages; Japanese versions for Japanese companies). then Claude Code skills `/apply-help`, `/reply`, `/skill-gaps` (`/research` and `/tailor` are built into the pipeline instead).
-- **Phase 10 · Simplify (042):** clear server modules (043 ✅ built), extension captures only while you scroll (044 ✅ built), skills: `screen-jobs` on Gemini → Groq batched 10 per call, `tailor-resume` / `draft-email` / `find-companies` on Claude, Ollama removed, SerpApi kept (045–046), and a three-screen UI **Inbox → Ready → Settings** with a side panel for Today / Stats / Guide (047). The Japanese resume (planned 042 in 029) moves to 048+.
+- **Phase 10 · Simplify (042):** clear server modules (043 ✅ built), extension captures only while you scroll (044 ✅ built), skills: `screen-jobs` on Gemini → Groq batched 10 per call, `tailor-resume` / `draft-email` / `find-companies` on Claude, Ollama removed, SerpApi kept (045 ✅ built: skill files, batched screening, Claude for drafts / notes / resumes with no fallback; 046 next), and a three-screen UI **Inbox → Ready → Settings** with a side panel for Today / Stats / Guide (047). The Japanese resume (planned 042 in 029) moves to 048+.
 - **Later:** (after 048+) Hunter.io work emails for referral people; referral emails go through Drafts → approve → send.
 - Still never: automatic LinkedIn actions (connect, message, open profiles by script) or auto-applying on portals.
 
@@ -445,7 +445,7 @@ These are the five phases of the 029 plan, numbered after the four phases above.
 | Email only in an image or comment | Out of scope for v1 → Apply manually list. |
 | LLM invents an email or skill | Emails come only from a regex over the post text (they're masked before the LLM sees the text). The LLM writes only two slots of your template, from `profile.md` alone; stack terms and numbers not in `profile.md` are flagged on the card. You review every draft. |
 | Gmail spam flags | 25 a day or fewer, 60–120 s apart, plain text, personalized, no repeat recipient within 30 days. |
-| A free tier gets cut | Gateway falls back to the next provider; Ollama has no limits. |
+| A free tier gets cut | Gateway falls back to the next provider. Claude work (drafts, resumes) waits while Claude is paused or past its daily limit. |
 
 ---
 

@@ -139,41 +139,4 @@ export const groq: Provider = {
   },
 };
 
-export const ollama: Provider = {
-  name: "ollama",
-  get model() {
-    return config.llm.ollama.model;
-  },
-  get rpm() {
-    return config.llm.ollama.rpm;
-  },
-  get rpd() {
-    return config.llm.ollama.rpd;
-  },
-  configured: () => !!config.llm.ollama.model,
-  async call({ system, prompt }) {
-    const data = (await request("ollama", `${config.llm.ollama.url}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: config.llm.ollama.model,
-        stream: false,
-        format: "json",
-        options: { temperature: 0.1 },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: prompt },
-        ],
-      }),
-    })) as { message?: { content?: string } };
-    const text = data.message?.content;
-    if (!text) throw new ProviderError("bad_response", "ollama: empty reply");
-    return text;
-  },
-  async listModels() {
-    const data = (await request("ollama", `${config.llm.ollama.url}/api/tags`, {})) as { models?: { name: string }[] };
-    return (data.models ?? []).map((m) => m.name);
-  },
-};
-
-export const ALL_PROVIDERS: Record<string, Provider> = { gemini, groq, ollama };
+export const ALL_PROVIDERS: Record<string, Provider> = { gemini, groq };

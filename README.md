@@ -62,8 +62,8 @@ cp profile/email.example.yaml profile/email.yaml              # resume Drive lin
 ```
 The UI's **Setup** view shows what's missing and how to fix it. See [profile/README.md](profile/README.md). These files are gitignored.
 
-## LLM keys (Phase 2)
-Add free keys to `server/.env` (no quotes, no leading `#`), then check them:
+## LLM keys (Phase 2): screening posts
+Since 045, Gemini / Groq only **screen** posts (the `screen-jobs` skill, 10 posts per call); email drafts, Apply-manually notes and resumes are written by Claude (see *Claude skills* below). Add free keys to `server/.env` (no quotes, no leading `#`), then check them:
 ```
 GEMINI_API_KEY=...   # https://aistudio.google.com/apikey (free tier)
 GROQ_API_KEY=...     # https://console.groq.com/keys (free tier, fallback)
@@ -72,8 +72,9 @@ GROQ_API_KEY=...     # https://console.groq.com/keys (free tier, fallback)
 npm run llm:check -w server             # lists the models your keys can use; sends no prompts
 npm run llm:check -w server -- --call   # + one real test call per provider on a dummy post
 ```
-Order and models: `LLM_ORDER` (default `gemini,groq,ollama`), `GEMINI_MODEL`, `GROQ_MODEL`, `OLLAMA_MODEL` in `server/.env` (see `.env.example`).
-Speed (028): a run processes `LLM_CONCURRENCY` posts at once (default 4) and sends each call to whichever provider's rate-limit slot is free first, so Gemini and Groq work together. Set `GEMINI_RPM` / `GROQ_RPM` and the daily caps `GEMINI_RPD` / `GROQ_RPD` to your free-tier limits (on Groq the 8K tokens/min limit means `GROQ_RPM=3`). On free tiers that's ~17 LLM calls/min, about 12 min for 300 posts.
+Order and models: `LLM_ORDER` (default `gemini,groq`), `GEMINI_MODEL`, `GROQ_MODEL` in `server/.env` (see `.env.example`). Ollama was removed in 045.
+Batches (045): `SCREEN_BATCH_SIZE` posts per call (default 10, max 20). A post missing from the answer, or with an invalid answer, is asked again alone.
+Speed (028): a run sends `LLM_CONCURRENCY` screening calls at once (default 4) and sends each call to whichever provider's rate-limit slot is free first, so Gemini and Groq work together. Set `GEMINI_RPM` / `GROQ_RPM` and the daily caps `GEMINI_RPD` / `GROQ_RPD` to your free-tier limits (on Groq the 8K tokens/min limit means `GROQ_RPM=3`). On free tiers that's ~17 calls/min; with batches of 10, 300 posts take about 2 minutes.
 Processing is manual: click **Process** on the Posts page. Only post text is sent to the LLM, with emails (`[EMAIL1]`, `[EMAIL2]`…) and phone numbers masked.
 
 ## Post age (015)
@@ -132,7 +133,11 @@ Each accepted job gets a one-page resume tailored to it, and that PDF is attache
   **Attach a tailored PDF instead**.
 - The model sees `resume.yaml` without your name and contact details, and the job with emails and phones masked.
   Claude gets no tools.
-- Limits: `CLAUDE_CONCURRENCY` (1), `CLAUDE_DAILY_JOBS` (15). PDFs: `data/resumes/`. Needs Chrome or Chromium.
+- Limits: `CLAUDE_CONCURRENCY` (1), `CLAUDE_DAILY_RUNS` (40, drafts + notes + resumes together; `CLAUDE_DAILY_JOBS` is the old name). PDFs: `data/resumes/`. Needs Chrome or Chromium.
+
+### Claude skills (045)
+The model instructions are skill files in `.claude/skills/`: `screen-jobs` (sent to Gemini / Groq), `draft-email` (+ `note.md`) and `tailor-resume` (sent to Claude with your Claude Code login, `claude -p`, no tools). Edit a file and restart the server to change a prompt; you can also run them by hand in Claude Code.
+**No fallback for Claude:** when it's off, not installed, out of usage (paused 1 h) or past `CLAUDE_DAILY_RUNS`, a Draft click says why (HTTP 503), the Process run stops its drafting step with the reason, and resumes stay queued. Everything continues once Claude is back.
 
 ## Sending through Gmail (Phase 3)
 1. Create an app password at https://myaccount.google.com/apppasswords (needs 2-step verification) and add it to `server/.env`:

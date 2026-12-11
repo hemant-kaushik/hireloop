@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { DUMMY_PREFS, cleanup, profileDir, writeProfile } from "./helpers.ts";
+import { DUMMY_PREFS, cleanup, profileDir, writeProfile, useFakeModel } from "./helpers.ts";
 
 writeProfile();
 const { ingestPosts } = await import("../src/capture/ingest.ts");
@@ -62,9 +62,9 @@ async function runToEnd() {
   return runState();
 }
 
-before(() => {
+before(async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm);
   ingestPosts(Object.values(posts));
 });
 
@@ -88,7 +88,9 @@ test("Process: every post ends in the expected status, with a reason", async () 
 });
 
 test("only the LLM-worthy posts reached the LLM, with emails masked", () => {
-  assert.equal(seenPrompts.length, 5); // match, noEmail, seeker, senior, flaky (gate dropped 3)
+  // match, noEmail, seeker, senior, flaky (gate dropped 3); 045: flaky fails in its batch and is asked once more alone
+  assert.equal(seenPrompts.length, 6);
+  assert.equal(new Set(seenPrompts).size, 5);
   for (const p of seenPrompts) assert.ok(!/@acme\.example|@big\.example/.test(p), "no raw emails sent");
   assert.ok(seenPrompts.some((p) => p.includes("Send CV to [EMAIL1]")));
   assert.ok(seenPrompts.every((p) => !p.includes("HR One")), "author name is not sent");

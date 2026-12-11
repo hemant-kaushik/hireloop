@@ -11,7 +11,7 @@ const c = config.claude;
 const v = await claudeVersion();
 console.log(`claude command : ${c.bin}`);
 console.log(`installed      : ${v.found ? `yes (${v.version})` : `NO — ${v.error}`}`);
-console.log(`enabled        : ${c.enabled} · model ${c.model} · ${c.concurrency} at a time · ${c.dailyJobs} a day`);
+console.log(`enabled        : ${c.enabled} · model ${c.model} · ${c.concurrency} at a time · ${c.dailyRuns} runs a day`);
 console.log(`PDF printer    : ${chromePath() ?? "NO Chrome / Chromium found (set CHROME_PATH)"}`);
 const r = checkResumeSource();
 console.log(`resume.yaml    : ${r.state}${r.state === "ok" ? (r.checked ? ", checked: attach mode ON" : ", not checked yet: attach mode OFF") : ` — ${r.reason}`}`);

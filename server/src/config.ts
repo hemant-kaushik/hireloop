@@ -50,18 +50,19 @@ export const config = {
       bin: process.env.CLAUDE_BIN || "claude",
       model: process.env.CLAUDE_MODEL || "sonnet",
       concurrency: Math.min(num("CLAUDE_CONCURRENCY", 1), 4),
-      dailyJobs: num("CLAUDE_DAILY_JOBS", 15),
+      dailyRuns: num("CLAUDE_DAILY_RUNS", num("CLAUDE_DAILY_JOBS", 60)), // 045: drafts, notes and resumes together (CLAUDE_DAILY_JOBS = old name)
       timeoutMs: num("CLAUDE_TIMEOUT_MS", 180_000),
     };
   },
   /** 039: tailored resume PDFs, next to the database. */
   resumesDir: path.join(path.dirname(resolveFromRoot(process.env.DB_PATH ?? "data/hireloop.db")), "resumes"),
   llm: {
-    // Providers are tried in this order; one without a key/model is skipped.
-    order: (process.env.LLM_ORDER ?? "gemini,groq,ollama").split(",").map((s) => s.trim()).filter(Boolean),
+    // 045: only for screening posts. Providers are tried in this order; one without a key is skipped.
+    order: (process.env.LLM_ORDER ?? "gemini,groq").split(",").map((s) => s.trim()).filter(Boolean),
     dailyBudget: num("LLM_DAILY_BUDGET", 300), // max LLM calls per day, all providers together
     timeoutMs: num("LLM_TIMEOUT_MS", 30_000),
-    concurrency: Math.min(num("LLM_CONCURRENCY", 4), 16), // posts processed at once (028); the rate limiter still paces calls
+    concurrency: Math.min(num("LLM_CONCURRENCY", 4), 16), // screening calls at once (028); the rate limiter still paces calls
+    screenBatch: Math.min(num("SCREEN_BATCH_SIZE", 10), 20), // 045: posts per screening call
     gemini: {
       apiKey: process.env.GEMINI_API_KEY ?? "",
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite", // 2.5-flash-lite is listed but refused for new keys (009)
@@ -73,12 +74,6 @@ export const config = {
       model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
       rpm: num("GROQ_RPM", 20),
       rpd: num("GROQ_RPD", 0),
-    },
-    ollama: {
-      url: process.env.OLLAMA_URL || "http://127.0.0.1:11434",
-      model: process.env.OLLAMA_MODEL ?? "", // empty = Ollama off
-      rpm: num("OLLAMA_RPM", 60),
-      rpd: 0,
     },
   },
 } as const;

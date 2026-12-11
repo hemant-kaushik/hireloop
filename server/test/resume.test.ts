@@ -5,7 +5,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, processAcceptDraft, profileDir, sandbox, writeProfile } from "./helpers.ts";
+import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, processAcceptDraft, profileDir, sandbox, writeProfile, useFakeModel } from "./helpers.ts";
 
 const PROFILE = DUMMY_PROFILE.replace("## Summary", "## Contact\n- Email: test.candidate@example.com\n- Phone: +91 90000 00000\n\n## Summary");
 const LINK = "https://drive.google.com/file/d/FULLSTACK123/view";
@@ -81,6 +81,12 @@ if (process.argv[2] === "--version") { console.log("9.9.9 (fake)"); process.exit
 let input = "";
 process.stdin.on("data", (d) => (input += d)).on("end", () => {
   fs.writeFileSync(${JSON.stringify(seenFile)}, JSON.stringify({ args: process.argv.slice(2), input, apiKey: process.env.ANTHROPIC_API_KEY ?? null, cc: process.env.CLAUDECODE ?? null }));
+  // 045: drafts go to Claude too; they always get a fixed answer (the mode is for resumes).
+  const system = process.argv[process.argv.indexOf("--system-prompt") + 1] || "";
+  if (system.startsWith("You write two short parts")) {
+    console.log(JSON.stringify({ is_error: false, result: JSON.stringify({ intro: "I'm [MY_NAME], a Node.js developer.", highlights: "I build Node.js and React apps." }), modelUsage: { "fake-claude": {} } }));
+    return;
+  }
   const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8");
   if (mode === "hang") return setTimeout(() => {}, 60000);
   if (mode === "limit") { console.log(JSON.stringify({ is_error: true, result: "Claude AI usage limit reached" })); process.exit(1); }
@@ -153,7 +159,7 @@ const events = (post: number, type: string) => db.prepare("SELECT data FROM even
 
 before(async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm, { claude: false });
   setPrinterForTest(onePage);
   claudeSays(good);
   ingestPosts(["old", "a", "b", "c", "d", "n"].map((t, i) => ({
@@ -318,18 +324,20 @@ test("flagged claims wait for you: Use it anyway, or your own edit", async () =>
   claudeSays(good);
 });
 
-test("Claude out of usage, garbled or too slow: the fallback writes it; a usage limit pauses Claude", async () => {
+test("045: a garbled or slow reply fails the resume (no Gemini fallback); a usage limit pauses Claude and the job waits", async () => {
   resetPrepareForTest();
+  const n = geminiResumeCalls;
   claudeSays("garbage");
   enqueue(ids.c, 0, "shorter");
   await drainPrepare();
-  assert.equal(tailoredRow(ids.c, 0)!.provider, "fake");
+  assert.equal(queueRow(ids.c, 0)!.state, "failed");
   assert.equal(events(ids.c, "claude_run").at(-1).kind, "bad_reply");
 
   process.env.CLAUDE_TIMEOUT_MS = "300";
   claudeSays("hang");
   enqueue(ids.c, 0);
   await drainPrepare();
+  assert.equal(queueRow(ids.c, 0)!.state, "failed");
   assert.equal(events(ids.c, "claude_run").at(-1).kind, "timeout");
   delete process.env.CLAUDE_TIMEOUT_MS;
 
@@ -337,31 +345,39 @@ test("Claude out of usage, garbled or too slow: the fallback writes it; a usage 
   enqueue(ids.c, 0);
   await drainPrepare();
   assert.equal(events(ids.c, "claude_run").at(-1).kind, "usage_limit");
+  assert.equal(queueRow(ids.c, 0)!.state, "queued", "waits instead of failing");
+  assert.match(queueRow(ids.c, 0)!.error ?? "", /paused until/);
   const runs = events(ids.c, "claude_run").length;
   claudeSays(good);
-  enqueue(ids.c, 0);
   await drainPrepare();
   assert.equal(events(ids.c, "claude_run").length, runs); // paused: not even tried
-  assert.equal(tailoredRow(ids.c, 0)!.provider, "fake");
+  assert.equal(queueRow(ids.c, 0)!.state, "queued");
+  assert.equal(geminiResumeCalls, n, "nothing goes to Gemini");
+
+  resetPrepareForTest(); // the pause is over
+  await drainPrepare();
+  assert.equal(tailoredRow(ids.c, 0)!.provider, "claude");
 });
 
-test("no claude command, and the daily limit: the fallback is used", async () => {
+test("045: no claude command, or the daily limit: the resume waits queued; nothing goes to Gemini", async () => {
   resetPrepareForTest();
   process.env.CLAUDE_BIN = path.join(sandbox, "nowhere");
   const n = geminiResumeCalls;
   enqueue(ids.c, 0);
   await drainPrepare();
-  assert.equal(geminiResumeCalls, n + 1);
+  assert.equal(queueRow(ids.c, 0)!.state, "queued");
   assert.equal(events(ids.c, "claude_unavailable").length, 1);
   process.env.CLAUDE_BIN = fakeBin;
   resetPrepareForTest();
-  process.env.CLAUDE_DAILY_JOBS = "1";
+  process.env.CLAUDE_DAILY_RUNS = "1";
   rmSync(seenFile, { force: true });
-  enqueue(ids.c, 0);
   await drainPrepare();
-  assert.ok(!existsSync(seenFile));
-  assert.equal(geminiResumeCalls, n + 2);
-  delete process.env.CLAUDE_DAILY_JOBS;
+  assert.ok(!existsSync(seenFile), "the daily limit stops it before the command runs");
+  assert.equal(queueRow(ids.c, 0)!.state, "queued");
+  assert.equal(geminiResumeCalls, n);
+  delete process.env.CLAUDE_DAILY_RUNS;
+  await drainPrepare();
+  assert.equal(queueRow(ids.c, 0)!.state, "done");
 });
 
 test("apply-by-hand job: accepting queues the resume; a snippet waits for the full description", async () => {

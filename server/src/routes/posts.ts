@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { db } from "../db/index.js";
 import { eventsForPost, logEvent } from "../lib/events.js";
+import { ClaudeRunError, ClaudeUnavailableError } from "../skills/claude.js";
 import { LlmBudgetError } from "../llm/gateway.js";
 import { salaryFrom } from "../lib/salary.js";
 import { COUNTRIES, japanFacts, type Country } from "../lib/country.js";
@@ -326,7 +327,7 @@ postsRouter.delete("/:id/flag", (req, res) => {
 
 const noteFail = (res: import("express").Response, err: unknown) => {
   const msg = err instanceof Error ? err.message : String(err);
-  const status = err instanceof DraftError ? err.status : err instanceof LlmBudgetError ? 429 : err instanceof LlmUnavailableError ? 502 : 400;
+  const status = err instanceof DraftError ? err.status : err instanceof LlmBudgetError ? 429 : err instanceof LlmUnavailableError || err instanceof ClaudeRunError ? 502 : err instanceof ClaudeUnavailableError ? 503 : 400;
   res.status(status).json({ ok: false, error: msg });
 };
 const noteOf = (id: number) => noteApi(notesFor([id]).get(id));

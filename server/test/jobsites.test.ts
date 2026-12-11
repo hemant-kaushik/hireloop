@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 
-const { DUMMY_PREFS, cleanup, writeProfile } = await import("./helpers.ts");
+const { DUMMY_PREFS, cleanup, writeProfile, useFakeModel } = await import("./helpers.ts");
 writeProfile({ ...DUMMY_PREFS, roles: ["node", "backend", "full stack"], locations: ["noida", "bangalore", "remote"] });
 
 const { createApp } = await import("../src/app.ts");
@@ -27,7 +27,7 @@ const fakeLlm: Provider = {
     return JSON.stringify({ is_job_post: true, company: "X", roles: [{ title: "Node.js Developer", exp_min: 2, exp_max: 4, location: loc, tech_stack: ["Node.js"], email_refs: [] }] });
   },
 };
-setProvidersForTest([fakeLlm]);
+await useFakeModel(fakeLlm);
 
 let base = "";
 let server: ReturnType<ReturnType<typeof createApp>["listen"]>;
