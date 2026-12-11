@@ -100,24 +100,6 @@ globalThis.HL_SELECTORS = {
 
   // Relative time labels: 19h, 3d, 2w, 1mo, 1yr, 5m, now
   postedLabelPattern: /^(\d+\s?(s|m|h|d|w|mo|y|yr)|now|just now)\b/i,
-  // ---- auto search runner (027) ----
-  // Pages that mean "stop now": security checks, captchas, login walls. Matched on the URL path first,
-  // then on the page structure. Never on body text: a post can say "unusual activity" too.
-  haltPaths: [/^\/checkpoint\//, /^\/authwall/, /^\/uas\//, /^\/login/, /^\/signup/, /^\/security\//, /^\/error/],
-  haltElements: [
-    'iframe[src*="captcha"]',
-    'iframe[title*="captcha" i]',
-    "#captcha-internal",
-    'form[action*="/checkpoint/"]',
-    'form[action*="/uas/"]',
-  ],
-  // Signs you're logged in (for auto_start): the top navigation's links.
-  loggedIn: ['a[href*="/mynetwork/"]', 'a[href*="/messaging/"]', "#global-nav"],
-  // End of a search: the "Show more results" button (never clicked) or the empty-results message.
-  // Matched on the text of buttons and headings only.
-  endButtonText: /^\s*(show more results|see more results|load more)\s*$/i,
-  noResultsText: /^\s*no results found\s*$/i,
-  endTextHosts: "button, h1, h2, h3",
 };
 
 // ---- 033: job sites (Naukri, Indeed, Wellfound, Instahyre) ----

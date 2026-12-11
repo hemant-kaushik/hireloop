@@ -427,35 +427,6 @@ export type Today = {
 
 export const todayApi = { get: () => getJSON<Today>("/api/today") };
 
-// ---------- auto search runner (027) ----------
-
-export type SearchSettings = {
-  queries: string[];
-  date_posted: "past-24h" | "past-week" | "past-month";
-  posts_per_query: number;
-  max_minutes_per_query: number;
-  max_queries_per_run: number;
-  max_runs_per_day: number;
-  min_hours_between_runs: number;
-  active_hours: [string, string];
-  auto_scroll: boolean;
-  auto_start: boolean;
-};
-export type SearchStatus = {
-  ok: boolean;
-  error?: string;
-  settings: SearchSettings;
-  timezone: string;
-  runsToday: number;
-  lastRunAt: number | null;
-  activeNow: boolean;
-  locked: { at: number; reason: string; unlockableAt: number } | null;
-  canStart: boolean;
-  reason: string | null;
-  nextAllowedAt: number | null;
-  nextAllowedLabel: string | null;
-  lastRuns: { run: string; at: number; trigger: string; queries: string[]; done: { query: string; captured: number; minutes: number; stop: string }[]; end: string | null }[];
-};
 // ---------- job sources (032) ----------
 
 export type SourcesSettings = { watchlist: string[]; serpapi_queries: string[]; title_keywords: string[]; fetch_at: string; japandev: boolean };
@@ -478,10 +449,4 @@ export const sourcesApi = {
   status: () => getJSON<SourcesStatus>("/api/sources/status"),
   fetch: () => postJSON<{ ok: boolean; started: boolean; targets: number }>("/api/sources/fetch"),
   save: (sources: SourcesSettings) => sendJSON<{ ok: boolean; check: FileStatus }>("PUT", "/api/sources/settings", { sources }),
-};
-
-export const searchApi = {
-  status: () => getJSON<SearchStatus>("/api/search/status"),
-  save: (search: SearchSettings) => sendJSON<{ ok: boolean; check: FileStatus }>("PUT", "/api/search/settings", { search }),
-  unlock: () => postJSON<{ ok: boolean }>("/api/search/unlock"),
 };

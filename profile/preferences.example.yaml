@@ -66,20 +66,6 @@ send:
   hours: ["09:30", "18:30"]         # …between these times (quoted)…
   timezone: Asia/Kolkata            # …in this time zone. Approved emails wait in the queue outside it.
 
-# Auto search runner (027). The extension opens each search as a LinkedIn Posts search, scrolls it
-# like a person, and captures the posts. It never clicks. Bad values here fall back to the defaults.
-search:
-  queries: ["hiring node developer", "backend developer hiring bangalore"]   # your search strings
-  date_posted: past-week        # past-24h | past-week | past-month
-  posts_per_query: 150          # stop a search after this many new posts (max 200)
-  max_minutes_per_query: 6      # …or after this long (max 10)
-  max_queries_per_run: 6        # searches per run (max 10); the list rotates across runs
-  max_runs_per_day: 2           # (max 3)
-  min_hours_between_runs: 3     # (at least 1)
-  active_hours: ["09:00", "22:00"]   # never runs outside these, in send.timezone
-  auto_scroll: true             # false = it opens the searches, you scroll
-  auto_start: false             # true = a run starts by itself once you're on LinkedIn (limits still apply)
-
 # Job sources (032): jobs the server fetches without a browser. Press "Fetch jobs now" on Posts (or set fetch_at),
 # then Process as usual. With more than one profile, everyone's lists are fetched together and each profile filters
 # the jobs with its own rules above.

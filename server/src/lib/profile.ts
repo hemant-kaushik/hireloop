@@ -45,7 +45,6 @@ export type Preferences = {
     hours: [string, string]; // "HH:MM" start/end, in `timezone`
     timezone: string; // IANA, e.g. Asia/Kolkata
   };
-  search: SearchPrefs; // 027: auto search runner (optional block; defaults fill every gap)
   sources: SourcesPrefs; // 032: job boards + Google Jobs fetched by the server (optional block)
   countries: Country[]; // 041: which countries you want jobs from; missing = [india]
   min_salary_lpa: number; // 041: India jobs stating a yearly salary below this are filtered out; 0 = off
@@ -101,35 +100,6 @@ export type SourcesPrefs = {
 export const SOURCES_DEFAULTS: SourcesPrefs = { watchlist: [], serpapi_queries: [], title_keywords: [], fetch_at: "", japandev: false };
 export const BOARDS = ["greenhouse", "lever", "ashby"] as const;
 export const WATCH_RE = /^(greenhouse|lever|ashby):([A-Za-z0-9][A-Za-z0-9._-]{0,79})$/;
-
-export type SearchPrefs = {
-  queries: string[];
-  date_posted: "past-24h" | "past-week" | "past-month";
-  posts_per_query: number;
-  max_minutes_per_query: number;
-  max_queries_per_run: number;
-  max_runs_per_day: number;
-  min_hours_between_runs: number;
-  active_hours: [string, string];
-  auto_scroll: boolean;
-  auto_start: boolean;
-};
-
-export const SEARCH_DEFAULTS: SearchPrefs = {
-  queries: [],
-  date_posted: "past-week",
-  posts_per_query: 150,
-  max_minutes_per_query: 6,
-  max_queries_per_run: 6,
-  max_runs_per_day: 2,
-  min_hours_between_runs: 3,
-  active_hours: ["09:00", "22:00"],
-  auto_scroll: true,
-  auto_start: false,
-};
-/** Hard ceilings: a value above these is lowered to them, whatever the file says. */
-export const SEARCH_CEILINGS = { posts_per_query: 200, max_minutes_per_query: 10, max_queries_per_run: 10, max_runs_per_day: 3, min_hours_between_runs_floor: 1 };
-const DATE_POSTED = ["past-24h", "past-week", "past-month"] as const;
 
 export type Profile = { profileMd: string; preferences: Preferences; resumePath: string };
 
@@ -253,7 +223,7 @@ function range(v: unknown, key: string, issues: Issues, opts: { def?: [number, n
   return [lo, hi];
 }
 
-const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send", "search", "sources", "countries", "min_salary_lpa", "japan"];
+const TOP_KEYS = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "send", "sources", "countries", "min_salary_lpa", "japan"];
 const SEND_KEYS = ["daily_cap", "gap_seconds", "recontact_after_days", "dry_run", "days", "hours", "timezone"];
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -293,75 +263,7 @@ function sendWindow(send: Record<string, unknown>, issues: Issues): { days: stri
   return { days, hours, timezone };
 }
 
-/**
- * The `search:` block (027). Never an error: a bad value falls back to its default with a warning, so a typo
- * here can't stop filtering or sending. Values above the hard ceilings are lowered to them.
- */
-export function searchPrefs(raw: unknown, warnings: string[]): SearchPrefs {
-  const out: SearchPrefs = { ...SEARCH_DEFAULTS, queries: [], active_hours: [...SEARCH_DEFAULTS.active_hours] };
-  if (raw === undefined || raw === null) return out;
-  if (typeof raw !== "object" || Array.isArray(raw)) {
-    warnings.push("`search` must be a mapping; the auto search runner uses its defaults.");
-    return out;
-  }
-  const o = raw as Record<string, unknown>;
-  const KEYS = Object.keys(SEARCH_DEFAULTS);
-  for (const k of Object.keys(o)) if (!KEYS.includes(k)) warnings.push(`Unknown key \`search.${k}\` is ignored.`);
-  const bad = (k: string, what: string) => warnings.push(`\`search.${k}\` must be ${what}; using ${JSON.stringify((SEARCH_DEFAULTS as Record<string, unknown>)[k])}.`);
-
-  if (o.queries !== undefined && o.queries !== null) {
-    if (!Array.isArray(o.queries)) bad("queries", "a list of search strings");
-    else {
-      const seen = new Set<string>();
-      for (const q of o.queries) {
-        const t = String(q ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
-        if (t && !seen.has(t.toLowerCase())) {
-          seen.add(t.toLowerCase());
-          out.queries.push(t);
-        }
-      }
-    }
-  }
-  if (o.date_posted !== undefined && o.date_posted !== null) {
-    const d = String(o.date_posted).trim().toLowerCase();
-    if ((DATE_POSTED as readonly string[]).includes(d)) out.date_posted = d as SearchPrefs["date_posted"];
-    else bad("date_posted", DATE_POSTED.join(" | "));
-  }
-  const int = (k: "posts_per_query" | "max_minutes_per_query" | "max_queries_per_run" | "max_runs_per_day", min: number, ceil: number) => {
-    const v = o[k];
-    if (v === undefined || v === null) return;
-    if (typeof v !== "number" || !Number.isInteger(v) || v < min) return bad(k, `a whole number ≥ ${min}`);
-    if (v > ceil) warnings.push(`\`search.${k}\` is capped at ${ceil}.`);
-    out[k] = Math.min(v, ceil);
-  };
-  int("posts_per_query", 10, SEARCH_CEILINGS.posts_per_query);
-  int("max_minutes_per_query", 1, SEARCH_CEILINGS.max_minutes_per_query);
-  int("max_queries_per_run", 1, SEARCH_CEILINGS.max_queries_per_run);
-  int("max_runs_per_day", 1, SEARCH_CEILINGS.max_runs_per_day);
-  if (o.min_hours_between_runs !== undefined && o.min_hours_between_runs !== null) {
-    const v = o.min_hours_between_runs;
-    if (typeof v !== "number" || !Number.isFinite(v)) bad("min_hours_between_runs", "a number of hours");
-    else {
-      if (v < SEARCH_CEILINGS.min_hours_between_runs_floor) warnings.push(`\`search.min_hours_between_runs\` can't be under ${SEARCH_CEILINGS.min_hours_between_runs_floor}.`);
-      out.min_hours_between_runs = Math.max(v, SEARCH_CEILINGS.min_hours_between_runs_floor);
-    }
-  }
-  if (o.active_hours !== undefined && o.active_hours !== null) {
-    const h = o.active_hours;
-    if (!Array.isArray(h) || h.length !== 2 || !h.every((x) => typeof x === "string" && HHMM.test(x.trim())) || h[0].trim() >= h[1].trim()) {
-      bad("active_hours", 'two quoted times, start before end, like ["09:00", "22:00"]');
-    } else out.active_hours = [h[0].trim(), h[1].trim()];
-  }
-  for (const k of ["auto_scroll", "auto_start"] as const) {
-    const v = o[k];
-    if (v === undefined || v === null) continue;
-    if (typeof v !== "boolean") bad(k, "true or false");
-    else out[k] = v;
-  }
-  return out;
-}
-
-/** The `sources:` block (032). Like `search:`, never an error: bad entries are dropped with a warning. */
+/** The `sources:` block (032). Never an error: bad entries are dropped with a warning. */
 export function sourcesPrefs(raw: unknown, warnings: string[]): SourcesPrefs {
   const out: SourcesPrefs = { ...SOURCES_DEFAULTS, watchlist: [], serpapi_queries: [], title_keywords: [] };
   if (raw === undefined || raw === null) return out;
@@ -463,7 +365,10 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
     return issues;
   }
   const obj = raw as Record<string, unknown>;
-  for (const k of Object.keys(obj)) if (!TOP_KEYS.includes(k)) issues.warnings.push(`Unknown key \`${k}\` is ignored.`);
+  for (const k of Object.keys(obj)) {
+    if (k === "search") issues.warnings.push("`search` (the auto search runner) was removed in 044 and is ignored: you can delete this block.");
+    else if (!TOP_KEYS.includes(k)) issues.warnings.push(`Unknown key \`${k}\` is ignored.`);
+  }
 
   const sendRaw = obj.send ?? {};
   if (typeof sendRaw !== "object" || Array.isArray(sendRaw)) issues.errors.push("`send` must be a mapping.");
@@ -497,7 +402,6 @@ export function validatePreferences(raw: unknown): { prefs?: Preferences } & Iss
       dry_run: dryRun,
       ...sendWindow(send, issues),
     },
-    search: searchPrefs(obj.search, issues.warnings),
     sources: sourcesPrefs(obj.sources, issues.warnings),
     countries: countriesOf(obj.countries, issues),
     min_salary_lpa: num(obj.min_salary_lpa, "min_salary_lpa", issues, { def: 0, min: 0, max: 1000 }),
@@ -588,7 +492,7 @@ export function checkProfile(): ProfileStatus {
   return { ready: files.profile.state === "ok" && files.preferences.state === "ok", files };
 }
 
-/** Just preferences.yaml (027: the search runner doesn't need profile.md). Throws with a readable message. */
+/** Just preferences.yaml (job sources don't need profile.md). Throws with a readable message. */
 export function loadPreferences(): Preferences {
   const p = checkPreferences();
   if (p.state !== "ok") throw new Error(`${p.path} is ${p.state}${p.reason ? ` (${p.reason})` : ""}`);
