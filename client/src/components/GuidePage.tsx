@@ -16,6 +16,7 @@ const ago = (ms: number | null) => {
 };
 
 export function GuidePage({ today, health }: { today: Today | null; health: Health | null }) {
+  // 046: shown in the Overview drawer.
   if (!today) return <div className="main muted">Loading…</div>;
   const p = today.progress;
   const files = health?.profile.files;
@@ -25,19 +26,19 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
   const steps: Step[] = [
     {
       id: "setup",
-      title: "Setup is ready",
+      title: "Settings are ready",
       done: setupDone,
       doing: (
         <ol>
-          <li>Open <strong>Setup</strong>: every row should be green (profile, preferences, email template).</li>
+          <li>Open <strong>Settings</strong> → System: every row should be green (profile, preferences, email template).</li>
           <li>
             Or click <strong>Run setup wizard</strong> and press <strong>Test keys</strong> in step 1 (free, no prompt sent).
           </li>
           <li>Check that your resume links in the email template open for anyone with the link (Drive → Share → Anyone with the link → Viewer).</li>
         </ol>
       ),
-      see: "Setup shows ✓ for profile, preferences and email template, and at least one LLM key works.",
-      link: { href: "#/setup", label: "Open Setup" },
+      see: "Settings shows ✓ for profile, preferences and email template, and at least one LLM key works.",
+      link: { href: "#/settings", label: "Open Settings" },
     },
     {
       id: "gmail",
@@ -50,7 +51,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
             <span className="mono">server/.env</span>, then restart <span className="mono">npm run dev</span>.
           </li>
           <li>
-            Setup → <strong>Run setup wizard</strong> → step 5 → <strong>Test login</strong>, then <strong>Send me a test email</strong>.
+            Settings → <strong>Run setup wizard</strong> → step 5 → <strong>Test login</strong>, then <strong>Send me a test email</strong>.
           </li>
         </ol>
       ),
@@ -76,10 +77,10 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       ),
       see: (
         <>
-          Posts appear on the Posts page within seconds. {p.posts > 0 ? `${p.posts} captured so far; last one ${ago(p.lastCapturedAt)}.` : "Nothing captured yet."}
+          Posts arrive within seconds; Process puts the ones that fit in the Inbox. {p.posts > 0 ? `${p.posts} captured so far; last one ${ago(p.lastCapturedAt)}.` : "Nothing captured yet."}
         </>
       ),
-      link: { href: "#/posts", label: "Open Posts" },
+      link: { href: "#/inbox", label: "Open Inbox" },
     },
     {
       id: "process",
@@ -88,7 +89,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       doing: (
         <ol>
           <li>
-            Click <strong>Process N new posts</strong> on Today (or Posts). The free filters run first; only posts that pass are read by the LLM (1 call each).
+            Click <strong>Process N posts</strong> at the top of the Inbox. The free filters run first; only posts that pass are read by Gemini / Groq (10 per call).
           </li>
           <li>Open a few rows. Each one says why it was kept or dropped (“Posted 2w ago”, “Needs 6+ yrs”, “Not a job”…).</li>
           <li>
@@ -96,8 +97,8 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
           </li>
         </ol>
       ),
-      see: "Posts move from New to Matched, Apply manually, Filtered out, Not a job or Pre-filtered, each with a reason.",
-      link: { href: "#/posts", label: "Open Posts" },
+      see: "Jobs that fit appear in the Inbox; the rest go to Inbox → History → Filtered out, each with a reason.",
+      link: { href: "#/inbox", label: "Open Inbox" },
     },
     {
       id: "drafts",
@@ -105,15 +106,15 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       done: p.drafts > 0,
       doing: (
         <ol>
-          <li>On Posts → Matched, click <strong>Accept</strong> on the posts you want: each one gets an email draft (1 LLM call). <strong>Reject</strong> the rest.</li>
-          <li>On Drafts, read each one: the greeting name, the resume link, and any yellow warning (a skill or number that isn't in your profile).</li>
+          <li>In the Inbox, click <strong>Approve</strong> on the jobs you want: Claude drafts each email (1 run). <strong>Reject</strong> the rest.</li>
+          <li>In Ready → To review, read each one: the greeting name, the resume link, and any yellow warning (a skill or number that isn't in your profile).</li>
           <li>
             Edit the text if needed. Use <kbd>J</kbd>/<kbd>K</kbd> to move, <strong>Rewrite with a hint</strong> to regenerate.
           </li>
         </ol>
       ),
-      see: `Drafts in “To review”${p.drafts ? ` (${p.drafts} written so far)` : ""}.`,
-      link: { href: "#/drafts", label: "Open Drafts" },
+      see: `Emails in Ready → “To review”${p.drafts ? ` (${p.drafts} written so far)` : ""}.`,
+      link: { href: "#/ready", label: "Open Ready" },
     },
     {
       id: "dry",
@@ -121,15 +122,15 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       done: p.testSent > 0,
       doing: (
         <ol>
-          <li>Keep <strong>Dry run</strong> on (Setup → Preferences → Sending).</li>
+          <li>Keep <strong>Dry run</strong> on (Settings → What jobs I want → Sending).</li>
           <li>
             Approve one draft (<kbd>A</kbd>). Emails only go out Mon–Fri 09:30–18:30 IST, while <span className="mono">npm run dev</span> is running.
           </li>
           <li>Open your inbox: check the layout, that the resume link opens, and the signature.</li>
         </ol>
       ),
-      see: "Within 1–2 minutes: an email in YOUR inbox titled “[DRY RUN → hr@…] Application for …”, and the draft under Drafts → Test sent.",
-      link: { href: "#/drafts", label: "Open Drafts" },
+      see: "Within 1–2 minutes: an email in YOUR inbox titled “[DRY RUN → hr@…] Application for …”, and the email under Ready → Sent (Test sent).",
+      link: { href: "#/ready", label: "Open Ready" },
     },
     {
       id: "real",
@@ -142,15 +143,15 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
             <span className="mono">yourname+followup@gmail.com</span> (B: you won't reply, for the follow-up test).
           </li>
           <li>
-            Setup → Preferences → untick <strong>Dry run</strong> → Save. Approve both.
+            Settings → What jobs I want → untick <strong>Dry run</strong> → Save. Approve both.
           </li>
           <li>
             Afterwards, turn <strong>Dry run</strong> back on until you're ready to go live.
           </li>
         </ol>
       ),
-      see: "Both arrive, and both are in your Gmail “Sent” folder. Drafts → Sent lists them; Stats counts them.",
-      link: { href: "#/setup", label: "Open Preferences" },
+      see: "Both arrive, and both are in your Gmail “Sent” folder. Ready → Sent lists them; Stats counts them.",
+      link: { href: "#/settings", label: "Open Settings" },
       extra: <p className="small state-warn">Don't use a real HR address for this test. Each address can only be emailed once per 30 days.</p>,
     },
     {
@@ -161,7 +162,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
         <ol>
           <li>From the second account (A), reply to the email you got.</li>
           <li>
-            Drafts → <strong>Check now</strong>. HireLoop reads only that thread (read-only).
+            Ready → Sent → <strong>Check now</strong>. HireLoop reads only that thread (read-only).
           </li>
           <li>
             On the <strong>Replied</strong> tab, set an <strong>Outcome</strong> (for example Other).
@@ -169,7 +170,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
         </ol>
       ),
       see: "The email moves to Replied with a snippet of the reply; Today shows it under Recent activity.",
-      link: { href: "#/drafts", label: "Open Drafts" },
+      link: { href: "#/ready", label: "Open Ready" },
     },
     {
       id: "followup",
@@ -178,14 +179,14 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       doing: (
         <ol>
           <li>
-            Follow-ups need email B with no reply. To test sooner, set <span className="mono">followup → after_working_days: 1</span> in the email template (Setup).
+            Follow-ups need email B with no reply. To test sooner, set <span className="mono">followup → after_working_days: 1</span> in the email template (Settings → Email).
           </li>
           <li>On the next working day a Follow-up card appears in To review. Approve it.</li>
           <li>Set the days back to 5 afterwards.</li>
         </ol>
       ),
       see: "“Re: Application for …” arrives in the same Gmail thread as email B.",
-      link: { href: "#/drafts", label: "Open Drafts" },
+      link: { href: "#/ready", label: "Open Ready" },
     },
     {
       id: "note",
@@ -194,7 +195,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       doing: (
         <ol>
           <li>
-            Posts → <strong>Apply manually</strong> tab ({p.noEmail} so far): posts with an apply link but no email.
+            Inbox rows with the <strong>Apply yourself</strong> badge ({p.noEmail} so far): an apply link but no email. Approve one: it appears in Ready → To review → Apply yourself / Call.
           </li>
           <li>
             Open a row → <strong>Write note</strong> (1 LLM call) → <strong>Copy note</strong>, paste it in the job's form → <strong>Mark applied</strong>.
@@ -202,7 +203,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
         </ol>
       ),
       see: "A 3–4 line note with your resume link, and “✓ Applied” on the post.",
-      link: { href: "#/posts", label: "Open Posts" },
+      link: { href: "#/inbox", label: "Open Inbox" },
     },
     {
       id: "live",
@@ -211,16 +212,16 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
       doing: (
         <ol>
           <li>
-            Setup → Preferences → untick <strong>Dry run</strong> → Save.
+            Settings → What jobs I want → untick <strong>Dry run</strong> → Save.
           </li>
           <li>Each day: scroll LinkedIn, Process, accept the matches you want, review their drafts, approve. HireLoop sends in your hours, 60–120 s apart, up to your daily limit.</li>
           <li>
-            Check replies on Drafts → <strong>Check now</strong>; watch progress on Stats.
+            Check replies on Ready → Sent → <strong>Check now</strong>; watch progress under Stats in this panel.
           </li>
         </ol>
       ),
       see: "Real emails to HR go out from your Gmail; Stats shows sent, replies and interviews.",
-      link: { href: "#/stats", label: "Open Stats" },
+      link: { href: "#/inbox", label: "Open Inbox" },
     },
   ];
   const doneCount = steps.filter((s) => s.done).length;
@@ -230,7 +231,7 @@ export function GuidePage({ today, health }: { today: Today | null; health: Heal
     <div className="main guide">
       <header className="page-head">
         <div>
-          <h1>Guide: test HireLoop end to end</h1>
+          <h2>Test HireLoop end to end</h2>
           <p>From scanning LinkedIn to a sent email, a reply and a follow-up. Steps tick themselves when they've really happened.</p>
         </div>
         <span className="pill ok">

@@ -1,33 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { TailoredResume } from "./TailoredResume";
-import { postsApi, type Country, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
+import { postsApi, type Country, type Job, type JobRole, type Post, type PostEvent } from "../lib/api";
 import { PhoneLinks } from "../lib/format";
-import { ProcessBar } from "./ProcessBar";
-import { FetchJobsButton } from "./SourcesCard";
 
-const POLL_MS = 5000;
-const PAGE = 50;
+// 046: the job row and card used by the Inbox (and its History) and by Ready → Apply yourself / Call.
 
-// Fixed tabs; any other status shows up automatically via counts, with a label from STATUS_LABEL.
-// "flagged" is not a status: it lists posts you marked "Wrong?".
-const TABS: { id: string; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "new", label: "New" },
-  { id: "to_approve", label: "To approve" }, // 031: every job you can still approve, best score first; tick many at once
-  // 025: Matched / Phone / Contract hold posts you haven't decided on. Accept → Accepted (email drafted) → ✉ Emailed.
-  { id: "matched", label: "Matched" },
-  { id: "phone", label: "📞 Phone" }, // 022: fits and has an HR phone (call; email too if there is one)
-  { id: "contract", label: "Contract" }, // 025: fits, but a contract / freelance job
-  { id: "accepted", label: "Accepted" }, // 025: you accepted it; its email is in Drafts
-  { id: "mobile", label: "📱 Mobile" }, // 026: accepted phone-only posts: call them
-  { id: "emailed", label: "✉ Emailed" }, // 024: its email is queued, sent or already done
-  { id: "rejected", label: "Rejected" }, // 025: you rejected the post or its email
-  { id: "no_email", label: "Apply manually" },
-  { id: "applied", label: "✓ Applied" }, // 024: Apply-manually posts you marked applied
-  { id: "filtered_out", label: "Filtered out" }, // 026: every dropped post: pre-filter, blocked, not a job, your rules
-  { id: "flagged", label: "Flagged" },
-];
-const SORT_BY_SCORE = new Set(["matched", "no_email", "phone", "contract", "to_approve"]);
 const SOURCE_LABEL: Record<string, string> = {
   feed: "LinkedIn", search: "LinkedIn", profile: "LinkedIn", other: "LinkedIn",
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", serpapi: "Google Jobs",
@@ -240,6 +217,35 @@ function FlagControl({ post, onChange }: { post: Post; onChange: () => void }) {
 }
 
 /** Apply-manually posts (013): a short note to paste into the application form or a LinkedIn message, written on click. */
+/** 046: an approved phone-only job is done once you mark it called (the same marker as "applied"). */
+function CalledControl({ post, onChange }: { post: Post; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const done = post.note?.applied_at;
+  const set = (v: boolean) => {
+    setBusy(true);
+    postsApi.applied(post.id, v).then(onChange, onChange).finally(() => setBusy(false));
+  };
+  return (
+    <div className="note small">
+      <span>
+        Call <PhoneLinks phones={post.phones} />
+      </span>
+      {done ? (
+        <span>
+          <span className="state-ok">✓ Called {new Date(done).toLocaleDateString()}</span>{" "}
+          <button className="linkish" disabled={busy} onClick={() => set(false)}>
+            Undo
+          </button>
+        </span>
+      ) : (
+        <button className="btn" disabled={busy} onClick={() => set(true)}>
+          Mark called
+        </button>
+      )}
+    </div>
+  );
+}
+
 function NoteControl({ post, onChange }: { post: Post; onChange: () => void }) {
   const note = post.note && post.note.body ? post.note : null;
   const [text, setText] = useState(note?.body ?? "");
@@ -341,10 +347,10 @@ function findOnLinkedIn(p: Post): string {
 }
 
 /**
- * 025: Accept (drafts the email, 1 LLM call) / Reject, or your decision with Undo. Used in the row and in the card;
+ * 025: Approve (046; was Accept: Claude drafts the email) / Reject, or your decision with Undo. Used in the row and in the card;
  * clicks don't toggle the row.
  */
-function DecisionButtons({ post, onChange, compact }: { post: Post; onChange: () => void; compact?: boolean }) {
+export function DecisionButtons({ post, onChange, compact }: { post: Post; onChange: () => void; compact?: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
   const emailed = post.drafts.some((d) => d.kind === "email" && EMAILED.has(d.status));
@@ -355,7 +361,7 @@ function DecisionButtons({ post, onChange, compact }: { post: Post; onChange: ()
     try {
       const r = await postsApi.decide(post.id, decision);
       if (r.note) setMsg({ text: r.note, bad: false });
-      else if (decision === "accepted" && r.draft) setMsg({ text: "Drafted: review it on Drafts.", bad: false });
+      else if (decision === "accepted" && r.draft) setMsg({ text: "Drafted: review it on Ready.", bad: false });
       onChange();
     } catch (err) {
       setMsg({ text: err instanceof Error ? err.message : String(err), bad: true });
@@ -391,15 +397,15 @@ function DecisionButtons({ post, onChange, compact }: { post: Post; onChange: ()
               post.status === "no_email"
                 ? "You want this job: apply through its link"
                 : post.emails.length
-                  ? "Draft the email for this post (1 LLM call) and move it to Accepted"
-                  : "Mark it accepted (no email in the post to draft)"
+                  ? "Claude drafts the email (and the resume); it appears in Ready"
+                  : "Accept it: it appears in Ready to call (no email in the post)"
             }
           >
             {busy === "accepted" ? (post.status === "no_email" ? "Saving…" : "Drafting…") : "Accept"}
           </button>
         )}
         {canReject && (
-          <button type="button" className="btn small-btn reject" disabled={!!busy} onClick={() => decide("rejected")} title="Not interested: move it to Rejected (no LLM call)">
+          <button type="button" className="btn small-btn reject" disabled={!!busy} onClick={() => decide("rejected")} title="Not interested: move it to History → Rejected (no LLM call)">
             {busy === "rejected" ? "…" : "Reject"}
           </button>
         )}
@@ -415,7 +421,7 @@ function DecisionButtons({ post, onChange, compact }: { post: Post; onChange: ()
   );
 }
 
-function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
+export function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [events, setEvents] = useState<PostEvent[] | null>(null);
   const [reextracting, setReextracting] = useState(false);
@@ -465,6 +471,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
       {post.job && SHOWS_JOB.has(post.status) && <JobSummary job={post.job} status={post.status} />}
       {post.status === "no_email" && <NoteControl post={post} onChange={onChange} />}
       {post.status === "no_email" && post.decision === "accepted" && post.job && <TailoredResume postId={post.id} role={post.job.best_role ?? 0} download onChange={onChange} />}
+      {post.status === "phone" && post.decision === "accepted" && post.emails.length === 0 && <CalledControl post={post} onChange={onChange} />}
 
       <div className={`post-text ${expanded || !long ? "" : "collapsed"}`}>{post.text || <em className="muted">No text captured.</em>}</div>
       {long && (
@@ -494,7 +501,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
         ))}
         <PhoneLinks phones={post.phones} />
         {post.drafts.map((d) => (
-          <a key={d.id} className={`badge draft-${d.status}`} href="#/drafts" title="Open Drafts">
+          <a key={d.id} className={`badge draft-${d.status}`} href="#/ready" title="Open Ready">
             {d.kind === "followup" ? "follow-up" : "email"} {d.outcome ?? (d.replied_at ? "replied" : (DRAFT_LABEL[d.status] ?? d.status))}
           </a>
         ))}
@@ -575,11 +582,11 @@ function decisionNote(p: Post): string {
   const emailNote = email ? `email ${email.replied_at ? "replied" : email.status === "drafted" ? "to review" : (DRAFT_LABEL[email.status] ?? email.status)}` : null;
   if (p.decision === "rejected" && !(email && EMAILED.has(email.status))) return email ? `You rejected it · ${emailNote}` : "You rejected it";
   if (p.status === "contract") return emailNote ? `Contract · ${emailNote}` : p.decision === "accepted" ? "Contract · draft pending" : "Contract job";
-  if (p.status === "matched") return emailNote ? emailNote[0].toUpperCase() + emailNote.slice(1) : p.decision === "accepted" ? "Accepted · draft pending" : "Accept to draft an email";
+  if (p.status === "matched") return emailNote ? emailNote[0].toUpperCase() + emailNote.slice(1) : p.decision === "accepted" ? "Accepted · draft pending" : "Accept to get the email drafted";
   if (p.status === "no_email") {
     if (p.note?.applied_at) return "You applied";
     if (p.decision === "accepted") return JOB_SITE.has(p.source ?? "") && p.parse_quality === "truncated" ? "Accepted · open it for the full JD" : "Accepted · apply via link";
-    return "No email: apply via link";
+    return "No email: you apply via its link";
   }
   if (p.status === "phone") {
     const call = `Call ${p.phones[0] ?? "HR"}`;
@@ -589,7 +596,8 @@ function decisionNote(p: Post): string {
   return "";
 }
 
-const ROW_LABEL: Record<string, string> = { ...STATUS_LABEL, matched: "Matched", contract: "Contract", no_email: "Apply manually", phone: "📞 Phone", new: "New", rejected_prefilter: "Pre-filtered" };
+/** 046: the job type badge (the old tabs). */
+const ROW_LABEL: Record<string, string> = { ...STATUS_LABEL, matched: "✉ Email", contract: "Contract", no_email: "Apply manually", phone: "📞 Phone", new: "New", rejected_prefilter: "Pre-filtered" };
 
 /** The `Location:` … `Skills:` lines a job board / job site puts above the description. */
 function headerFacts(post: Post): Record<string, string> {
@@ -648,19 +656,19 @@ function JapanBadges({ facts }: { facts: NonNullable<Post["japan"]> }) {
   );
 }
 
-const COUNTRY_TABS: { id: Country | "all"; label: string }[] = [
+export const COUNTRY_TABS: { id: Country | "all"; label: string }[] = [
   { id: "all", label: "All" },
   { id: "japan", label: "🇯🇵 Japan" },
   { id: "india", label: "🇮🇳 India" },
 ];
-const COUNTRY_KEY = "hireloop.postsCountry";
-const savedCountry = (): Country | "all" => {
+export const COUNTRY_KEY = "hireloop.postsCountry";
+export const savedCountry = (): Country | "all" => {
   const v = typeof localStorage !== "undefined" ? localStorage.getItem(COUNTRY_KEY) : null;
   return v === "japan" || v === "india" ? v : "all";
 };
 
 /** Compact row (019): click to expand into the full card with every action. */
-function PostRow({
+export function PostRow({
   post, open, onToggle, onChange,
 }: { post: Post; open: boolean; onToggle: () => void; onChange: () => void }) {
   const title = post.job?.title ?? post.text.split("\n").find((l) => l.trim())?.slice(0, 90) ?? "(no text)";
@@ -705,6 +713,7 @@ function PostRow({
           )}
         </span>
         <span className={`badge age ${old ? "warn" : ""}`}>
+          {Date.now() - post.seen_at < 86_400_000 && post.decision === null && <span className="new-dot" title="Found in the last 24 hours">New · </span>}
           {post.posted_label ?? "–"}
           {post.phones.length > 0 && (
             <span title={`HR phone: ${post.phones.join(", ")}`} aria-label="Has HR phone">
@@ -726,162 +735,5 @@ function PostRow({
         </div>
       )}
     </>
-  );
-}
-
-export function PostsPage() {
-  const [openId, setOpenId] = useState<number | null>(null);
-  const [status, setStatus] = useState("all");
-  const [country, setCountry] = useState<Country | "all">(savedCountry); // 041: All / Japan / India, remembered
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState(""); // debounced search
-  const [limit, setLimit] = useState(PAGE);
-  const [data, setData] = useState<PostList | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const t = setTimeout(() => setQuery(search.trim()), 300);
-    return () => clearTimeout(t);
-  }, [search]);
-
-  const load = useCallback(async () => {
-    try {
-      const d = await postsApi.list({
-        status: status === "flagged" ? "all" : status,
-        flagged: status === "flagged" ? 1 : undefined,
-        sort: SORT_BY_SCORE.has(status) ? "score" : undefined,
-        q: query,
-        limit,
-        country: country === "all" ? undefined : country,
-      });
-      if (!d.ok) throw new Error("API error");
-      setData(d);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, [status, query, limit, country]);
-
-  useEffect(() => {
-    load();
-    const id = setInterval(load, POLL_MS);
-    return () => clearInterval(id);
-  }, [load]);
-
-  const counts = data?.counts ?? {};
-  const allCount = Object.entries(counts).reduce((n, [s, c]) => (s === "duplicate" ? n : n + c), 0);
-  const extraTabs = Object.keys(counts)
-    .filter((s) => !TABS.some((t) => t.id === s) && !(s in (data?.views ?? {})))
-    .map((s) => ({ id: s, label: STATUS_LABEL[s] ?? s.replace(/_/g, " ") }));
-
-  return (
-    <div className="main wide posts-page">
-      <header className="page-head">
-        <div>
-          <h1>Posts</h1>
-        </div>
-      </header>
-      <FetchJobsButton onDone={load} />
-      <ProcessBar pending={(counts.new ?? 0) + (counts.error ?? 0)} onChange={load} />
-      <div className="country-switch" role="radiogroup" aria-label="Country">
-        {COUNTRY_TABS.map((c) => {
-          const n = c.id === "all" ? null : data?.country_counts?.[c.id];
-          return (
-            <button
-              key={c.id}
-              role="radio"
-              aria-checked={country === c.id}
-              className={`chip ${country === c.id ? "active" : ""}`}
-              onClick={() => {
-                setCountry(c.id);
-                localStorage.setItem(COUNTRY_KEY, c.id);
-                setLimit(PAGE);
-              }}
-            >
-              {c.label}
-              {n !== null && n !== undefined && <span className="count">{n}</span>}
-            </button>
-          );
-        })}
-        <span className="muted small">Every tab below shows only {country === "all" ? "both countries" : country === "japan" ? "Japan jobs" : "India jobs"}.</span>
-      </div>
-      <div className="toolbar">
-        <div className="tabs" role="tablist">
-          {[...TABS, ...extraTabs].map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={status === t.id}
-              className={`tab ${status === t.id ? "active" : ""}`}
-              onClick={() => {
-                setStatus(t.id);
-                setLimit(PAGE);
-              }}
-            >
-              {t.label} <span className="count">{t.id === "all" ? allCount : t.id === "flagged" ? (data?.flagged ?? 0) : (counts[t.id] ?? data?.views?.[t.id] ?? 0)}</span>
-            </button>
-          ))}
-        </div>
-        <input
-          className="search"
-          type="search"
-          placeholder="Search text, author, headline…"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setLimit(PAGE);
-          }}
-        />
-      </div>
-
-      {error && <div className="card state-bad small">Could not load posts: {error}. Is the API running?</div>}
-
-      {data && data.total === 0 && (
-        <section className="card muted">
-          {query || status !== "all" || country !== "all" ? (
-            <p>No posts match.</p>
-          ) : (
-            <>
-              <h2>No posts captured yet</h2>
-              <ol className="next">
-                <li>
-                  Load the extension: <span className="mono">chrome://extensions</span> → Developer mode → Load unpacked → pick
-                  the <span className="mono">extension/</span> folder.
-                </li>
-                <li>Open LinkedIn (feed or a search for posts) and scroll as usual.</li>
-                <li>Posts appear here within a few seconds.</li>
-              </ol>
-            </>
-          )}
-        </section>
-      )}
-
-      {data && data.posts.length > 0 && (
-        <section className="card rows" aria-label="Posts">
-          <div className="rows-head" aria-hidden="true">
-            <span>Author</span>
-            <span>Post</span>
-            <span>Posted</span>
-            <span>Decision</span>
-            <span>Score</span>
-          </div>
-          {data.posts.map((p) => (
-            <PostRow
-              key={p.id}
-              post={p}
-              open={openId === p.id}
-              onToggle={() => setOpenId(openId === p.id ? null : p.id)}
-              onChange={load}
-            />
-          ))}
-        </section>
-      )}
-
-      {data && data.total > data.posts.length && (
-        <button className="more" onClick={() => setLimit(limit + PAGE)}>
-          Show more ({data.total - data.posts.length} left)
-        </button>
-      )}
-    </div>
   );
 }

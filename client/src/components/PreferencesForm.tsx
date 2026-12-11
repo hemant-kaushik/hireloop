@@ -124,7 +124,7 @@ export function PreferencesForm({ onSaved }: { onSaved?: () => void }) {
       const r = await settingsApi.savePrefs(v);
       setCheck(r.check);
       setFromExample(false);
-      setMsg("Saved. Click Re-apply rules on the Posts page to use the new filters on posts you already have.");
+      setMsg("Saved. Click Re-apply rules in the Inbox to use the new filters on posts you already have.");
       onSaved?.();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : String(err));

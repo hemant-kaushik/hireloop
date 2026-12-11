@@ -7,7 +7,7 @@ import { salaryFrom } from "../lib/salary.js";
 import { COUNTRIES, japanFacts, type Country } from "../lib/country.js";
 import { tailoringOn } from "../prepare/resume/source.js";
 import { dequeuePost, enqueue, queueRow, tailoredRow } from "../prepare/resume/store.js";
-import { createDraft, DraftError, EMAILABLE, EMAILABLE_SQL, rejectDraft, setDecision, DRAFTABLE_SQL, type Decision } from "../prepare/drafts.js";
+import { createDraft, DraftError, EMAILABLE, EMAILABLE_SQL, rejectDraft, reopenDraft, setDecision, DRAFTABLE_SQL, type Decision } from "../prepare/drafts.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { editNote, markApplied, notesFor, writeNote, type NoteRow } from "../prepare/notes.js";
 import { refreshForDraft, reprocessOne, runState } from "../process/process.js";
@@ -92,6 +92,12 @@ const OPEN = "status IN ('matched', 'phone', 'contract')";
 const PHONE_ONLY = `(status = 'phone' AND NOT ${EMAILABLE_SQL("posts")})`;
 /** 026: every dropped post, whatever the stage, is listed under Filtered out. */
 const DROPPED = ["filtered_out", "rejected_prefilter", "blocked", "not_job"];
+/** 046: Inbox → Matched filter chips (they can overlap: a post can have an email and a phone). */
+const HAS_WHERE: Record<string, string> = {
+  email: "(emails != '[]' AND status != 'no_email')",
+  phone: "(phones IS NOT NULL AND phones != '[]')",
+  apply: "status = 'no_email'",
+};
 /**
  * 031: views that OVERLAP the tabs above, so their counts go in `views`, not `counts` (which must add up to All).
  * to_approve = every job you can still approve (matched + phone + contract, undecided), best score first.
@@ -99,6 +105,10 @@ const DROPPED = ["filtered_out", "rejected_prefilter", "blocked", "not_job"];
 const VIEW_WHERE: Record<string, string> = {
   // Apply-manually jobs too (most job-site / job-board jobs have no HR email)
   to_approve: `((${OPEN} AND NOT ${EMAILED}) OR (status = 'no_email' AND NOT ${APPLIED})) AND decision IS NULL`,
+  // 046 Ready: approved jobs with no email to send (apply yourself, or call), until you mark them done…
+  ready_manual: `decision = 'accepted' AND NOT ${APPLIED} AND (status = 'no_email' OR (${PHONE_ONLY} AND NOT ${EMAILED}))`,
+  // …and the ones you marked done (applied or called).
+  done_manual: `${APPLIED} AND status IN ('no_email', 'phone', 'matched', 'contract')`,
 };
 const TAB_WHERE: Record<string, string> = {
   matched: `status = 'matched' AND decision IS NULL AND NOT ${EMAILED}`,
@@ -120,6 +130,7 @@ const LAST_APPLIED = "(SELECT applied_at FROM notes n WHERE n.post_id = posts.id
  * status=phone (022) is the Phone tab: fitting posts with an HR phone number.
  * 024: matched / phone / no_email list only posts still to do; emailed / applied list the done ones.
  * status=all (default) means every post except duplicates. sort=score: best job score first.
+ * 046: has=email|phone|apply narrows the list; has_counts gives each chip's count for the same status and country.
  */
 postsRouter.get("/", (req, res) => {
   const status = typeof req.query.status === "string" ? req.query.status : "all";
@@ -141,6 +152,10 @@ postsRouter.get("/", (req, res) => {
     params.push(status);
   }
   if (req.query.flagged === "1") where.push("id IN (SELECT post_id FROM flags)");
+  const statusSql = [...where]; // before the chip and search: what the chip counts are counted over
+  const statusParams = [...params];
+  const has = typeof req.query.has === "string" && HAS_WHERE[req.query.has] ? req.query.has : null;
+  if (has) where.push(HAS_WHERE[has]);
   if (search) {
     where.push("(text LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR author_headline LIKE ? ESCAPE '\\')");
     const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -150,9 +165,10 @@ postsRouter.get("/", (req, res) => {
 
   const order =
     status === "emailed" ? `ORDER BY ${LAST_EMAIL} DESC, id DESC`
-    : status === "applied" ? `ORDER BY ${LAST_APPLIED} DESC, id DESC`
+    : status === "applied" || status === "done_manual" ? `ORDER BY ${LAST_APPLIED} DESC, id DESC`
+    : status === "ready_manual" ? "ORDER BY decided_at ASC, id ASC"
     : status === "accepted" || status === "rejected" ? "ORDER BY decided_at DESC, id DESC"
-    : req.query.sort === "score" || status === "to_approve"
+    : req.query.sort === "score" || (status === "to_approve" && req.query.sort !== "recent") // 046: Inbox → New asks for recent
       ? "ORDER BY (SELECT score FROM jobs WHERE post_id = posts.id) DESC NULLS LAST, seen_at DESC, id DESC"
       : "ORDER BY seen_at DESC, id DESC";
   const rows = db.prepare(`SELECT ${COLUMNS} FROM posts ${whereSql} ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as PostRow[];
@@ -170,7 +186,10 @@ postsRouter.get("/", (req, res) => {
   const country_counts = Object.fromEntries(
     COUNTRIES.map((c) => [c, (db.prepare("SELECT COUNT(*) AS n FROM posts WHERE country = ? AND status != 'duplicate'").get(c) as { n: number }).n]),
   );
-  res.json({ ok: true, posts: withDetails(rows), total, limit, offset, counts, views, flagged, country, country_counts });
+  const has_counts = Object.fromEntries(
+    Object.entries(HAS_WHERE).map(([k, sql]) => [k, (db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE ${[...statusSql, sql].join(" AND ")}`).get(...statusParams) as { n: number }).n]),
+  );
+  res.json({ ok: true, posts: withDetails(rows), total, limit, offset, counts, views, flagged, country, country_counts, has_counts });
 });
 
 /** GET /api/posts/:id → the post with its full text and its event log. */
@@ -208,8 +227,8 @@ const postStatus = (id: number) =>
 /**
  * POST /api/posts/:id/decision { decision: "accepted" | "rejected" | null } — 025.
  * accepted: drafts the email right away when the post has one (1 LLM call; 2 for a post read before 023). If drafting
- *   can't happen now, the post stays accepted and "Draft N accepted posts" on Drafts picks it up.
- * rejected: its unsent emails (to review, queued, failed) move to Rejected on Drafts. null: undecided again.
+ *   can't happen now, the post stays accepted and "Draft them" on Ready (046) picks it up.
+ * rejected: its unsent emails (to review, queued, failed) are rejected too (Inbox → History). null: undecided again.
  */
 postsRouter.post("/:id/decision", async (req, res) => {
   const id = Number(req.params.id);
@@ -247,12 +266,23 @@ postsRouter.post("/:id/decision", async (req, res) => {
     if (job && !tailoredRow(id, role) && !queueRow(id, role)) enqueue(id, role);
   }
 
+  // 046: rejected emails have no list of their own any more, so approving the job again brings its email back to To review.
+  const rejected = db
+    .prepare(`SELECT id FROM drafts WHERE post_id = ? AND kind = 'email' AND status = 'rejected'
+              AND NOT EXISTS (SELECT 1 FROM drafts x WHERE x.post_id = ? AND x.kind = 'email' AND x.status <> 'rejected') ORDER BY id DESC LIMIT 1`)
+    .get(id, id) as { id: number } | undefined;
+  if (rejected) {
+    const d = reopenDraft(rejected.id);
+    res.json({ ok: true, decision, draft: { id: d.id, status: d.status }, note: "Approved: its email is back in Ready → To review." });
+    return;
+  }
+
   // Accepted: draft it now if it needs one.
   const needs = db.prepare(`SELECT 1 FROM posts p WHERE p.id = ? AND ${DRAFTABLE_SQL("p")} AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.post_id = p.id AND d.kind = 'email')`).get(id);
   if (!needs) {
     const note =
-      p.status === "phone" ? "Moved to 📱 Mobile: no email in this post, so call them."
-      : p.status === "no_email" ? "Accepted: apply through its link (Apply manually). For a snippet-only job, “Open to read full JD” gets the full description."
+      p.status === "phone" ? "Approved: it's in Ready → To review under Apply yourself / Call. No email in this post, so call them."
+      : p.status === "no_email" ? "Approved: it's in Ready → To review under Apply yourself / Call; apply through its link. For a snippet-only job, open its page to get the full description."
       : null;
     res.json({ ok: true, decision, draft: null, note });
     return;
@@ -263,7 +293,7 @@ postsRouter.post("/:id/decision", async (req, res) => {
     return;
   }
   if (runState().running) {
-    res.json({ ok: true, decision, draft: null, note: "Accepted. A run is in progress: use “Draft accepted posts” on Drafts when it's done." });
+    res.json({ ok: true, decision, draft: null, note: "Approved. A run is in progress: use “Draft them” on Ready when it's done." });
     return;
   }
   try {
@@ -273,7 +303,7 @@ postsRouter.post("/:id/decision", async (req, res) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     logEvent(id, "draft_error", { error: msg.slice(0, 1000), on: "accept" });
-    res.json({ ok: true, decision, draft: null, note: `Accepted, but the draft failed: ${msg.slice(0, 300)}. Try “Draft accepted posts” on Drafts later.` });
+    res.json({ ok: true, decision, draft: null, note: `Accepted, but the draft failed: ${msg.slice(0, 300)}. Try “Draft them” on Ready later.` });
   }
 });
 

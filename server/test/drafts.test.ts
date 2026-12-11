@@ -422,3 +422,14 @@ test("045: Claude off → Draft answers 503 with the reason; the Process run's d
   assert.equal(st.stoppedReason, null);
   assert.equal(pendingDraftIds().length, 0);
 });
+
+test("046: Ready segments: review / queue / done list the right drafts, with counts", async () => {
+  const all = (await call("GET", "/api/drafts?status=all")).body.drafts as { id: number; status: string }[];
+  const group = { review: ["drafted"], queue: ["approved", "sending", "failed"], done: ["sent", "test_sent", "skipped"] } as Record<string, string[]>;
+  for (const [g, statuses] of Object.entries(group)) {
+    const r = (await call("GET", `/api/drafts?status=${g}`)).body;
+    const want = all.filter((d) => statuses.includes(d.status)).map((d) => d.id).sort();
+    assert.deepEqual(r.drafts.map((d: { id: number }) => d.id).sort(), want, g);
+    assert.equal(r.counts[g], want.length, `${g} count`);
+  }
+});

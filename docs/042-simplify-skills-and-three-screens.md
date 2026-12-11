@@ -140,13 +140,16 @@ Server: add `GET /api/inbox` and `GET /api/ready` that map the existing statuses
 statuses don't change (no migration of old rows needed).
 
 ## PRs (each with its own doc, branch HL-NN off master)
-| Doc | PR | Depends on |
+| Doc | PR | Status |
 |---|---|---|
-| 043 | Module split (move only, tests unchanged) | — |
-| 044 | Extension: remove the auto search runner | — |
-| 045 | Skills runner + `screen-jobs` (Gemini, batched), `tailor-resume`, `draft-email` (Claude); Ollama and the Gemini draft/resume paths removed | 043 |
-| 046 | `find-companies` skill + suggestions in Settings → Sources | 045 |
-| 047 | UI: Inbox / Ready / Settings + panel | 045 |
+| 043 | Module split (move only, tests unchanged) | ✅ built |
+| 044 | Extension: remove the auto search runner | ✅ built |
+| 045 | Skill files + `screen-jobs` (Gemini, batched), `tailor-resume`, `draft-email` (Claude); Ollama and the Gemini draft/resume paths removed | ✅ built |
+| 046 | UI: Inbox / Ready / Settings + side drawer, one PR (owner, 2026-12-11: UI before find-companies; processing stays manual; Posts and Drafts pages removed) | ✅ built |
+| 047 | `find-companies` skill + suggestions in Settings → Sources | next |
+
+(Swapped on 2026-12-11: the UI went first.) Later phases (Japanese resume, referrals, `reply-help`, `skill-gaps`)
+are 048+.
 
 ## Files touched (overall)
 `server/src/**` (moves, `skills/`, Ollama removed, gateway trimmed), `.claude/skills/*/SKILL.md` (new),
@@ -156,10 +159,10 @@ Posts / Drafts / Today / Stats / Guide pages folded in), `PLAN.md`, `CLAUDE.md`,
 
 ## How to test
 - Every PR: `npm test`, typecheck, build.
-- 045/046: the fake `claude` program from 038 covers good reply / bad JSON / timeout / usage limit; a batch of 10
+- 045/047: the fake `claude` program from 038 covers good reply / bad JSON / timeout / usage limit; a batch of 10
   for screening with a fake Gemini; then one real run of each skill on dummy data.
 - 044: load the unpacked extension, scroll LinkedIn, check posts still arrive; popup has no runner controls.
-- 047: click through Inbox → Approve → Ready → Send (dry run) → Sent, and the panel.
+- 046: click through Inbox → Approve → Ready → Send (dry run) → Sent, and the panel.
 
 ## Status
 Approved (2026-12-11) with the decisions above. 043 started on branch `HL-21`.

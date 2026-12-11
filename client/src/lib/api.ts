@@ -105,12 +105,13 @@ export type PostList = {
   flagged: number;
   country?: Country | null; // 041: the switch the counts are for (null = All)
   country_counts?: Record<Country, number>;
+  has_counts?: Record<"email" | "phone" | "apply", number>; // 046: Matched filter chips
 };
 
 export type PostEvent = { id: number; at: number; type: string; data: Record<string, unknown> | null };
 
 export const postsApi = {
-  list: (params: { status?: string; q?: string; limit?: number; offset?: number; sort?: "recent" | "score"; flagged?: 1; country?: Country }) => {
+  list: (params: { status?: string; q?: string; limit?: number; offset?: number; sort?: "recent" | "score"; flagged?: 1; country?: Country; has?: "email" | "phone" | "apply" }) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));
     return getJSON<PostList>(`/api/posts?${qs}`);

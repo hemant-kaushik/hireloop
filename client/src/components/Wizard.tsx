@@ -171,7 +171,7 @@ export function Wizard() {
 
   const leave = (v: "done" | "skipped") => {
     markWizard(v);
-    location.hash = v === "done" ? "#/posts" : "#/setup";
+    location.hash = v === "done" ? "#/inbox" : "#/settings";
   };
   const cur = STEPS[step];
 
@@ -231,12 +231,12 @@ export function Wizard() {
             <li>
               Load the extension: <span className="mono">chrome://extensions</span> → Developer mode → Load unpacked → the <span className="mono">extension/</span> folder.
             </li>
-            <li>Scroll LinkedIn (feed or a Posts search) as usual. Posts appear on the Posts page.</li>
-            <li>Click Process: free filters first, then the LLM reads the rest. Accept the matches you want, and their emails get drafted.</li>
-            <li>Review drafts on the Drafts page and approve. With dry run on, they come to you first.</li>
+            <li>Scroll LinkedIn (feed or a Posts search) as usual, or press Fetch jobs in the Inbox.</li>
+            <li>Click Process in the Inbox: free filters first, then Gemini reads the rest. Approve the jobs you want: Claude drafts their emails and resumes.</li>
+            <li>Check them in Ready and send. With dry run on, they come to you first.</li>
           </ol>
           {STEPS.slice(0, 5).some((s) => !s.done(health, secrets)) && (
-            <p className="small state-warn">Some steps aren't finished yet ({STEPS.slice(0, 5).filter((s) => !s.done(health, secrets)).map((s) => s.title).join(", ")}). You can come back from Setup.</p>
+            <p className="small state-warn">Some steps aren't finished yet ({STEPS.slice(0, 5).filter((s) => !s.done(health, secrets)).map((s) => s.title).join(", ")}). You can come back from Settings.</p>
           )}
           <button className="btn primary" onClick={() => leave("done")}>
             Finish

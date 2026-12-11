@@ -40,7 +40,7 @@ locations Noida, Gurgaon, Bangalore, remote; max age 8 days; dry run on.
 
 ### B1. Ingest and the free pre-filter (no LLM)
 - [ ] The seed output shows 1 duplicate.
-- [ ] Posts page lists the dummy posts as **New**.
+- [ ] Inbox → **Process N posts** counts the dummy posts as new.
 - [ ] Run the seed again → no new rows (same keys).
 
 ### B2. Process
@@ -86,25 +86,25 @@ depend on its extraction; the table shows what the rules should give.
 - [ ] Open a row → **Log** shows each pipeline step.
 - [ ] **Wrong?** with a note → appears under **Flagged**; **Remove** clears it.
 - [ ] **Re-extract** on one post works (1 call).
-- [ ] Setup → Preferences: min score 60 → 0, Save, **Re-apply rules** → T11 leaves Filtered out, no LLM calls. Set it back to 60 and re-apply.
+- [ ] Settings → What jobs I want: min score 60 → 0, Save, **Re-apply rules** → T11 leaves Filtered out, no LLM calls. Set it back to 60 and re-apply.
 
 ### B4. Accept / Reject and drafts
 Do these in order.
-- [ ] **Accept T01** → moves to Accepted; a draft appears on Drafts → To review.
+- [ ] **Approve T01** → leaves the Inbox; a draft appears in Ready → To review.
 - [ ] Draft check: greeting "Hi Priya", resume link, signature, no invented skills (unknown ones show a warning).
 - [ ] Edit subject and body → **Save**; change resume → link changes; **Regenerate** with a hint.
-- [ ] **Accept T13** → Drafts → **Needs details**; subject follows "Node Developer - <name>"; CTC lines read `[FILL IN]`; Approve is disabled. Replace them, Save → Approve works.
+- [ ] **Approve T13** → Ready → To review (**Needs details** badge); subject follows "Node Developer - <name>"; CTC lines read `[FILL IN]`; Approve is disabled. Replace them, Save → Approve works.
 - [ ] **Approve T01** (stays Queued, since Gmail is off) → the post is under ✉ Emailed.
 - [ ] **Accept T14** → draft is **Skipped** (same address already approved).
-- [ ] **Accept T02** → Accepted, with a draft. **Accept T03** → **📱 Mobile**, no draft.
+- [ ] **Approve T02** → Ready → To review, with a draft. **Approve T03** → Ready → To review → **Apply yourself / Call**, no draft.
 - [ ] **Accept T04** → stays in Apply manually as Accepted, no LLM call. **Write note** → edit → **Copy note** → **Mark applied** → ✓ Applied → **Undo**.
 - [ ] **Accept T05** (contract) → draft.
 - [ ] **Reject T12** → Rejected; **Undo** brings it back.
-- [ ] On Drafts, reject an email → its post moves to Rejected. **Back to review** restores it.
-- [ ] Drafts keys: J / K move, A approve, R reject. **Show full post** works.
+- [ ] In Ready, reject an email → its job moves to Inbox → History → Rejected. **Undo** there puts the job back in the Inbox.
+- [ ] Ready → To review keys: J / K move, A approve, R reject. **Show full post** works.
 
 ### B5. To approve and the Posts rows (031, 037)
-- [ ] **Posts → To approve**: every job you can still approve, best score first. There are no checkboxes.
+- [ ] **Inbox**: every job you can still approve, best score first. There are no checkboxes.
 - [ ] Each row: title, one highlighted line (source, experience, location, salary, stack, as stated), one line of summary or drop reason.
 - [ ] Hover a cut-off fact → the full value shows.
 
@@ -118,7 +118,7 @@ node data/sandbox/seed.mjs jobs
 - [ ] `node data/sandbox/seed.mjs fulljd` (stands in for you opening the job) → it loses "snippet only", stays Accepted, and its log shows `ingest_updated`.
 
 ### B7. Company job boards (032, live public APIs)
-- [ ] Setup → **Job sources**: add `greenhouse:groww` and `lever:doesnotexist123` → Save → **Fetch jobs now**.
+- [ ] Settings → **Sources**: add `greenhouse:groww` and `lever:doesnotexist123` → Save → **Fetch jobs now**.
 - [ ] The table shows found / kept / new for the real board and an error for the fake one; the real one still succeeds.
 - [ ] Fetch again → 0 new.
 - [ ] A Google Jobs search line is skipped with a "needs SERPAPI_KEY" message (the sandbox turns the key off).
@@ -142,7 +142,7 @@ node data/sandbox/seed.mjs jobs
 ```bash
 data/sandbox/run.sh --gmail
 ```
-- [ ] Drafts → **Send test email** arrives.
+- [ ] Ready → Queued → **Send test email** arrives.
 - [ ] The queued T01 email arrives in **your** inbox as `[DRY RUN → priya.sharma@example.com]`; draft → Test sent.
 - [ ] Approve two more → sent 30–40 s apart. After 5 sends today, the rest wait (daily cap).
 - [ ] **Pause** → approve → nothing goes; restart → still paused; **Resume** → goes.
@@ -154,7 +154,7 @@ Do **not** turn Dry run off in the sandbox: the dummy addresses are `example.com
 
 ## C. Real app (extension and live services)
 
-Start `npm run dev`. **First:** Setup → Preferences → turn **Dry run on**. Reload the extension at
+Start `npm run dev`. **First:** Settings → What jobs I want → turn **Dry run on**. Reload the extension at
 `chrome://extensions` (version must be 0.4.0), then reload open LinkedIn and job-site tabs.
 
 ### C1. LinkedIn capture
@@ -175,14 +175,14 @@ For each of Naukri, Indeed, Wellfound, Instahyre:
 - [ ] The popup has no "Read full JD" switch.
 
 ### C4. Job boards and Google Jobs
-- [ ] **Fetch jobs now** → Setup → Job sources shows the last fetch per source. Earlier runs had 3 SerpApi "no answer in 20 s" errors: see whether they repeat.
+- [ ] **Fetch jobs now** → Settings → Sources shows the last fetch per source. Earlier runs had 3 SerpApi "no answer in 20 s" errors: see whether they repeat.
 - [ ] Next day after 10:10 with the server running → a scheduled fetch happened.
 
 ### C6. Gmail, replies, follow-ups
 Real sending and follow-ups have already happened in your database, so this is a re-check.
 - [ ] With Dry run on: approve one draft → arrives in your inbox.
 - [ ] For a real-send check: change **To** to your own second address, turn Dry run off, approve, then turn it back on. **Before turning it off, make sure nothing else is Queued.**
-- [ ] Reply from that address → Drafts → **Check now** → Replied with a snippet → set an outcome.
+- [ ] Reply from that address → Ready → Sent → **Check now** → Replied with a snippet → set an outcome.
 - [ ] Follow-up: set `followup → after_working_days: 1`; next working day a card appears; approve → same Gmail thread. Set it back to 5.
 - [ ] Reply before approving a follow-up → it is skipped.
 
@@ -196,17 +196,17 @@ Real sending and follow-ups have already happened in your database, so this is a
 - [ ] `npm run claude:check -w server -- --call` → test run: OK. (Check the login: `server/.env` `CLAUDE_CONFIG_DIR` picks another one.)
 
 ### D2. Check your resume source
-- [ ] Setup → **Tailored resume**: "off: emails link your resume". Open all three previews: one page each.
+- [ ] Settings → Profile → **Tailored resume**: "off: emails link your resume". Open all three previews: one page each.
 - [ ] Read every line. LinkedIn and GitHub in the header open **your** profiles.
 - [ ] Add a typo like `bullets: { omnisync: [nope] }` → the editor refuses to save. Revert.
 
 ### D3. Sandbox run (dry run, dummy HR addresses)
 ```bash
-data/sandbox/setup.sh        # also copies your resume.yaml; set checked: true on the sandbox's Setup page
+data/sandbox/setup.sh        # also copies your resume.yaml; set checked: true on the sandbox's Settings → Profile
 data/sandbox/run.sh --gmail  # --gmail so the dry-run email reaches you
 node data/sandbox/seed.mjs posts
 ```
-- [ ] **Process**, then Accept a job with an email → Drafts → **Needs details**: "Tailoring the resume…".
+- [ ] **Process**, then Approve a job with an email → Ready → To review (**Needs details** badge): "Tailoring the resume…".
 - [ ] Within a minute it moves to **To review**; the email has no resume link; the card says "by Claude".
 - [ ] **View PDF**: one page, facts all true, order fits the job. Read **What changed** and **Gaps**.
 - [ ] **Regenerate…** with "lead with the MCP server" → a new PDF.
@@ -220,8 +220,8 @@ node data/sandbox/seed.mjs posts
 - [ ] Reject a job while its resume is queued → it leaves the queue.
 
 ### D4. Switch it on in your real app
-- [ ] Drafts → decide what to do with anything **Queued**: it still sends with the old link.
-- [ ] Preferences → **Dry run on**. Setup → Resume source → `checked: true` → Save.
+- [ ] Ready → Queued: decide what to do with anything **Queued**: it still sends with the old link.
+- [ ] Settings → What jobs I want → **Dry run on**. Settings → Profile → Resume source → `checked: true` → Save.
 - [ ] Accept one real job → check the PDF → Approve → read the dry-run email and attachment in your inbox.
 - [ ] Only then turn Dry run off.
 
@@ -229,3 +229,12 @@ node data/sandbox/seed.mjs posts
 
 ## Cleanup
 Stop the sandbox (Ctrl+C). Remove it with `rm -rf data/sandbox` when you're done. Restore your real Dry run setting.
+
+## 046 — Three screens (Inbox → Ready → Settings) and the Overview drawer
+- [ ] The side menu shows **Inbox**, **Ready**, **Settings** and an **Overview** button. Old links `#/posts`, `#/drafts`, `#/setup` open Inbox, Ready, Settings; `#/today`, `#/stats`, `#/guide` open the drawer.
+- [ ] Inbox: two big tabs **New posts → Matched** with counts. New posts lists unprocessed posts, with Process / Re-apply / Fetch jobs. Matched has chips **All · ✉ Has email · 📞 Has phone · 🔗 Apply manually** (counts add up per chip), a Newest / Best match sort, and **Accept** / **Reject** on each row.
+- [ ] Inbox → History at the bottom: Rejected, Filtered out, Flagged, Errors, each row with its reason; **← Inbox** goes back.
+- [ ] Approve an email job → Ready → **To review** (Needs details as a badge). Approve it (dry run) → **Queued** (sending panel on top) → **Sent** (Check now on top).
+- [ ] Approve an Apply-yourself job and a phone-only job → Ready → To review → **Apply yourself / Call**. Mark applied / **Mark called** → they move to Sent → Applied / called yourself. Undo puts them back.
+- [ ] Settings: five sections, one open at a time (remembered after reload); each editor still saves.
+- [ ] Overview: Today / Stats / Guide switch; Esc, × or a click outside closes it; a link inside goes to its screen and closes it.

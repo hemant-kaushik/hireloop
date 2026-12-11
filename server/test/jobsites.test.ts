@@ -164,7 +164,7 @@ test("Accept works on Apply-manually jobs (no draft, no LLM call) and To approve
   const r = await call("POST", `/api/posts/${id}/decision`, { decision: "accepted" });
   assert.equal(r.status, 200);
   assert.equal(r.body.draft, null);
-  assert.match(r.body.note, /Apply manually/);
+  assert.match(r.body.note, /Apply yourself \/ Call/);
   assert.equal(llmCalls, calls, "nothing to draft: no LLM call");
   assert.equal(row(k.key)!.decision, "accepted");
   const tab = await call("GET", "/api/posts?status=no_email");

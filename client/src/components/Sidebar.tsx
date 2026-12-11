@@ -2,37 +2,33 @@ import type { Today } from "../lib/api";
 
 // Side menu (019): pages with icons and live counts, plus the dry-run / sending notice.
 
-export type View = "today" | "posts" | "drafts" | "stats" | "setup" | "guide" | "welcome";
+export type View = "inbox" | "ready" | "settings" | "welcome";
 
+// 046: three screens. Today / Stats / Guide live in the Overview drawer.
 const ICON: Record<string, string> = {
-  today: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
-  posts: "M4 6h16M4 12h16M4 18h10",
-  drafts: "M4 6h16v12H4zM4 7l8 6 8-6",
-  stats: "M5 20V11M12 20V4M19 20v-7",
-  setup: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
-  guide: "M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10",
+  inbox: "M4 13l2.5-8h11L20 13v6H4zM4 13h5l1 2h4l1-2h5",
+  ready: "M4 6h16v12H4zM4 7l8 6 8-6",
+  settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+  overview: "M5 20V11M12 20V4M19 20v-7",
 };
 
 const ITEMS: { id: View; label: string }[] = [
-  { id: "today", label: "Today" },
-  { id: "posts", label: "Posts" },
-  { id: "drafts", label: "Drafts" },
-  { id: "stats", label: "Stats" },
-  { id: "setup", label: "Setup" },
-  { id: "guide", label: "Guide" },
+  { id: "inbox", label: "Inbox" },
+  { id: "ready", label: "Ready" },
+  { id: "settings", label: "Settings" },
 ];
 
-export function Sidebar({ view, today, setupNeeded }: { view: View; today: Today | null; setupNeeded: boolean }) {
+export function Sidebar({ view, today, setupNeeded, onOverview }: { view: View; today: Today | null; setupNeeded: boolean; onOverview: () => void }) {
   const count = (id: View): number | null => {
     if (!today) return null;
-    if (id === "posts") return today.counts.newPosts || null;
-    if (id === "drafts") return today.counts.toReview || null;
+    if (id === "inbox") return today.counts.toDecide || null;
+    if (id === "ready") return today.counts.toReview || null;
     return null;
   };
   const s = today?.send;
   return (
     <aside className="sidebar">
-      <a className="brand" href="#/today">
+      <a className="brand" href="#/inbox">
         <span className="brand-mark" aria-hidden="true">
           H
         </span>
@@ -41,7 +37,7 @@ export function Sidebar({ view, today, setupNeeded }: { view: View; today: Today
       <nav className="side-nav" aria-label="Main">
         {ITEMS.map((it) => {
           const n = count(it.id);
-          const active = view === it.id || (it.id === "setup" && view === "welcome");
+          const active = view === it.id || (it.id === "settings" && view === "welcome");
           return (
             <a key={it.id} href={`#/${it.id}`} className={active ? "active" : ""} aria-current={active ? "page" : undefined}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -49,10 +45,16 @@ export function Sidebar({ view, today, setupNeeded }: { view: View; today: Today
               </svg>
               {it.label}
               {n !== null && <span className="count">{n}</span>}
-              {it.id === "setup" && setupNeeded && <span className="dot bad inline" style={{ marginLeft: "auto" }} aria-label="needs attention" />}
+              {it.id === "settings" && setupNeeded && <span className="dot bad inline" style={{ marginLeft: "auto" }} aria-label="needs attention" />}
             </a>
           );
         })}
+        <button type="button" className="side-overview" onClick={onOverview} title="Today, Stats and Guide">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={ICON.overview} />
+          </svg>
+          Overview
+        </button>
       </nav>
       {s && (
         <div className={`side-note ${s.dryRun || s.paused || !s.configured ? "warn" : "ok"}`}>
@@ -66,7 +68,7 @@ export function Sidebar({ view, today, setupNeeded }: { view: View; today: Today
             <>
               <strong>Sending paused</strong>
               <br />
-              Resume it on the Drafts page.
+              Resume it in Ready → Queued.
             </>
           ) : s.dryRun ? (
             <>

@@ -429,3 +429,64 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
 .resume-edit fieldset { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .resume-bullet { display: flex; gap: 8px; align-items: flex-start; }
 .resume-bullet input { margin-top: 8px; }
+
+/* ---- 046 Three screens + Overview drawer ---- */
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.segments { display: inline-flex; gap: 2px; padding: 3px; background: var(--sunk); border: 1px solid var(--line); border-radius: 12px; align-self: flex-start; }
+.seg { font: inherit; font-size: 14px; font-weight: 500; border: 0; background: transparent; color: var(--muted); border-radius: 9px; padding: 7px 16px; min-height: 36px; cursor: pointer; }
+.seg:hover { color: var(--ink); }
+.seg.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgb(17 24 39 / 0.08); }
+.seg .count, h2 .count { font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--sunk); color: var(--ink); }
+.seg.active .count { background: var(--accent-soft); color: var(--accent-text); }
+.history-link { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 4px; color: var(--muted); border-top: 1px solid var(--line); }
+.history-link strong { color: var(--ink); }
+.pane-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.pane-badges:empty { display: none; }
+.pane-badges .badge { font-size: 11px; padding: 0 8px; }
+
+.side-overview { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 10px 12px; margin-top: 10px; border: 1px dashed var(--line); border-radius: 10px; background: transparent; color: var(--muted); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
+.side-overview:hover { background: var(--sunk); color: var(--ink); }
+
+.drawer-scrim { position: fixed; inset: 0; background: rgb(17 24 39 / 0.28); z-index: 40; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100vw); background: var(--bg); border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgb(17 24 39 / 0.12); z-index: 41; display: flex; flex-direction: column; gap: 14px; padding: 20px 24px; overflow: hidden; animation: drawer-in 0.18s ease-out; }
+@keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }
+.drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.drawer-head h2 { font-family: var(--display); font-size: 1.4rem; }
+.drawer-body { flex: 1; overflow-y: auto; margin: 0 -8px; padding: 0 8px 24px; }
+.drawer-body .main { gap: 14px; }
+.drawer-body .page-head h2 { font-size: 1.1rem; }
+.drawer .action-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.panel-stack { display: flex; flex-direction: column; gap: 14px; }
+
+.accordion { display: flex; flex-direction: column; gap: 10px; }
+.acc { padding: 0; gap: 0; }
+.acc-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 16px 22px; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: var(--radius); }
+.acc-head:hover { background: var(--sunk); }
+.acc.open .acc-head { border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.acc-title { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acc-chev { color: var(--muted); }
+.acc-body { display: flex; flex-direction: column; gap: 16px; padding: 18px 22px 22px; }
+.acc-body > .card, .acc-body > form.card { border: 0; padding: 0; border-radius: 0; }
+/* 046: Inbox → New groups jobs by the day they were found */
+.rows-day { padding: 10px 20px 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); background: var(--sunk); border-top: 1px solid var(--line); }
+.new-dot { color: var(--ok); font-weight: 700; }
+.seg .tiny { margin-left: 4px; }
+/* 046: Inbox → New posts / Matched, and the Matched filter */
+.big-tabs { display: flex; align-items: stretch; gap: 10px; flex-wrap: wrap; }
+.big-tab { flex: 1 1 220px; display: flex; align-items: center; gap: 14px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.big-tab:hover { border-color: var(--accent); }
+.big-tab.active { border: 2px solid var(--accent); background: var(--accent-soft); padding: 13px 17px; }
+.big-tab-n { font-family: var(--display); font-size: 1.9rem; font-weight: 600; min-width: 2ch; font-variant-numeric: tabular-nums; }
+.big-tab.active .big-tab-n { color: var(--accent-text); }
+.big-tab-text { display: flex; flex-direction: column; gap: 2px; }
+.big-tab-text strong { font-size: 1.05rem; }
+.big-tab-arrow { align-self: center; color: var(--muted); font-size: 1.3rem; }
+.filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.has-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.has-chip { font: inherit; font-size: 14px; font-weight: 500; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 7px 14px; min-height: 38px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.has-chip:hover { border-color: var(--accent); }
+.has-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.has-chip .count { font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 999px; background: var(--sunk); color: var(--ink); font-variant-numeric: tabular-nums; }
+.has-chip.active .count { background: rgb(255 255 255 / 0.25); color: var(--accent-ink); }
+.sort-pick select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }

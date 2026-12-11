@@ -218,6 +218,15 @@ test("rejecting an accepted post rejects its unsent email; rejecting the email o
   await call("POST", `/api/drafts/${draft(ids.keep).id}/reopen`);
   assert.ok(await inTab("accepted", ids.keep));
 
+  // 046: Undo in History, then Approve again in the Inbox → the same email is back in To review (no new LLM call).
+  const calls = draftCalls;
+  await call("POST", `/api/posts/${ids.cont}/decision`, { decision: null });
+  assert.ok(await inTab("to_approve", ids.cont));
+  const again = await call("POST", `/api/posts/${ids.cont}/decision`, { decision: "accepted" });
+  assert.equal(again.body.draft?.status, "drafted");
+  assert.equal(draft(ids.cont).status, "drafted");
+  assert.equal(draftCalls, calls);
+
   // Every post sits in exactly one tab: the tab counts add up to All.
   const c = (await tab("all")).counts;
   const all = (db.prepare("SELECT COUNT(*) AS n FROM posts WHERE status != 'duplicate'").get() as { n: number }).n;
@@ -241,11 +250,19 @@ test("026: accepting a phone-only post moves it to 📱 Mobile, not Accepted (no
   const calls = draftCalls;
   const r = await call("POST", `/api/posts/${ids.call}/decision`, { decision: "accepted" });
   assert.equal(r.body.draft, null);
-  assert.match(r.body.note, /Mobile/);
+  assert.match(r.body.note, /Ready → To review under Apply yourself \/ Call/);
   assert.equal(draftCalls, calls);
   assert.ok(await inTab("mobile", ids.call));
   assert.ok(!(await inTab("accepted", ids.call)));
   assert.ok(!(await inTab("phone", ids.call)));
+  // 046: Ready lists it under Apply yourself / Call until you mark it done, then under Sent.
+  assert.ok(await inTab("ready_manual", ids.call));
+  assert.ok(!(await inTab("done_manual", ids.call)));
+  assert.equal((await call("POST", `/api/posts/${ids.call}/applied`, { applied: true })).status, 200);
+  assert.ok(!(await inTab("ready_manual", ids.call)));
+  assert.ok(await inTab("done_manual", ids.call));
+  await call("POST", `/api/posts/${ids.call}/applied`, { applied: false });
+  assert.ok(await inTab("ready_manual", ids.call));
 });
 
 test("026: Filtered out lists every dropped post with its reason; the tab counts still add up to All", async () => {
@@ -260,4 +277,35 @@ test("026: Filtered out lists every dropped post with its reason; the tab counts
   const all = (db.prepare("SELECT COUNT(*) AS n FROM posts WHERE status != 'duplicate'").get() as { n: number }).n;
   const sum = Object.entries(f.counts).filter(([k]) => k !== "duplicate").reduce((n, [, v]) => n + (v as number), 0);
   assert.equal(sum, all);
+});
+
+test("046: Inbox → New lists the jobs to approve newest first; Matched (default) best score first", async () => {
+  const saved = db.prepare("SELECT id, decision, decided_at FROM posts").all() as { id: number; decision: string | null; decided_at: number | null }[];
+  db.prepare("UPDATE posts SET decision = NULL, decided_at = NULL").run();
+  db.prepare("UPDATE posts SET seen_at = seen_at + id * 1000").run(); // distinct capture times
+  const recent = (await call("GET", "/api/posts?status=to_approve&sort=recent")).body.posts as { seen_at: number; id: number }[];
+  const best = (await call("GET", "/api/posts?status=to_approve")).body.posts as { id: number; job: { score: number | null } | null }[];
+  assert.ok(recent.length > 1);
+  assert.deepEqual(recent.map((p) => p.id).sort(), best.map((p) => p.id).sort()); // same jobs, two orders
+  for (let i = 1; i < recent.length; i++) assert.ok(recent[i - 1].seen_at >= recent[i].seen_at);
+  const scores = best.map((p) => p.job?.score ?? -1);
+  for (let i = 1; i < scores.length; i++) assert.ok(scores[i - 1] >= scores[i]);
+  db.prepare("UPDATE posts SET seen_at = seen_at - id * 1000").run();
+  const put = db.prepare("UPDATE posts SET decision = ?, decided_at = ? WHERE id = ?");
+  for (const r of saved) put.run(r.decision, r.decided_at, r.id);
+});
+
+test("046: Matched filter chips: has=email|phone|apply narrow the list, has_counts match", async () => {
+  const all = (await call("GET", "/api/posts?status=all&limit=500")).body;
+  for (const [has, keep] of Object.entries({
+    email: (p: any) => p.emails.length > 0 && p.status !== "no_email",
+    phone: (p: any) => p.phones.length > 0,
+    apply: (p: any) => p.status === "no_email",
+  })) {
+    const r = (await call("GET", `/api/posts?status=all&limit=500&has=${has}`)).body;
+    const want = all.posts.filter(keep).map((p: any) => p.id).sort();
+    assert.deepEqual(r.posts.map((p: any) => p.id).sort(), want, has);
+    assert.equal(r.has_counts[has], want.length, `${has} count`);
+  }
+  assert.ok(all.has_counts.email > 0 && all.has_counts.phone > 0);
 });
