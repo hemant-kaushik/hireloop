@@ -1,5 +1,4 @@
 // Runs on linkedin.com. READ-ONLY: never clicks, scrolls, expands, connects or messages.
-// (The scrolling of the auto search runner, 027, lives in runner.js; it reads this file's counts.)
 // - MutationObserver: finds post elements as LinkedIn adds them while you scroll.
 // - IntersectionObserver: captures a post once ≥30% of it is actually on screen.
 // - Re-sends a post when its text grows (e.g. after YOU click "…more").
@@ -20,7 +19,6 @@
   const visible = new Set();
   const sentLength = new Map(); // post id → text length already sent
   const stats = { found: 0, captured: 0, noText: 0, promoted: 0, lastCaptureAt: null };
-  globalThis.__hlStats = stats; // runner.js counts new posts per search from this
   let queue = [];
   let flushTimer = null;
   let rescanTimer = null;

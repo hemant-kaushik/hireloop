@@ -49,7 +49,7 @@ Scroll feed → Extension captures → Server filters → Summary + draft → Yo
 
 | Decision | Reason |
 |---|---|
-| **Extension, not a scraper bot** | A headless bot that logs in and scrolls is the fastest way to get your LinkedIn account restricted. The extension runs in your real, logged-in browser. It never clicks, connects or messages. Since 027 it can open your saved searches and scroll them with human-like pacing and strict daily limits (opt-in, owner accepted the risk). |
+| **Extension, not a scraper bot** | A headless bot that logs in and scrolls is the fastest way to get your LinkedIn account restricted. The extension runs in your real, logged-in browser. It never clicks, connects or messages. (027 added an opt-in auto-scroll runner; 044 removed it again: capture happens only while you scroll yourself.) |
 | **Local-first** | No hosting cost. Gmail app password, resume and API keys stay on your laptop. The extension talks to `localhost`, so there is no public endpoint to secure. |
 | **Cheap filters before LLM calls** | Most feed posts aren't hiring posts. A regex gate drops about 80% of them for free, and rule filtering is plain code. Only what's left uses LLM quota, so you stay inside free tiers. (Same idea as interview-helper's detector → answer.) |
 | **Human approval before any send** | One bad email (wrong name, invented skill) to an HR inbox costs more than it gains. Nothing leaves without your click. |
@@ -399,7 +399,7 @@ Re-scoped with the owner on 2026-11-16. Getting interviews comes before beginner
 - Accepted 📞 Phone posts with no email (nothing to draft) go to **📱 Mobile** (call them), not Accepted.
 - **Filtered out** lists every dropped post (pre-filtered, blocked, not a job, your rules), each row with its reason. Views only; statuses are unchanged.
 
-**027 — Auto search runner** ✅ built
+**027 — Auto search runner** ✅ built, then ❌ removed in 044 (capture only while you scroll)
 - `search:` in preferences.yaml: your search strings plus limits. The extension opens each one as a Posts search (by URL, no clicks), scrolls with human-like pacing until about 150 new posts are captured, waits, then moves to the next.
 - Limits: 6 queries per run, 2 runs a day, 3 h between runs, active hours only. Pauses on any input from you or a hidden tab. Halts and locks for 24 h on a checkpoint or captcha.
 - Start from the popup, or `auto_start: true` to start once you're logged in. Every run, query and halt is logged to `events`.
@@ -421,7 +421,7 @@ These are the five phases of the 029 plan, numbered after the four phases above.
 - **Phase 7 · Claude + resume:** 038 ✅ built: the server runs `claude -p` (your Claude Code login, **no tools**) through a prepare queue with daily caps and a Gemini fallback; a snippet-only job waits there until you open it. 039 ✅ built: `resume.yaml` is the source of truth (from your three resumes) → reorder / cut / reword only + claim check → one-page PDF (headless Chrome), attached to the email once you set `checked: true`.
 - **Phase 8 · Japan (next):** 040 ✅ built: Japan Dev (server: sitemap → new fitting job pages → JobPosting + Japanese level / visa / apply from abroad / yen salary in the job text) + TokyoDev (extension, pages you open) + Google Jobs `gl=jp`. 041 ✅ built: separate Japan and India preferences in Setup (`countries:` + a `japan:` block: roles, locations, experience range, minimum score and salary), each job's country stored in `posts.country` (plain code), Japanese level and visa **shown** on each job (never filtered), jobs that need you to already live in Japan dropped (can be turned off), "Outside India" → "Outside your countries", and an **All / Japan / India switch** on the Posts tabs (no ranking). 042 Japanese-format resume (職務経歴書 tailored per job + 履歴書 with photo, birth date and address entered on the Setup page, saved to local profile files, never sent to an LLM), made only for Japanese jobs that ask for them.
 - **Phase 9 · Referrals + skills:** 048+ (renumbered by 042): company research + 3–5 referral people per approved job (LinkedIn links, copy-paste messages; Japanese versions for Japanese companies). then Claude Code skills `/apply-help`, `/reply`, `/skill-gaps` (`/research` and `/tailor` are built into the pipeline instead).
-- **Phase 10 · Simplify (042):** clear server modules (043 ✅ built), extension captures only while you scroll (044), skills: `screen-jobs` on Gemini → Groq batched 10 per call, `tailor-resume` / `draft-email` / `find-companies` on Claude, Ollama removed, SerpApi kept (045–046), and a three-screen UI **Inbox → Ready → Settings** with a side panel for Today / Stats / Guide (047). The Japanese resume (planned 042 in 029) moves to 048+.
+- **Phase 10 · Simplify (042):** clear server modules (043 ✅ built), extension captures only while you scroll (044 ✅ built), skills: `screen-jobs` on Gemini → Groq batched 10 per call, `tailor-resume` / `draft-email` / `find-companies` on Claude, Ollama removed, SerpApi kept (045–046), and a three-screen UI **Inbox → Ready → Settings** with a side panel for Today / Stats / Guide (047). The Japanese resume (planned 042 in 029) moves to 048+.
 - **Later:** (after 048+) Hunter.io work emails for referral people; referral emails go through Drafts → approve → send.
 - Still never: automatic LinkedIn actions (connect, message, open profiles by script) or auto-applying on portals.
 
@@ -440,7 +440,7 @@ These are the five phases of the 029 plan, numbered after the four phases above.
 | Risk | Guard |
 |---|---|
 | LinkedIn changes its HTML | Selectors in one file with backups, stable hooks only (never hashed classes). Popup warns when posts parse without text. `extension/test/parse.test.html` to re-verify. |
-| LinkedIn terms of service | Reading the page you're viewing is low risk but not zero. The 027 auto search runner (auto-scroll) breaks LinkedIn's no-bots rule; the owner accepted that. Guards: real session only, search by URL, random pacing, at most 6 queries per run and 2 runs a day, active hours only, pause on any user input or hidden tab, halt plus a 24 h lock on any checkpoint or captcha. Never auto-click, auto-connect or auto-message. Only email leaves the tool. |
+| LinkedIn terms of service | Reading the page you're viewing is low risk but not zero. The extension never scrolls by itself (the 027 runner was removed in 044), and never clicks, connects or messages. Only email leaves the tool. |
 | Post text cut off at "…more" | Full text is often already in the DOM. Otherwise mark `parse_quality=truncated`; expand it by hand if it looks good. |
 | Email only in an image or comment | Out of scope for v1 → Apply manually list. |
 | LLM invents an email or skill | Emails come only from a regex over the post text (they're masked before the LLM sees the text). The LLM writes only two slots of your template, from `profile.md` alone; stack terms and numbers not in `profile.md` are flagged on the card. You review every draft. |

@@ -76,7 +76,7 @@ export function saveSettings(name: SettingsName, content: unknown): FileStatus {
 
 // ---------- preferences form ----------
 
-export type PrefsForm = Omit<Preferences, "send" | "search" | "sources"> & { send: Preferences["send"] }; // search (027) and sources (032) have their own cards
+export type PrefsForm = Omit<Preferences, "send" | "sources"> & { send: Preferences["send"] }; // sources (032) have their own card
 const JAPAN_FORM_KEYS = ["roles", "locations", "accept_exp_range", "must_have_any", "avoid", "min_score", "min_salary_jpy", "drop_residents_only"] as const;
 
 const strList = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x)) : []);

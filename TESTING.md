@@ -178,13 +178,6 @@ For each of Naukri, Indeed, Wellfound, Instahyre:
 - [ ] **Fetch jobs now** → Setup → Job sources shows the last fetch per source. Earlier runs had 3 SerpApi "no answer in 20 s" errors: see whether they repeat.
 - [ ] Next day after 10:10 with the server running → a scheduled fetch happened.
 
-### C5. Auto search (027)
-Your settings have `auto_scroll: false` (you scroll) and active hours 09:30–14:00. It breaks LinkedIn's no-bots rule.
-- [ ] Popup → **Start run** → searches open as Posts searches.
-- [ ] With auto scroll on: scrolls unevenly; your own scroll or click pauses it; Resume works.
-- [ ] A third run today, or one too soon, is refused with the reason.
-- Halt / 24 h lock: covered by `npm test`. Trying it live locks auto search for a day.
-
 ### C6. Gmail, replies, follow-ups
 Real sending and follow-ups have already happened in your database, so this is a re-check.
 - [ ] With Dry run on: approve one draft → arrives in your inbox.

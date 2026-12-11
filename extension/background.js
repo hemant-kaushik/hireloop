@@ -2,8 +2,6 @@
 // (chrome.storage.local survives worker restarts and browser restarts), and delivers them to
 // the local HireLoop API. If the server is down, nothing is lost: retry every minute.
 
-importScripts("search-url.js"); // HL_SEARCH.url (027)
-
 const API = "http://127.0.0.1:3001";
 const BATCH = 50; // server accepts up to 100
 const MAX_QUEUE = 3000; // oldest posts are dropped beyond this
@@ -37,14 +35,6 @@ async function load() {
 const save = (queue, stats) => chrome.storage.local.set({ queue, stats });
 
 async function updateBadge(queueLen, online) {
-  // During an auto search run (027) the badge shows "search i / n" instead of the queue.
-  const { searchRun } = await chrome.storage.local.get("searchRun");
-  if (searchRun) {
-    const paused = searchRun.status === "paused";
-    await chrome.action.setBadgeText({ text: paused ? "II" : `${searchRun.index + 1}/${searchRun.queries.length}` });
-    await chrome.action.setBadgeBackgroundColor({ color: paused ? "#a15c00" : "#0f6e74" });
-    return;
-  }
   const text = queueLen > 0 ? (queueLen > 999 ? "999+" : String(queueLen)) : "";
   await chrome.action.setBadgeText({ text });
   await chrome.action.setBadgeBackgroundColor({ color: online === false ? "#b3261e" : "#a15c00" });
@@ -184,124 +174,8 @@ function flushJobs() {
   });
 }
 
-// ---------- auto search runner (027) ----------
-// The server decides whether a run may start (limits, active hours, halt lock) and which queries it gets.
-// runner.js (in the LinkedIn tab) does the waiting and scrolling and reports back through here.
-
-async function api(method, path, body) {
-  const res = await fetch(`${API}/api/search${path}`, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || json.ok === false) throw new Error(json.error || `Server error ${res.status}`);
-  return json;
-}
-
-async function startRun(tabId, trigger) {
-  const { searchRun, searchLast } = await chrome.storage.local.get(["searchRun", "searchLast"]);
-  if (searchRun) throw new Error("A search run is already going.");
-  // Local copy of the server's halt lock, in case the halt report never reached the server.
-  if (searchLast && searchLast.kind === "halted" && !searchLast.unlocked) throw new Error(`Locked: ${searchLast.reason}. Unlock it first (24 h after the warning).`);
-  // The extension can't read tab addresses (no "tabs" permission), so ask the tab: only LinkedIn pages run content.js.
-  const page = await chrome.tabs.sendMessage(tabId, { type: "hl:pageStats" }).catch(() => null);
-  if (!page || !/^https:\/\/www\.linkedin\.com\//.test(page.url || "")) throw new Error("Open your LinkedIn tab first (reload it once if it was open before the extension was updated), then start.");
-  const r = await api("POST", "/start", { trigger });
-  const s = r.settings;
-  const run = {
-    run: r.run,
-    tabId,
-    trigger,
-    queries: r.queries,
-    index: 0,
-    phase: "loading",
-    status: "running",
-    datePosted: s.date_posted,
-    postsPerQuery: s.posts_per_query,
-    maxMinutesPerQuery: s.max_minutes_per_query,
-    autoScroll: s.auto_scroll,
-    startedAt: Date.now(),
-    captured: 0,
-    activeMs: 0,
-  };
-  await chrome.storage.local.set({ searchRun: run, paused: false }); // capturing must be on during a run
-  await chrome.tabs.update(tabId, { url: HL_SEARCH.url(run.queries[0], run.datePosted) });
-  return { ok: true, run: r.run, queries: r.queries };
-}
-
-async function stopRun(reason) {
-  const { searchRun } = await chrome.storage.local.get("searchRun");
-  if (!searchRun) return { ok: true };
-  await chrome.storage.local.remove("searchRun");
-  await chrome.storage.local.set({ searchLast: { at: Date.now(), kind: "stopped", reason, run: searchRun.run } });
-  await api("POST", "/event", { run: searchRun.run, type: "run_done", reason }).catch(() => {});
-  return { ok: true };
-}
-
-let lastAutoCheck = 0;
-async function autoStart(tabId) {
-  if (Date.now() - lastAutoCheck < 10 * 60_000) return; // at most one check per 10 minutes
-  lastAutoCheck = Date.now();
-  const { searchRun } = await chrome.storage.local.get("searchRun");
-  if (searchRun) return;
-  const st = await api("GET", "/status").catch(() => null);
-  if (!st || !st.settings.auto_start || !st.canStart) return;
-  await startRun(tabId, "auto").catch((err) => console.info("[HireLoop] auto start skipped:", err.message));
-}
-
-chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const { searchRun } = await chrome.storage.local.get("searchRun");
-  if (searchRun && searchRun.tabId === tabId) stopRun("the LinkedIn tab was closed");
-});
-
-chrome.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== "local" || !("searchRun" in changes)) return;
-  const { queue = [], stats = {} } = await chrome.storage.local.get(["queue", "stats"]);
-  updateBadge(queue.length, stats.serverOnline);
-});
-
-/** Answers search messages; returns true when the answer is async. */
-function onSearchMessage(msg, sender, sendResponse) {
-  const reply = (p) => {
-    p.then(sendResponse, (err) => sendResponse({ ok: false, error: err.message }));
-    return true;
-  };
-  switch (msg.type) {
-    case "hl:search:whoami":
-      sendResponse({ tabId: sender.tab ? sender.tab.id : null });
-      return false;
-    case "hl:search:status":
-      return reply(api("GET", "/status"));
-    case "hl:search:start":
-      return reply(startRun(msg.tabId, "manual"));
-    case "hl:search:stop":
-      return reply(stopRun(msg.reason || "stopped by you"));
-    case "hl:search:unlock":
-      return reply(
-        (async () => {
-          const { searchLast } = await chrome.storage.local.get("searchLast");
-          if (searchLast && searchLast.kind === "halted" && Date.now() - searchLast.at < 24 * 3_600_000) {
-            throw new Error("Still locked: 24 h haven't passed since LinkedIn's warning.");
-          }
-          await api("POST", "/unlock");
-          if (searchLast) await chrome.storage.local.set({ searchLast: { ...searchLast, unlocked: true } });
-          return { ok: true };
-        })(),
-      );
-    case "hl:search:event":
-      return reply(api("POST", "/event", msg.event));
-    case "hl:search:auto":
-      if (sender.tab) autoStart(sender.tab.id);
-      return false;
-  }
-  return undefined;
-}
-
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg.type !== "string") return;
-  if (msg.type.startsWith("hl:search:")) return onSearchMessage(msg, sender, sendResponse);
   if (msg.type === "hl:posts" && Array.isArray(msg.posts)) {
     enqueue(msg.posts).then(flush);
     return; // no response needed
