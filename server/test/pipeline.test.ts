@@ -6,8 +6,8 @@ import { after, before, test } from "node:test";
 import { DUMMY_PREFS, cleanup, profileDir, writeProfile } from "./helpers.ts";
 
 writeProfile();
-const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { startProcessing, runState, reapplyRules, runPool } = await import("../src/pipeline/process.ts");
+const { ingestPosts } = await import("../src/capture/ingest.ts");
+const { startProcessing, runState, reapplyRules, runPool } = await import("../src/process/process.ts");
 const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
 const { ProviderError } = await import("../src/llm/providers.ts");
 const { db } = await import("../src/db/index.ts");

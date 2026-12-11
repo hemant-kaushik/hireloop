@@ -1,0 +1,371 @@
+// Capture (043): stores what the extension and the job sources deliver. Accept fast, process later:
+// this only stores and dedupes, it never calls an LLM. The HTTP side is routes/ingest.ts.
+
+import { countryOf } from "../lib/country.js";
+import { db } from "../db/index.js";
+import { logEvent } from "../lib/events.js";
+import { SOURCE_NAMES, type SiteSource, type SourceJob } from "../fetch/types.js";
+import { ageLabel, jobText } from "../fetch/boards.js";
+import { googleAge } from "../fetch/serpapi.js";
+import { cleanText, extractEmails, extractPhones, sha256, textHash } from "../lib/text.js";
+
+export const MAX_BATCH = 100;
+const MAX_TEXT = 20_000;
+const KEY_RE = /^(urn:li:(activity|ugcPost|share):\d{5,25}|ck:[A-Za-z0-9_-]{16,128})$/;
+const QUALITIES = new Set(["ok", "fallback", "raw", "truncated"]);
+const SOURCES = new Set(["feed", "search", "profile", "other"]);
+
+export type IncomingPost = {
+  key?: unknown;
+  author?: unknown;
+  authorHeadline?: unknown;
+  authorUrl?: unknown;
+  text?: unknown;
+  rawText?: unknown;
+  url?: unknown;
+  postedLabel?: unknown;
+  pageUrl?: unknown;
+  parseQuality?: unknown;
+  jobUrl?: unknown;
+  source?: unknown;
+};
+
+type CleanPost = {
+  key: string;
+  author: string | null;
+  authorHeadline: string | null;
+  authorUrl: string | null;
+  text: string;
+  rawText: string;
+  url: string | null;
+  postedLabel: string | null;
+  pageUrl: string | null;
+  parseQuality: string;
+  jobUrl: string | null;
+  source: string;
+};
+
+const str = (v: unknown, max: number): string | null => {
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  return s ? s.slice(0, max) : null;
+};
+
+/** Only LinkedIn https links are stored (they are rendered as links in the UI). */
+export function linkedinUrl(v: unknown, opts: { keepQuery?: boolean } = {}): string | null {
+  const s = str(v, 2000);
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "https:" || !/(^|\.)linkedin\.com$/i.test(u.hostname)) return null;
+    if (!opts.keepQuery) u.search = "";
+    u.hash = "";
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Validates and normalizes one post. Returns a reason string if it can't be used. */
+export function cleanPost(p: IncomingPost): CleanPost | string {
+  if (!p || typeof p !== "object") return "not an object";
+  const text = cleanText(str(p.text, MAX_TEXT) ?? "");
+  const rawText = cleanText(str(p.rawText, MAX_TEXT) ?? "");
+  const author = str(p.author, 200);
+  if (!text && !rawText) return "no text";
+
+  let key = str(p.key, 200);
+  if (key && !KEY_RE.test(key)) return `bad key: ${key.slice(0, 40)}`;
+  // No LinkedIn id at all: derive a stable one from author + text.
+  if (!key) key = `tx:${sha256(`${(author ?? "").toLowerCase()}\n${textHash(text || rawText)}`).slice(0, 32)}`;
+
+  const quality = typeof p.parseQuality === "string" && QUALITIES.has(p.parseQuality) ? p.parseQuality : "ok";
+  const source = typeof p.source === "string" && SOURCES.has(p.source) ? p.source : "other";
+  return {
+    key,
+    author,
+    authorHeadline: str(p.authorHeadline, 300),
+    authorUrl: linkedinUrl(p.authorUrl),
+    text,
+    rawText,
+    url: linkedinUrl(p.url),
+    postedLabel: str(p.postedLabel, 40),
+    pageUrl: linkedinUrl(p.pageUrl),
+    parseQuality: quality,
+    jobUrl: linkedinUrl(p.jobUrl),
+    source,
+  };
+}
+
+type ExistingRow = { id: number; urn: string; author: string | null; text: string; raw_text: string; status: string; job_url: string | null };
+
+const q = {
+  byKey: db.prepare("SELECT id, urn, author, text, raw_text, status, job_url FROM posts WHERE urn = ?"),
+  byHash: db.prepare(
+    "SELECT id, urn, author, text, raw_text, status, job_url FROM posts WHERE text_hash = ? AND text_hash != ? ORDER BY id LIMIT 20",
+  ),
+  insert: db.prepare(`
+    INSERT INTO posts (urn, text_hash, author, author_headline, author_url, text, raw_text, url, emails,
+                       posted_label, page_url, parse_quality, status, reject_reason, seen_at, job_url, source, phones, country)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  updateText: db.prepare(`
+    UPDATE posts SET text = ?, raw_text = ?, text_hash = ?, emails = ?, parse_quality = ?, job_url = COALESCE(job_url, ?), phones = ?
+    WHERE id = ?`),
+  setKey: db.prepare("UPDATE posts SET urn = ? WHERE id = ?"),
+  // Fill fields an older parser version missed (e.g. headline/time before 005).
+  fillMeta: db.prepare(`
+    UPDATE posts SET author_headline = COALESCE(author_headline, ?), posted_label = COALESCE(posted_label, ?),
+                     author_url = COALESCE(author_url, ?), job_url = COALESCE(job_url, ?)
+    WHERE id = ?`),
+};
+
+const EMPTY_HASH = textHash("");
+
+export type IngestResult = { received: number; inserted: number; updated: number; duplicates: number; seen: number; invalid: number; errors: string[] };
+
+/** Stores a batch in one transaction. Exported for tests. */
+export function ingestPosts(posts: IncomingPost[]): IngestResult {
+  const r: IngestResult = { received: posts.length, inserted: 0, updated: 0, duplicates: 0, seen: 0, invalid: 0, errors: [] };
+  db.exec("BEGIN");
+  try {
+    for (const raw of posts) {
+      const p = cleanPost(raw);
+      if (typeof p === "string") {
+        r.invalid++;
+        if (r.errors.length < 10) r.errors.push(p);
+        continue;
+      }
+      const body = p.text || p.rawText;
+      const hash = textHash(body);
+      const emails = JSON.stringify(extractEmails(body));
+      const phones = JSON.stringify(extractPhones(body)); // 021
+
+      // 1. Same key: already stored. Keep the longer text (the user may have expanded "…more").
+      const existing = q.byKey.get(p.key) as ExistingRow | undefined;
+      if (existing) {
+        const oldBody = existing.text || existing.raw_text;
+        if (body.length > oldBody.length && (existing.status === "new" || existing.status === "duplicate")) {
+          q.updateText.run(p.text, p.rawText, hash, emails, p.parseQuality, p.jobUrl, phones, existing.id);
+          logEvent(existing.id, "ingest_updated", { oldLength: oldBody.length, newLength: body.length });
+          r.updated++;
+        } else {
+          q.fillMeta.run(p.authorHeadline, p.postedLabel, p.authorUrl, p.jobUrl, existing.id);
+          r.seen++;
+        }
+        continue;
+      }
+
+      // 2. Same text under another key.
+      let status = "new";
+      let rejectReason: string | null = null;
+      const sameText = q.byHash.all(hash, EMPTY_HASH) as ExistingRow[];
+      if (sameText.length) {
+        const sameAuthor = sameText.find((s) => (s.author ?? "").toLowerCase() === (p.author ?? "").toLowerCase());
+        if (sameAuthor) {
+          // Same post, new key: don't store it twice. If the stored key was only derived from the
+          // text (tx:) and LinkedIn's real key is known now, upgrade it, so later text growth
+          // ("…more") matches by key instead of creating a second row.
+          const upgrade = sameAuthor.urn.startsWith("tx:") && !p.key.startsWith("tx:");
+          if (upgrade) q.setKey.run(p.key, sameAuthor.id);
+          q.fillMeta.run(p.authorHeadline, p.postedLabel, p.authorUrl, p.jobUrl, sameAuthor.id);
+          logEvent(sameAuthor.id, "ingest_rekey", upgrade ? { from: sameAuthor.urn, to: p.key } : { key: p.key });
+          r.seen++;
+          continue;
+        }
+        status = "duplicate";
+        rejectReason = `same text as post #${sameText[0].id}`;
+      }
+
+      const res = q.insert.run(
+        p.key, hash, p.author, p.authorHeadline, p.authorUrl, p.text, p.rawText, p.url, emails,
+        p.postedLabel, p.pageUrl, p.parseQuality, status, rejectReason, Date.now(), p.jobUrl, p.source, phones,
+        countryOf({ source: p.source, text: p.text || p.rawText }), // 041
+      );
+      const id = Number(res.lastInsertRowid);
+      if (status === "duplicate") {
+        logEvent(id, "ingest_duplicate", { of: sameText[0].id });
+        r.duplicates++;
+      } else {
+        logEvent(id, "ingest_inserted", { key: p.key, parseQuality: p.parseQuality, source: p.source });
+        r.inserted++;
+      }
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return r;
+}
+
+// ---------- 032: jobs fetched from job boards / Google Jobs ----------
+
+const qj = {
+  byKey: db.prepare("SELECT id FROM posts WHERE urn = ?"),
+  byDedupe: db.prepare("SELECT id, urn, source_links FROM posts WHERE dedupe_key = ? ORDER BY id LIMIT 1"),
+  current: db.prepare(
+    "SELECT id, text, status, decision, parse_quality, (SELECT COUNT(*) FROM drafts d WHERE d.post_id = posts.id) AS drafts FROM posts WHERE id = ?",
+  ),
+  upgrade: db.prepare(
+    `UPDATE posts SET text = ?, text_hash = ?, emails = ?, phones = ?, parse_quality = ?, posted_label = COALESCE(posted_label, ?),
+       job_url = COALESCE(job_url, ?) WHERE id = ?`,
+  ),
+  reopen: db.prepare("UPDATE posts SET status = 'new', reject_reason = NULL WHERE id = ?"),
+  insert: db.prepare(`
+    INSERT INTO posts (urn, text_hash, author, author_headline, text, raw_text, url, emails, posted_label, parse_quality,
+                       status, seen_at, job_url, source, phones, dedupe_key, source_links, country)
+    VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?)`),
+  setLinks: db.prepare("UPDATE posts SET source_links = ? WHERE id = ?"),
+};
+
+/** Only http(s) links are stored for job-board posts (they're rendered as links). */
+export function webUrl(v: unknown): string | null {
+  const s = str(v, 2000);
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+const norm = (s: string | null) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** Same company + title + city = the same job, whichever source it came from. */
+export const dedupeKey = (j: Pick<SourceJob, "company" | "title" | "location">): string =>
+  sha256(`${norm(j.company)}|${norm(j.title)}|${norm((j.location ?? "").split(/[,;/(|]/)[0])}`).slice(0, 32);
+
+type Link = { source: string; url: string | null };
+
+/** 033: a longer text than this replaces a stored one (search snippet → the job's full description). */
+const UPGRADE_MIN_CHARS = 50;
+
+/**
+ * 033: you opened a job whose search card was stored earlier: its full text replaces the snippet. A job already
+ * processed but not decided (no drafts) goes back to `new`, so Process reads the full description (1 LLM call).
+ * A job you decided on keeps its status. Returns true if the text changed.
+ */
+function upgradeText(id: number, j: SourceJob, text: string): boolean {
+  const cur = qj.current.get(id) as { id: number; text: string; status: string; decision: string | null; parse_quality: string; drafts: number } | undefined;
+  if (!cur || text.length < cur.text.length + UPGRADE_MIN_CHARS) return false;
+  qj.upgrade.run(text, textHash(text), JSON.stringify(extractEmails(text)), JSON.stringify(extractPhones(text)), j.partial ? "truncated" : "ok", j.postedLabel, webUrl(j.applyUrl), id);
+  const reopen = !["new", "duplicate"].includes(cur.status) && cur.decision === null && cur.drafts === 0;
+  if (reopen) qj.reopen.run(id);
+  logEvent(id, "ingest_updated", {
+    source: j.source, key: j.key, oldLength: cur.text.length, newLength: text.length,
+    ...(reopen ? { reprocess: true, was: cur.status } : {}),
+  });
+  return true;
+}
+
+/**
+ * Stores fetched jobs (032). Same key → already stored (seen). Same company + title + city
+ * from another source → its link is added to the stored post (seen), not a second row. Exported for tests.
+ */
+export function ingestJobs(jobs: SourceJob[]): IngestResult {
+  const r: IngestResult = { received: jobs.length, inserted: 0, updated: 0, duplicates: 0, seen: 0, invalid: 0, errors: [] };
+  db.exec("BEGIN");
+  try {
+    for (const j of jobs) {
+      if (!j.key || !j.title || !j.company) {
+        r.invalid++;
+        continue;
+      }
+      const text = cleanText(j.text).slice(0, MAX_TEXT);
+      const known = qj.byKey.get(j.key) as { id: number } | undefined;
+      if (known) {
+        if (upgradeText(known.id, j, text)) r.updated++;
+        else r.seen++;
+        continue;
+      }
+      const link: Link = { source: j.source, url: webUrl(j.url) ?? webUrl(j.applyUrl) };
+      const dk = dedupeKey(j);
+      const same = qj.byDedupe.get(dk) as { id: number; urn: string; source_links: string | null } | undefined;
+      if (same) {
+        const links = JSON.parse(same.source_links ?? "[]") as Link[];
+        if (!links.some((l) => l.source === link.source && l.url === link.url)) {
+          qj.setLinks.run(JSON.stringify([...links, link]), same.id);
+          logEvent(same.id, "source_also_seen", { source: j.source, key: j.key, url: link.url });
+        }
+        if (upgradeText(same.id, j, text)) r.updated++;
+        else r.duplicates++;
+        continue;
+      }
+      const res = qj.insert.run(
+        j.key, textHash(text), j.company.slice(0, 200), `${SOURCE_NAMES[j.source]}${j.location ? ` · ${j.location}` : ""}`.slice(0, 300),
+        text, webUrl(j.url), JSON.stringify(extractEmails(text)), j.postedLabel, j.partial ? "truncated" : "ok", Date.now(), webUrl(j.applyUrl), j.source,
+        JSON.stringify(extractPhones(text)), dk, JSON.stringify([link]), countryOf({ source: j.source, text }), // 041
+      );
+      logEvent(Number(res.lastInsertRowid), "ingest_inserted", { key: j.key, source: j.source, board: j.board });
+      r.inserted++;
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return r;
+}
+
+// ---------- 033: jobs the extension read on Naukri, Indeed, Wellfound, Instahyre (040: TokyoDev) ----------
+
+/** Each site's key format and the hosts its job links may point to. */
+const SITES: Record<SiteSource, { key: RegExp; host: RegExp }> = {
+  naukri: { key: /^nk:\d{6,16}$/, host: /(^|\.)naukri\.com$/i },
+  indeed: { key: /^in:[0-9a-f]{12,20}$/, host: /(^|\.)indeed\.com$/i },
+  wellfound: { key: /^wf:\d{3,12}$/, host: /(^|\.)wellfound\.com$/i },
+  instahyre: { key: /^ih:[0-9a-f]{8}$/, host: /(^|\.)instahyre\.com$/i },
+  tokyodev: { key: /^td:[0-9a-f]{8}$/, host: /(^|\.)tokyodev\.com$/i }, // 040
+};
+const listOf = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter((x): x is string => !!x).slice(0, n) : []);
+
+/** One job from the extension → SourceJob (text built like 032's), or why it can't be used. */
+export function cleanSiteJob(raw: unknown): SourceJob | string {
+  if (!raw || typeof raw !== "object") return "not an object";
+  const o = raw as Record<string, unknown>;
+  const site = String(o.site ?? "") as SiteSource;
+  const rule = SITES[site];
+  if (!rule) return `unknown site: ${String(o.site).slice(0, 20)}`;
+  const key = str(o.key, 40);
+  if (!key || !rule.key.test(key)) return `bad key for ${site}: ${String(o.key).slice(0, 40)}`;
+  const title = str(o.title, 200);
+  const company = str(o.company, 200);
+  if (!title || !company) return "title and company are required";
+  const url = webUrl(o.url);
+  let host = "";
+  try {
+    host = url ? new URL(url).hostname : "";
+  } catch {
+    /* checked below */
+  }
+  if (!url || !url.startsWith("https:") || !rule.host.test(host)) return `the job link must be on ${site}`;
+  const location = str(o.location, 200);
+  const description = cleanText(str(o.description, MAX_TEXT) ?? "");
+  const skills = listOf(o.skills, 30, 60);
+  const postedAt = typeof o.postedAt === "string" ? Date.parse(o.postedAt) : NaN;
+  const postedText = str(o.postedText, 40);
+  const experience = str(o.experience, 60);
+  const salary = str(o.salary, 80);
+  return {
+    key, source: site, board: site, company, title, location, url, applyUrl: webUrl(o.applyUrl),
+    publishedAt: Number.isFinite(postedAt) ? postedAt : null,
+    postedLabel: Number.isFinite(postedAt) ? ageLabel(postedAt) : googleAge(postedText),
+    partial: o.partial === true,
+    text: jobText({
+      title, company, location, applyUrl: url, description,
+      details: [experience ? `Experience: ${experience}` : null, salary ? `Salary: ${salary}` : null, skills.length ? `Skills: ${skills.join(", ")}` : null],
+    }),
+  };
+}
+
+/** Stores extension jobs. Exported for tests. */
+export function ingestSiteJobs(rawJobs: unknown[]): IngestResult {
+  const jobs: SourceJob[] = [];
+  const errors: string[] = [];
+  for (const raw of rawJobs) {
+    const j = cleanSiteJob(raw);
+    if (typeof j === "string") errors.push(j);
+    else jobs.push(j);
+  }
+  return { ...ingestJobs(jobs), received: rawJobs.length, invalid: errors.length, errors: errors.slice(0, 10) };
+}

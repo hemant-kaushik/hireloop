@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { legacyCount, reapplyRules, runState, startProcessing } from "../pipeline/process.js";
+import { legacyCount, reapplyRules, runState, startProcessing } from "../process/process.js";
 
 export const processRouter = Router();
 

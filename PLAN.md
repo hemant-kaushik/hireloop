@@ -135,7 +135,14 @@ hireloop/
 │       ├── config.ts        ← env + paths
 │       ├── db/              ← schema + node:sqlite connection
 │       ├── app.ts           ← Express app (routes, origin guard); index.ts listens
-│       ├── routes/          ← one router per resource (ingest, posts, health…)
+│       ├── routes/          ← one router per resource (ingest, posts, health…), thin HTTP layer
+│       ├── capture/         ← store + dedupe what the extension and sources deliver (043)
+│       ├── fetch/           ← job boards, Japan Dev, SerpApi; daily schedule
+│       ├── process/         ← keyword gate → extract → rules + score
+│       ├── prepare/         ← drafts, notes, prepare queue; resume/ (tailor, PDF)
+│       ├── send/            ← mailer, sender, send window, follow-ups; replies/
+│       ├── skills/          ← Claude Code runner (`claude -p`)
+│       ├── llm/             ← Gemini → Groq gateway
 │       └── lib/             ← profile loader, event log, text utils
 ├── client/                  ← React + TypeScript + Vite UI
 │   └── src/
@@ -413,8 +420,9 @@ These are the five phases of the 029 plan, numbered after the four phases above.
 - 037 ✅ built: compact Posts rows with highlighted source / experience / location / salary / stack; bulk Approve / Reject removed. 
 - **Phase 7 · Claude + resume:** 038 ✅ built: the server runs `claude -p` (your Claude Code login, **no tools**) through a prepare queue with daily caps and a Gemini fallback; a snippet-only job waits there until you open it. 039 ✅ built: `resume.yaml` is the source of truth (from your three resumes) → reorder / cut / reword only + claim check → one-page PDF (headless Chrome), attached to the email once you set `checked: true`.
 - **Phase 8 · Japan (next):** 040 ✅ built: Japan Dev (server: sitemap → new fitting job pages → JobPosting + Japanese level / visa / apply from abroad / yen salary in the job text) + TokyoDev (extension, pages you open) + Google Jobs `gl=jp`. 041 ✅ built: separate Japan and India preferences in Setup (`countries:` + a `japan:` block: roles, locations, experience range, minimum score and salary), each job's country stored in `posts.country` (plain code), Japanese level and visa **shown** on each job (never filtered), jobs that need you to already live in Japan dropped (can be turned off), "Outside India" → "Outside your countries", and an **All / Japan / India switch** on the Posts tabs (no ranking). 042 Japanese-format resume (職務経歴書 tailored per job + 履歴書 with photo, birth date and address entered on the Setup page, saved to local profile files, never sent to an LLM), made only for Japanese jobs that ask for them.
-- **Phase 9 · Referrals + skills:** 043 company research + 3–5 referral people per approved job (LinkedIn links, copy-paste messages; Japanese versions for Japanese companies). 044 Claude Code skills `/apply-help`, `/reply`, `/skill-gaps` (`/research` and `/tailor` are built into the pipeline instead).
-- **Later:** 045 Hunter.io work emails for referral people; referral emails go through Drafts → approve → send.
+- **Phase 9 · Referrals + skills:** 048+ (renumbered by 042): company research + 3–5 referral people per approved job (LinkedIn links, copy-paste messages; Japanese versions for Japanese companies). then Claude Code skills `/apply-help`, `/reply`, `/skill-gaps` (`/research` and `/tailor` are built into the pipeline instead).
+- **Phase 10 · Simplify (042):** clear server modules (043 ✅ built), extension captures only while you scroll (044), skills: `screen-jobs` on Gemini → Groq batched 10 per call, `tailor-resume` / `draft-email` / `find-companies` on Claude, Ollama removed, SerpApi kept (045–046), and a three-screen UI **Inbox → Ready → Settings** with a side panel for Today / Stats / Guide (047). The Japanese resume (planned 042 in 029) moves to 048+.
+- **Later:** (after 048+) Hunter.io work emails for referral people; referral emails go through Drafts → approve → send.
 - Still never: automatic LinkedIn actions (connect, message, open profiles by script) or auto-applying on portals.
 
 ---

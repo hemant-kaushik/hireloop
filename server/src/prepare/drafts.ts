@@ -15,11 +15,11 @@ import {
   buildDraftPrompt, checkClaims, DRAFT_SYSTEM_PROMPT, DraftSchema, FILL_IN, fixInventedName, hasFillIn, MY_NAME, niceInProfile, profileForLlm,
   type DetailReply, type DraftParts, type RoleFacts,
 } from "./draft-prompt.js";
-import { NO_APPLY_INFO, type ApplyInfo } from "./extract-prompt.js";
-import { rowToExtraction, type JobRow } from "./job-row.js";
-import type { RoleResult } from "./rules.js";
-import { tailoringOn } from "../resume/source.js";
-import { attachmentsOnDisk, enqueue, readyAttachment, resumeBlock } from "../resume/store.js";
+import { NO_APPLY_INFO, type ApplyInfo } from "../process/extract-prompt.js";
+import { rowToExtraction, type JobRow } from "../process/job-row.js";
+import type { RoleResult } from "../process/rules.js";
+import { tailoringOn } from "./resume/source.js";
+import { attachmentsOnDisk, enqueue, readyAttachment, resumeBlock } from "./resume/store.js";
 
 const DAY = 86_400_000;
 

@@ -4,18 +4,18 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ClaudeError, runClaude } from "../claude/runner.js";
+import { ClaudeError, runClaude } from "../skills/runner.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { logEvent } from "../lib/events.js";
 import { generateJSON } from "../llm/gateway.js";
-import { renderOnePage } from "../resume/render.js";
-import { loadResumeSource, sectionsOf, tailoringOn, type ResumeSource, type ResumeVariant } from "../resume/source.js";
-import { dequeue, onEnqueue, queueRow, resumeFile, tailoredRow, type QueueRow } from "../resume/store.js";
-import { applyChoices, baseChoices, buildResumePrompt, checkClaims, ChoicesSchema, RESUME_SYSTEM_PROMPT, type Choices, type TailorJob } from "../resume/tailor.js";
+import { renderOnePage } from "./resume/render.js";
+import { loadResumeSource, sectionsOf, tailoringOn, type ResumeSource, type ResumeVariant } from "./resume/source.js";
+import { dequeue, onEnqueue, queueRow, resumeFile, tailoredRow, type QueueRow } from "./resume/store.js";
+import { applyChoices, baseChoices, buildResumePrompt, checkClaims, ChoicesSchema, RESUME_SYSTEM_PROMPT, type Choices, type TailorJob } from "./resume/tailor.js";
 import { pickCombinedResume, pickResume, resumeNamed } from "./drafts.js";
-import { rowToExtraction, type JobRow } from "./job-row.js";
+import { rowToExtraction, type JobRow } from "../process/job-row.js";
 
 export class PrepareError extends Error {
   constructor(readonly status: number, message: string) {

@@ -52,11 +52,11 @@ writeFileSync(path.join(profileDir, "profile.md"), PROFILE);
 const emailFile = path.join(profileDir, "email.yaml");
 
 const { createApp } = await import("../src/app.ts");
-const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { startProcessing, runState, movePhoneLeads } = await import("../src/pipeline/process.ts");
+const { ingestPosts } = await import("../src/capture/ingest.ts");
+const { startProcessing, runState, movePhoneLeads } = await import("../src/process/process.ts");
 const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
-const { DRAFT_SYSTEM_PROMPT, profileForLlm, checkClaims } = await import("../src/pipeline/draft-prompt.ts");
-const { greetingFromEmail, pickResume, renderTemplate, setGreeting, signatureFor, pendingDraftIds } = await import("../src/pipeline/drafts.ts");
+const { DRAFT_SYSTEM_PROMPT, profileForLlm, checkClaims } = await import("../src/prepare/draft-prompt.ts");
+const { greetingFromEmail, pickResume, renderTemplate, setGreeting, signatureFor, pendingDraftIds } = await import("../src/prepare/drafts.ts");
 const { validateEmailSettings } = await import("../src/lib/email-settings.ts");
 const { contactFromProfile, checkProfile } = await import("../src/lib/profile.ts");
 const { db } = await import("../src/db/index.ts");

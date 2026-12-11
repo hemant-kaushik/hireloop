@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 import { hasTerm } from "../lib/match.js";
-import { maskContacts, type ApplyInfo } from "./extract-prompt.js";
+import { maskContacts, type ApplyInfo } from "../process/extract-prompt.js";
 
 export const MY_NAME = "[MY_NAME]";
 /** 023: a value the app doesn't know. A draft with it is listed under "Needs details" and can't be approved. */

@@ -8,7 +8,7 @@ import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
 import { hasTerm } from "../lib/match.js";
 import { loadPreferences, WATCH_RE, type Preferences } from "../lib/profile.js";
-import { ingestJobs } from "../routes/ingest.js";
+import { ingestJobs } from "../capture/ingest.js";
 import { FETCH_BOARD } from "./boards.js";
 import { fetchJapanDev } from "./japandev.js";
 import { fetchSerpapi } from "./serpapi.js";

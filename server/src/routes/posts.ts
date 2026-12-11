@@ -4,12 +4,12 @@ import { eventsForPost, logEvent } from "../lib/events.js";
 import { LlmBudgetError } from "../llm/gateway.js";
 import { salaryFrom } from "../lib/salary.js";
 import { COUNTRIES, japanFacts, type Country } from "../lib/country.js";
-import { tailoringOn } from "../resume/source.js";
-import { dequeuePost, enqueue, queueRow, tailoredRow } from "../resume/store.js";
-import { createDraft, DraftError, EMAILABLE, EMAILABLE_SQL, rejectDraft, setDecision, DRAFTABLE_SQL, type Decision } from "../pipeline/drafts.js";
+import { tailoringOn } from "../prepare/resume/source.js";
+import { dequeuePost, enqueue, queueRow, tailoredRow } from "../prepare/resume/store.js";
+import { createDraft, DraftError, EMAILABLE, EMAILABLE_SQL, rejectDraft, setDecision, DRAFTABLE_SQL, type Decision } from "../prepare/drafts.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
-import { editNote, markApplied, notesFor, writeNote, type NoteRow } from "../pipeline/notes.js";
-import { refreshForDraft, reprocessOne, runState } from "../pipeline/process.js";
+import { editNote, markApplied, notesFor, writeNote, type NoteRow } from "../prepare/notes.js";
+import { refreshForDraft, reprocessOne, runState } from "../process/process.js";
 import { LlmUnavailableError } from "../llm/gateway.js";
 
 type PostRow = Record<string, unknown> & { emails: string; phones: string | null };

@@ -6,15 +6,15 @@ import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import {
   approveDraft, attachInstead, createDraft, DraftError, editDraft, getDraft, pendingDraftIds, regenerateDraft, rejectDraft, reopenDraft, retryDraft, sendRealDraft,
   type DraftRow,
-} from "../pipeline/drafts.js";
-import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
-import { refreshForDraft, runState, startProcessing } from "../pipeline/process.js";
-import { setOutcome } from "../replies/check.js";
-import { createDueFollowups } from "../pipeline/followups.js";
-import type { RoleResult } from "../pipeline/rules.js";
-import { PrepareError, resumeView } from "../pipeline/prepare.js";
-import { tailoringOn } from "../resume/source.js";
-import { enqueue, parseAttachments, resumeFile } from "../resume/store.js";
+} from "../prepare/drafts.js";
+import { EXTRACT_VERSION, rowToExtraction, type JobRow } from "../process/job-row.js";
+import { refreshForDraft, runState, startProcessing } from "../process/process.js";
+import { setOutcome } from "../send/replies/check.js";
+import { createDueFollowups } from "../send/followups.js";
+import type { RoleResult } from "../process/rules.js";
+import { PrepareError, resumeView } from "../prepare/prepare.js";
+import { tailoringOn } from "../prepare/resume/source.js";
+import { enqueue, parseAttachments, resumeFile } from "../prepare/resume/store.js";
 
 export const draftsRouter = Router();
 

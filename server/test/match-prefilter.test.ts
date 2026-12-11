@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonical, findTerms, hasPhrase, hasTerm } from "../src/lib/match.ts";
-import { checkRules, prefilter } from "../src/pipeline/prefilter.ts";
+import { checkRules, prefilter } from "../src/process/prefilter.ts";
 
 // ---------- match.ts ----------
 test("whole words only, case-insensitive (like the friend's \\b regexes)", () => {
@@ -100,8 +100,8 @@ test("needs a hiring signal (an email address counts)", () => {
 
 // ---------- 015: post age ----------
 test("post age: label → days, and the 7-day pre-filter (1w dropped, no label kept)", async () => {
-  const { ageDays, tooOld } = await import("../src/pipeline/post-age.ts");
-  const { prefilter } = await import("../src/pipeline/prefilter.ts");
+  const { ageDays, tooOld } = await import("../src/process/post-age.ts");
+  const { prefilter } = await import("../src/process/prefilter.ts");
   assert.deepEqual(
     ["now", "just now", "45s", "5m", "19h", "6d", "1w", "2w", "1mo", "11mo", "1yr", "2y", "Promoted", null].map((l) => ageDays(l)),
     [0, 0, 0, 0, 0, 6, 7, 14, 30, 330, 365, 730, null, null],

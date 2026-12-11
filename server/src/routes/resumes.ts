@@ -1,14 +1,14 @@
 // 038 + 039: the Claude / resume.yaml status, and the tailored resume of one post + role.
 
 import { Router, type Response } from "express";
-import { claudeVersion } from "../claude/runner.js";
+import { claudeVersion } from "../skills/runner.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
-import { acceptResume, claudeState, editResume, PrepareError, previewVariant, resumeView, useBaseResume } from "../pipeline/prepare.js";
-import { attachInstead, DraftError, getDraft } from "../pipeline/drafts.js";
-import { chromePath } from "../resume/render.js";
-import { checkResumeSource, tailoringOn } from "../resume/source.js";
-import { enqueue, resumeFile, tailoredRow } from "../resume/store.js";
+import { acceptResume, claudeState, editResume, PrepareError, previewVariant, resumeView, useBaseResume } from "../prepare/prepare.js";
+import { attachInstead, DraftError, getDraft } from "../prepare/drafts.js";
+import { chromePath } from "../prepare/resume/render.js";
+import { checkResumeSource, tailoringOn } from "../prepare/resume/source.js";
+import { enqueue, resumeFile, tailoredRow } from "../prepare/resume/store.js";
 
 export const resumesRouter = Router();
 

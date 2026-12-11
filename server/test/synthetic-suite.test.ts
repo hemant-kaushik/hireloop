@@ -6,8 +6,8 @@ import { cleanup, writeProfile } from "./helpers.ts";
 import { SYNTHETIC } from "./fixtures/synthetic-posts.ts";
 
 writeProfile();
-const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { startProcessing, runState } = await import("../src/pipeline/process.ts");
+const { ingestPosts } = await import("../src/capture/ingest.ts");
+const { startProcessing, runState } = await import("../src/process/process.ts");
 const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
 const { ProviderError } = await import("../src/llm/providers.ts");
 const { db } = await import("../src/db/index.ts");

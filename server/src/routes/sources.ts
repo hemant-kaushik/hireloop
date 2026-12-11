@@ -3,7 +3,7 @@ import { Router } from "express";
 import { parseDocument, Scalar, type YAMLSeq } from "yaml";
 import { loadPreferences, SOURCES_DEFAULTS } from "../lib/profile.js";
 import { readSettings, saveSettings, SettingsError } from "../lib/settings-files.js";
-import { sourcesStatus, startFetch } from "../sources/index.js";
+import { sourcesStatus, startFetch } from "../fetch/index.js";
 
 export const sourcesRouter = Router();
 

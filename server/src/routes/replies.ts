@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { checkReplies, checkRunning, lastCheck } from "../replies/check.js";
+import { checkReplies, checkRunning, lastCheck } from "../send/replies/check.js";
 
 export const repliesRouter = Router();
 

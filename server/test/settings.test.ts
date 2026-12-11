@@ -16,7 +16,7 @@ writeProfile();
 writeFileSync(path.join(profileDir, "email.example.yaml"), "# example\nresumes: []\n");
 const { createApp } = await import("../src/app.ts");
 const { setProvidersForTest } = await import("../src/llm/gateway.ts");
-const { setInboxForTest } = await import("../src/replies/inbox.ts");
+const { setInboxForTest } = await import("../src/send/replies/inbox.ts");
 const { db } = await import("../src/db/index.ts");
 
 let base = "";
