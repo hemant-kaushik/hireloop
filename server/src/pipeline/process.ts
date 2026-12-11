@@ -6,7 +6,8 @@
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
-import { loadProfile, skillsFromProfile, type Preferences } from "../lib/profile.js";
+import { countryOf, type Country } from "../lib/country.js";
+import { loadProfile, prefsFor, skillsFromProfile, type Preferences } from "../lib/profile.js";
 import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import { extractJob, type Extraction } from "./extract.js";
 import { EXTRACT_VERSION, PER_ROLE_VERSION, rowToExtraction, type JobRow } from "./job-row.js";
@@ -45,6 +46,7 @@ const q = {
      WHERE j.extract_version < ${PER_ROLE_VERSION} AND p.status IN ('not_job','filtered_out','matched','no_email','phone','contract') ORDER BY p.id`,
   ),
   setStatus: db.prepare("UPDATE posts SET status = ?, reject_reason = ? WHERE id = ?"),
+  setCountry: db.prepare("UPDATE posts SET country = ? WHERE id = ? AND country IS NOT ?"), // 041
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
   upsertJob: db.prepare(`
     INSERT INTO jobs (post_id, is_job_post, is_job_seeker, company, emails, apply_url, summary, roles, apply_info, provider, model, extracted_at,
@@ -78,9 +80,17 @@ function setStatus(id: number, status: string, reason: string | null, type: stri
   if (!KEEPS_DRAFTS.includes(status)) retireDrafts(id, status, reason); // unsent drafts leave To review (015); phone keeps them (022)
 }
 
+/** 041: the post's country, stored so the Posts page can show one country. */
+function setCountry(post: PostRow): Country {
+  const country = countryOf({ source: post.source, text: bodyOf(post) });
+  q.setCountry.run(country, post.id, country);
+  return country;
+}
+
 /** Stage 1. Returns true if the post continues to the LLM. */
 function runPrefilter(post: PostRow, ctx: Ctx): boolean {
-  const pre = prefilter({ author: post.author, text: bodyOf(post), posted_label: post.posted_label, source: post.source }, ctx.prefs);
+  const country = setCountry(post);
+  const pre = prefilter({ author: post.author, text: bodyOf(post), posted_label: post.posted_label, source: post.source }, ctx.prefs, country);
   if (pre.pass) return true;
   setStatus(post.id, pre.status, pre.reason, pre.status === "blocked" ? "blocked" : "prefilter_reject", { rule: pre.rule, reason: pre.reason });
   return false;
@@ -90,7 +100,8 @@ function runPrefilter(post: PostRow, ctx: Ctx): boolean {
 function runRules(post: PostRow, extraction: Extraction, ctx: Ctx): string {
   const emails = JSON.parse(post.emails) as string[];
   const phones = JSON.parse(post.phones ?? "[]") as string[];
-  const out = applyRules({ text: bodyOf(post), extraction, prefs: ctx.prefs, skills: ctx.skills, emails, phones });
+  const country = countryOf({ source: post.source, text: bodyOf(post) });
+  const out = applyRules({ text: bodyOf(post), extraction, prefs: prefsFor(ctx.prefs, country), skills: ctx.skills, emails, phones });
   const idx = out.best ?? 0;
   const main = extraction.roles[idx];
   const others = extraction.roles.filter((_, i) => i !== idx).map((r) => r.title).filter((t): t is string => !!t);
@@ -101,6 +112,7 @@ function runRules(post: PostRow, extraction: Extraction, ctx: Ctx): string {
   );
   const reason = out.filterReasons.length ? out.filterReasons.join("; ") : null;
   setStatus(post.id, out.status, reason, out.status, {
+    country,
     score: out.score,
     reasons: out.status === "filtered_out" || out.status === "not_job" ? out.filterReasons : out.matchReasons,
     ...(extraction.roles.length > 1 ? { roles: extraction.roles.length, fit: out.roleResults.filter((r) => r.fit).length } : {}),
@@ -277,6 +289,21 @@ export function reapplyRules(): { total: number; counts: Record<string, number> 
     throw err;
   }
   return { total: ids.length, counts };
+}
+
+/** 041: posts stored before countries existed get theirs (runs at startup; after it, nothing is left). */
+export function backfillCountries(): number {
+  const rows = db.prepare("SELECT id, author, text, raw_text, emails, status, posted_label, phones, source FROM posts WHERE country IS NULL").all() as PostRow[];
+  if (!rows.length) return 0;
+  db.exec("BEGIN");
+  try {
+    for (const r of rows) setCountry(r);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return rows.length;
 }
 
 /**

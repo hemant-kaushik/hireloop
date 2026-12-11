@@ -1,5 +1,9 @@
 # Copy to profile/preferences.yaml and edit.
 # Matching is case-insensitive. Phase 2 uses these rules to filter job posts.
+# 041: the job filters at the top are for India jobs. Japan jobs use the `japan:` block further down.
+
+# Which countries you want jobs from: india, japan. Jobs elsewhere are dropped as "Outside your countries".
+countries: [india]
 
 # A post must match at least one of these roles (in its title or text).
 roles: [backend, full stack, sde, node]
@@ -23,18 +27,34 @@ must_have_any: [node, react, python]
 # Drop posts that mention any of these.
 avoid: [unpaid, internship, sales]
 
+# Optional (041): India jobs that state a yearly salary below this many lakhs (LPA) go to Filtered out.
+# Jobs that don't state a salary are kept. 0 = off.
+min_salary_lpa: 0
+
 # Optional: drop every post whose author name contains one of these (whole words),
 # e.g. agency pages that repost the same openings. "Ocean IT" blocks "Ocean IT Tech".
 block_authors: []
 
 # Optional: switch off built-in pre-filter rules (all are on by default):
-# f2f, non_india, local_only, internship, job_seeker, low_salary, staffing,
+# f2f, non_india (outside your countries), local_only, internship, job_seeker, low_salary, staffing,
 # contract (fitting contract / freelance jobs go to the Contract tab instead of Matched)
 disable_rules: []
 
 # Only consider posts LinkedIn shows as posted less than this many days ago ("6d" passes, "1w" doesn't).
 # Posts without a date label are kept. Remove this line to switch the filter off.
 max_post_age_days: 7
+
+# Japan jobs (041): the same filters as above, used only for jobs in Japan. Add japan to `countries` to get them.
+# The Japanese level and visa sponsorship are shown on each job; they never drop it.
+japan:
+  roles: []                    # empty = your roles above
+  locations: [tokyo, remote]
+  accept_exp_range: [0, 5]
+  must_have_any: []
+  avoid: []
+  min_score: 0
+  min_salary_jpy: 0            # yen a year, e.g. 6000000; checked only when the job states a salary. 0 = off
+  drop_residents_only: true    # drop jobs that need you to already live in Japan
 
 # Email sending limits (used in Phase 3).
 send:
@@ -73,3 +93,7 @@ sources:
   title_keywords: []
   # Daily fetch time in send.timezone (default profile only). "" = only when you press Fetch.
   fetch_at: ""
+  # 040: Japan Dev (japan-dev.com, jobs in Japan). Only new jobs whose title fits are downloaded, one every 2–4 s.
+  # Its title gate uses japan.roles when set. Add japan to `countries` too, or its jobs are dropped.
+  # Add a Google Jobs search in Japan with a location, e.g. "backend engineer | Tokyo, Japan".
+  japandev: false

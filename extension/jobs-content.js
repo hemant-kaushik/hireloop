@@ -1,4 +1,4 @@
-// 033: runs on Naukri, Indeed, Wellfound and Instahyre. READ-ONLY: never clicks, scrolls, types or submits.
+// 033: runs on Naukri, Indeed, Wellfound and Instahyre (040: and TokyoDev). READ-ONLY: never clicks, scrolls, types or submits.
 // These sites are single-page apps, so a MutationObserver re-reads the page (HL_JOBS.parse, jobsites.js) after it
 // changes: a new search page, more results, a job opened in a panel or pop-up. Each job is sent once, and again only
 // if its text grows (you opened the job, so the full description replaces the search snippet).

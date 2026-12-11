@@ -21,7 +21,7 @@ After changing any file here, click the reload icon on the extension card, then 
 | `runner.js` | Auto search runner: waits, scrolls with uneven steps and pauses, stops at the target / time / end of results, pauses when you touch the page, halts on a security check. |
 | `popup.html/js` | Server status, counts, pause switch, "Send now", warnings. |
 | `test/parse.test.html` | Parser tests on synthetic posts. Open it in Chrome; it should say "All N passed". |
-| `jobsites.js` | 033: reads jobs on Naukri, Indeed, Wellfound, Instahyre: search cards (snippet) and job pages / panels (full description; schema.org JSON-LD first). No side effects. |
+| `jobsites.js` | 033: reads jobs on Naukri, Indeed, Wellfound, Instahyre (040: TokyoDev): search cards (snippet) and job pages / panels (full description; schema.org JSON-LD first). No side effects. |
 | `jobs-content.js` | 033: re-reads a job-site page when it changes (MutationObserver), sends new or longer jobs to the worker. Never clicks or scrolls. |
 | `test/jobsites.test.html` | Job-site parser tests on synthetic pages. Open it in Chrome; it should say "All N passed". |
 
@@ -41,13 +41,16 @@ After changing any file here, click the reload icon on the extension card, then 
 Limits (defaults): 6 searches per run, 2 runs a day, 3 h apart, 09:00–22:00, about 150 posts or 6 minutes per search. `auto_start: true` starts a run by itself 20–40 s after you open LinkedIn, if the limits allow.
 
 ## Job sites (033)
-On **Naukri, Indeed, Wellfound and Instahyre**, the extension reads the jobs on pages you open: a search results list
+On **Naukri, Indeed, Wellfound, Instahyre and TokyoDev** (040), the extension reads the jobs on pages you open: a search results list
 (title, company, location, experience, a short snippet) and a job's own page or panel (the full description). Nothing
 is clicked, scrolled or applied to. Jobs go to `POST /api/ingest/jobs` and show up on Posts with their site's badge.
 - A job read only from a list is marked **snippet only**. Open it (Posts → "Open to read full JD", or click it on the
   site) and its full description replaces the snippet; if you haven't decided on it, Process reads it again.
 - Instahyre opens jobs in a pop-up on the opportunities page and shows no job link, so "Open" goes to that page.
 - Logged-in pages (Wellfound, Instahyre) work the same: the extension only reads what's on your screen.
+- TokyoDev (040): job pages are read from their schema.org JSON-LD; job links on lists come in as snippet only. Its
+  selectors were written without a saved TokyoDev page (the site blocks scripts): if jobs don't appear, save a list
+  and a job page into `test/pages/` and check `HL_JOB_SELECTORS.tokyodev`.
 - When a site changes its HTML: save a search page and a job page into `test/pages/` (gitignored), fix
   `HL_JOB_SELECTORS`, add the structure to `test/jobsites.test.html`, keep it green.
 

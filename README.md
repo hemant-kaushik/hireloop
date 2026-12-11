@@ -34,12 +34,24 @@ On first run, the UI opens a **setup wizard**: LLM keys → profile → preferen
 - **Posts → Fetch jobs now** (or a daily `sources.fetch_at`) reads them all; nothing is sent to an LLM until you press **Process**. A job's title must match one of your `roles` (or `sources.title_keywords`) to be kept.
 - Jobs are filtered like posts. The same job found in two sources is stored once, with links to both. Most have no HR email, so they land in **Apply manually** with the apply link.
 
-## Naukri, Indeed, Wellfound, Instahyre (033)
+## Naukri, Indeed, Wellfound, Instahyre, TokyoDev (033, 040)
 - Reload the extension (`chrome://extensions` → HireLoop → ↻) once after updating. Then just browse: the extension reads the jobs on search lists and job pages you open on these sites (it never clicks, scrolls or applies).
 - They appear on Posts with the site's badge and go through the same filters. A job read only from a list is "snippet only": open it once and its full description replaces the snippet.
 - The same job on two sites (or a site and a job board) is stored once, with links to both.
 - **Accept** works on Apply-manually jobs too. For a snippet-only one, use **Open to read full JD**: the extension reads the page you opened.
 - **Posts → To approve** (031): every job you can still approve, best score first.
+
+## Japan jobs (040, 041)
+- Tick **Japan Dev** on Setup → Job sources. **Fetch jobs now** (or the daily fetch) reads its job list and downloads
+  only new jobs whose title fits your title keywords / roles: one page every 2–4 s, at most 40 per fetch
+  (`JAPANDEV_MAX_JOBS`).
+- Each job's text starts with its Japanese level, visa sponsorship, whether you can apply from abroad and the salary in yen.
+- **Setup → Preferences → Countries**: tick 🇯🇵 Japan. A **Japan jobs** section appears, with the same filters as
+  India (roles, locations, experience range, must mention, drop if mentioning, minimum score) plus a minimum salary in
+  yen. Jobs that need you to already live in Japan are dropped unless you untick that box.
+- **Posts**: the **All / 🇯🇵 Japan / 🇮🇳 India** switch above the tabs narrows every tab and its count. Japan jobs show
+  their Japanese level, visa sponsorship and "lives in JP only" as badges. These never drop a job.
+- After changing preferences, press **Re-apply rules** on Posts.
 
 ## Set up your profile (by hand)
 ```bash

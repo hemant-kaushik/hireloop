@@ -7,8 +7,11 @@
 // the job-seeker exception also accepts recruiter/job-list wording; each rule has an id so it can be switched off via preferences.yaml `disable_rules`,
 // and a hiring-signal gate + block_authors run first. The internship rule skips job lists (010).
 
+import { COUNTRY_LABEL, countryOf, headerOf, INDIA_CITIES, JOB_BOARD_SOURCES, residentsOnly, type Country } from "../lib/country.js";
 import { hasPhrase } from "../lib/match.js";
 import { tooOld } from "./post-age.js";
+
+export { JOB_BOARD_SOURCES };
 
 export const RULE_IDS = ["f2f", "non_india", "local_only", "internship", "job_seeker", "low_salary", "staffing", "contract"] as const; // contract (025) is checked in rules.ts
 export type RuleId = (typeof RULE_IDS)[number];
@@ -43,7 +46,6 @@ const LOCATION_LABELS: Record<string, string> = {
   seAsia: "Southeast Asia-based", europe: "Europe-based",
   otherCountries: "non-India country", nonIndiaDomains: "non-India email domain",
 };
-const INDIA_CITIES = /\b(Bangalore|Bengaluru|Mumbai|Pune|Hyderabad|Chennai|Delhi|Noida|Gurgaon|Gurugram|Kolkata|Ahmedabad|Jaipur|Indore|Chandigarh|Mohali|Kochi|Lucknow|Bhopal|Nagpur|Coimbatore|Surat|Visakhapatnam|Thiruvananthapuram|India)\b/i;
 const F2F_PATTERN = /\b(walk[- ]?in|face[- ]to[- ]face|F2F|in[- ]person interview)\b/i;
 const LOCAL_ONLY_PATTERN = /\b(local candidates? only|only local candidates?|locals only|ONLY .{1,30} LOCAL CANDIDATES|local candidates? can apply|must be (based|from|located|residing) in|currently based in .{1,20} only|only (from|candidates? from) .{1,20}(can apply|only|preferred)|only .{1,15} candidates? (can apply|only))\b/i;
 const INTERNSHIP_PATTERN = /\b(interns?\b|internships?|trainees?|apprentices?|stipend|unpaid)\b/i; // HireLoop: plurals added
@@ -149,14 +151,21 @@ export function checkRules(rawText: string, disabled: ReadonlySet<string> = new 
   return null;
 }
 
-/** Full stage 1: block_authors → post age (015) → hiring signal → ported rules. */
-/** 032: posts fetched from job boards by the server (not LinkedIn captures). */
-export const JOB_BOARD_SOURCES = ["greenhouse", "lever", "ashby", "serpapi", "naukri", "indeed", "wellfound", "instahyre"]; // 033: job sites too
+/** Full stage 1: block_authors → post age (015) → countries (041) → hiring signal → ported rules. */
 const LOCATION_RULES: RuleId[] = ["non_india", "local_only"];
+
+export type PrefilterPrefs = {
+  block_authors: string[];
+  disable_rules: string[];
+  max_post_age_days?: number | null;
+  countries?: readonly Country[]; // 041: missing = [india]
+  japan?: { drop_residents_only: boolean };
+};
 
 export function prefilter(
   post: { author: string | null; text: string; posted_label?: string | null; source?: string | null },
-  prefs: { block_authors: string[]; disable_rules: string[]; max_post_age_days?: number | null },
+  prefs: PrefilterPrefs,
+  country: Country = countryOf(post),
 ): PrefilterResult {
   const blockedBy = prefs.block_authors.find((name) => hasPhrase(post.author ?? "", name));
   if (blockedBy) return { pass: false, status: "blocked", rule: "block_authors", reason: `Author matches block list ("${blockedBy}")` };
@@ -165,11 +174,24 @@ export function prefilter(
   if (old) return { pass: false, status: "rejected_prefilter", rule: "old_post", reason: old };
 
   const disabled = new Set(prefs.disable_rules);
+  // 041: "Outside India" became "Outside your countries" (same id). A Japan job is checked against your countries,
+  // not against the India rules; jobs that need you to already live in Japan are dropped unless you turn that off.
+  const countries = prefs.countries ?? ["india"];
+  if (!disabled.has("non_india") && !countries.includes(country)) {
+    return { pass: false, status: "rejected_prefilter", rule: "non_india", reason: `Outside your countries (${COUNTRY_LABEL[country]})` };
+  }
+  if (country === "japan") {
+    if (prefs.japan?.drop_residents_only !== false) {
+      const r = residentsOnly(post.text);
+      if (r) return { pass: false, status: "rejected_prefilter", rule: "residents_only", reason: `Must already live in Japan (${r})` };
+    }
+    disabled.add("non_india").add("local_only"); // residents_only above is Japan's local-only rule
+  }
   if (JOB_BOARD_SOURCES.includes(post.source ?? "")) {
     // 032: a job-board posting is always a job, and never a job seeker's post. Its location rules read only the
     // header (title, company, location: the lines before the first blank line), because descriptions often end with
     // US hiring boilerplate ("E-Verify", "work authorization") that would wrongly mark an India job as non-India.
-    const header = post.text.split(/\n\s*\n/)[0];
+    const header = headerOf(post.text);
     const onlyLocation = new Set<string>([...disabled, ...RULE_IDS.filter((r) => !LOCATION_RULES.includes(r))]);
     const hit = checkRules(header, onlyLocation) ?? checkRules(post.text, new Set([...disabled, ...LOCATION_RULES, "job_seeker"]));
     return hit ? { pass: false, status: "rejected_prefilter", rule: hit.rule, reason: hit.reason } : { pass: true };

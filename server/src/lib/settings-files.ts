@@ -77,6 +77,7 @@ export function saveSettings(name: SettingsName, content: unknown): FileStatus {
 // ---------- preferences form ----------
 
 export type PrefsForm = Omit<Preferences, "send" | "search" | "sources"> & { send: Preferences["send"] }; // search (027) and sources (032) have their own cards
+const JAPAN_FORM_KEYS = ["roles", "locations", "accept_exp_range", "must_have_any", "avoid", "min_score", "min_salary_jpy", "drop_residents_only"] as const;
 
 const strList = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x)) : []);
 const numOr = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -90,6 +91,8 @@ export function preferencesForm(): { values: PrefsForm | null; check: FileStatus
   if (doc.errors.length) return { values: null, check, fromExample, error: check.reason ?? "YAML syntax error" };
   const o = (doc.toJS() ?? {}) as Record<string, unknown>;
   const s = (o.send && typeof o.send === "object" ? o.send : {}) as Record<string, unknown>;
+  const j = (o.japan && typeof o.japan === "object" && !Array.isArray(o.japan) ? o.japan : {}) as Record<string, unknown>;
+  const indiaRange = pairOr<number>(o.accept_exp_range, [0, 3]);
   return {
     check,
     fromExample,
@@ -104,6 +107,18 @@ export function preferencesForm(): { values: PrefsForm | null; check: FileStatus
       block_authors: strList(o.block_authors),
       disable_rules: strList(o.disable_rules),
       max_post_age_days: typeof o.max_post_age_days === "number" ? o.max_post_age_days : null,
+      countries: (Array.isArray(o.countries) ? strList(o.countries).map((c) => c.trim().toLowerCase()) : ["india"]) as PrefsForm["countries"],
+      min_salary_lpa: numOr(o.min_salary_lpa, 0),
+      japan: {
+        roles: strList(j.roles),
+        locations: strList(j.locations),
+        accept_exp_range: pairOr(j.accept_exp_range, indiaRange),
+        must_have_any: strList(j.must_have_any),
+        avoid: strList(j.avoid),
+        min_score: numOr(j.min_score, 0),
+        min_salary_jpy: numOr(j.min_salary_jpy, 0),
+        drop_residents_only: j.drop_residents_only !== false,
+      },
       send: {
         daily_cap: numOr(s.daily_cap, 25),
         gap_seconds: pairOr(s.gap_seconds, [60, 120]),
@@ -119,14 +134,19 @@ export function preferencesForm(): { values: PrefsForm | null; check: FileStatus
 
 // ---- line patching: change only the lines whose value changed, keeping comments and their column ----
 
-type Change = { path: [string] | ["send", string]; value: unknown; quote?: boolean }; // value undefined = remove the key
+type Block = "send" | "japan"; // 041: japan
+type Change = { path: [string] | [Block, string]; value: unknown; quote?: boolean }; // value undefined = remove the key
+const BLOCK_COMMENT: Record<Block, string[]> = {
+  send: [],
+  japan: ["", "# Job filters for Japan jobs (041). Same meaning as the ones at the top, which are for India jobs.", "# Empty roles = your India roles."],
+};
 
 const needsQuotes = (x: string) => x === "" || x !== x.trim() || /[,[\]{}#&*!|>'"%@`:]/.test(x) || parseYaml(x) !== x;
 const scalar = (x: unknown, quote = false) =>
   typeof x === "string" ? (quote || needsQuotes(x) ? JSON.stringify(x) : x) : String(x);
 const render = (v: unknown, quote = false) => (Array.isArray(v) ? `[${v.map((x) => scalar(x, quote)).join(", ")}]` : scalar(v, quote));
 
-/** Index of the key's line (or -1), and for send.* the block's end, in a file of one-line `key: value` entries. */
+/** Index of the key's line (or -1), and for send.* / japan.* the block's end, in a file of one-line `key: value` entries. */
 function locate(lines: string[], p: Change["path"]): { at: number; insertAt: number; parent?: number } {
   const keyRe = (k: string, indent: string) => new RegExp(`^${indent}${k}:(\\s|$)`);
   const topEnd = () => {
@@ -134,17 +154,18 @@ function locate(lines: string[], p: Change["path"]): { at: number; insertAt: num
     while (e > 0 && lines[e - 1].trim() === "") e--;
     return e;
   };
-  if (p.length === 1) {
-    const at = lines.findIndex((l) => keyRe(p[0], "").test(l));
+  /** New top-level keys (and a new japan: block) go above send:'s comment block. */
+  const aboveSend = () => {
     let insertAt = lines.findIndex((l) => /^send:\s*(#.*)?$/.test(l));
-    if (insertAt < 0) insertAt = topEnd();
-    else while (insertAt > 0 && /^\s*(#.*)?$/.test(lines[insertAt - 1])) insertAt--; // above send's comment block
-    return { at, insertAt };
-  }
-  const parent = lines.findIndex((l) => /^send:\s*(#.*)?$/.test(l));
-  if (parent < 0) return { at: -1, insertAt: topEnd(), parent };
+    if (insertAt < 0) return topEnd();
+    while (insertAt > 0 && /^\s*(#.*)?$/.test(lines[insertAt - 1])) insertAt--;
+    return insertAt;
+  };
+  if (p.length === 1) return { at: lines.findIndex((l) => keyRe(p[0], "").test(l)), insertAt: aboveSend() };
+  const parent = lines.findIndex((l) => new RegExp(`^${p[0]}:\\s*(#.*)?$`).test(l));
+  if (parent < 0) return { at: -1, insertAt: p[0] === "send" ? topEnd() : aboveSend(), parent };
   let end = parent + 1;
-  while (end < lines.length && !/^\S/.test(lines[end]) ) end++;
+  while (end < lines.length && !/^\S/.test(lines[end])) end++;
   const at = lines.slice(parent + 1, end).findIndex((l) => keyRe(p[1], "\\s+").test(l));
   let insertAt = end;
   while (insertAt > parent + 1 && lines[insertAt - 1].trim() === "") insertAt--;
@@ -159,7 +180,9 @@ export function patchPreferences(text: string, changes: Change[]): string | null
     const key = c.path[c.path.length - 1];
     if (at < 0) {
       if (c.value === undefined) continue;
-      if (c.path.length === 2 && parent !== undefined && parent < 0) lines.splice(insertAt, 0, "send:", `  ${key}: ${render(c.value, c.quote)}`);
+      if (c.path.length === 2 && parent !== undefined && parent < 0) {
+        lines.splice(insertAt, 0, ...BLOCK_COMMENT[c.path[0]], `${c.path[0]}:`, `  ${key}: ${render(c.value, c.quote)}`);
+      }
       else lines.splice(insertAt, 0, `${c.path.length === 2 ? "  " : ""}${key}: ${render(c.value, c.quote)}`);
       continue;
     }
@@ -198,11 +221,14 @@ export function savePreferencesForm(values: unknown): FileStatus {
   const curSend = (cur.send && typeof cur.send === "object" ? cur.send : {}) as Record<string, unknown>;
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const changes: Change[] = [];
-  const TOP = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days"];
+  const TOP = ["roles", "my_experience_years", "accept_exp_range", "min_score", "locations", "must_have_any", "avoid", "block_authors", "disable_rules", "max_post_age_days", "countries", "min_salary_lpa"];
   for (const k of TOP) {
     if (!(k in v)) continue;
     let val = v[k];
     if (Array.isArray(val) && k !== "accept_exp_range") val = strList(val).map((x) => x.trim()).filter(Boolean);
+    if (k === "countries" && !(k in cur) && same(val, ["india"])) continue; // 041: the default, no need to add it
+    if (k === "min_salary_lpa" && (val === null || val === "" || val === 0) && !(k in cur)) continue;
+    if (k === "min_salary_lpa" && (val === null || val === "")) val = 0;
     if (k === "max_post_age_days" && (val === null || val === "")) val = undefined;
     if (k === "min_score" && (val === null || val === "" || val === 0) && !(k in cur)) continue; // 025: 0 = off, no need to add it
     if (Array.isArray(val) && !val.length && !(k in cur)) continue; // don't add empty optional keys
@@ -212,6 +238,24 @@ export function savePreferencesForm(values: unknown): FileStatus {
     const sv = v.send as Record<string, unknown>;
     for (const k of ["daily_cap", "gap_seconds", "recontact_after_days", "dry_run", "days", "hours", "timezone"]) {
       if (k in sv && !same(sv[k], curSend[k])) changes.push({ path: ["send", k], value: sv[k], quote: k === "hours" });
+    }
+  }
+  // 041: the japan: block. A key that isn't there yet is added only when it differs from its default.
+  const curJapan = (cur.japan && typeof cur.japan === "object" && !Array.isArray(cur.japan) ? cur.japan : {}) as Record<string, unknown>;
+  const japanValues: Record<string, unknown> = {};
+  if (v.japan && typeof v.japan === "object") {
+    const jv = v.japan as Record<string, unknown>;
+    const indiaRange = "accept_exp_range" in v ? v.accept_exp_range : cur.accept_exp_range;
+    const defaults: Record<string, unknown> = { min_score: 0, min_salary_jpy: 0, drop_residents_only: true, accept_exp_range: indiaRange };
+    for (const k of JAPAN_FORM_KEYS) {
+      if (!(k in jv)) continue;
+      let val = jv[k];
+      if (Array.isArray(val) && k !== "accept_exp_range") val = strList(val).map((x) => x.trim()).filter(Boolean);
+      if ((k === "min_score" || k === "min_salary_jpy") && (val === null || val === "")) val = 0;
+      const isDefault = Array.isArray(val) && k !== "accept_exp_range" ? !val.length : same(val, defaults[k]);
+      if (!(k in curJapan) && isDefault) continue;
+      japanValues[k] = val;
+      if (!same(val, curJapan[k])) changes.push({ path: ["japan", k], value: val });
     }
   }
   if (!changes.length) return checkSettings("preferences", content);
@@ -248,6 +292,15 @@ export function savePreferencesForm(values: unknown): FileStatus {
   if ("max_post_age_days" in v) {
     if (v.max_post_age_days === null || v.max_post_age_days === "") doc.deleteIn(["max_post_age_days"]);
     else doc.setIn(["max_post_age_days"], v.max_post_age_days);
+  }
+  if ("countries" in v && (doc.has("countries") || !same(strList(v.countries), ["india"]))) setList(["countries"], flow(strList(v.countries)));
+  if ("min_salary_lpa" in v && (doc.has("min_salary_lpa") || Number(v.min_salary_lpa) > 0)) doc.setIn(["min_salary_lpa"], Number(v.min_salary_lpa) || 0);
+  if (Object.keys(japanValues).length) {
+    if (!isMap(doc.get("japan"))) doc.set("japan", doc.createNode({}));
+    for (const [k, val] of Object.entries(japanValues)) {
+      if (Array.isArray(val)) setList(["japan", k], flow(val));
+      else doc.setIn(["japan", k], val);
+    }
   }
   if (v.send && typeof v.send === "object") {
     if (!isMap(doc.get("send"))) doc.set("send", doc.createNode({}));

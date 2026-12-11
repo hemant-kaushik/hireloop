@@ -78,10 +78,16 @@ export function parseSerpapi(query: string, json: unknown): SourceJob[] {
   });
 }
 
+/** 040: a location in Japan → Google's Japan results (gl=jp). */
+const JAPAN_PLACE = /\b(japan|tokyo|osaka|kyoto|yokohama|nagoya|fukuoka|sapporo|kobe|sendai)\b/i;
+export const googleCountry = (location: string | null): string | null => (location && JAPAN_PLACE.test(location) ? "jp" : null);
+
 export async function fetchSerpapi(query: string, apiKey: string): Promise<SourceJob[]> {
   const { q, location } = splitQuery(query);
   const params = new URLSearchParams({ engine: "google_jobs", q, hl: "en", api_key: apiKey });
   if (location) params.set("location", location);
+  const gl = googleCountry(location);
+  if (gl) params.set("gl", gl);
   const json = await getJSON(`https://serpapi.com/search.json?${params}`);
   const err = str(obj(json).error);
   if (err && !/hasn't returned any results/i.test(err)) throw new Error(`SerpApi: ${err}`);

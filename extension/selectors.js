@@ -132,6 +132,7 @@ globalThis.HL_JOB_SELECTORS = {
     indeed: /(^|\.)indeed\.com$/i,
     wellfound: /(^|\.)wellfound\.com$/i,
     instahyre: /(^|\.)instahyre\.com$/i,
+    tokyodev: /(^|\.)tokyodev\.com$/i, // 040
   },
 
   naukri: {
@@ -205,5 +206,18 @@ globalThis.HL_JOB_SELECTORS = {
     modalExperience: ".job-locations .experience",
     modalDescription: "#job-description .profile-content, #job-description",
     modalSkills: "#job-skills-description li",
+  },
+
+  // 040: TokyoDev (tokyodev.com). The server can't read it (Cloudflare check), so only pages you open are read.
+  // Job page: JSON-LD JobPosting first; the selectors below are backups. Not yet checked against a saved page: if
+  // TokyoDev jobs don't show up, save a job page and the job list into test/pages/ and fix these.
+  tokyodev: {
+    // /companies/<company>/jobs/<job>, optionally under /ja/
+    jobPath: /^(?:\/[a-z]{2})?\/companies\/([a-z0-9-]+)\/jobs\/([a-z0-9-]+)\/?$/i,
+    jobLink: 'a[href*="/companies/"][href*="/jobs/"]',
+    companyLink: 'a[href*="/companies/"]:not([href*="/jobs/"])',
+    pageTitle: "main h1, h1",
+    pageCompany: 'main a[href*="/companies/"]:not([href*="/jobs/"]), header a[href*="/companies/"]:not([href*="/jobs/"])',
+    pageDescription: "main article, article, main",
   },
 };

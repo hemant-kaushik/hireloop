@@ -319,4 +319,10 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE drafts ADD COLUMN resume_mode TEXT NOT NULL DEFAULT 'link';  -- link | attach
   ALTER TABLE drafts ADD COLUMN attachments TEXT;                          -- JSON [{path, filename}], frozen at approval
   `,
+
+  // v15 — 041: the job's country (india | japan), from plain code (lib/country.ts). NULL = not set yet (startup backfill).
+  `
+  ALTER TABLE posts ADD COLUMN country TEXT;
+  CREATE INDEX idx_posts_country ON posts(country);
+  `,
 ];

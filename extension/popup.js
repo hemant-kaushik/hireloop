@@ -22,9 +22,9 @@ async function checkServer() {
 
 async function renderStats() {
   const { queue = [], stats = {}, paused = false, jobQueue = [], jobStats = {} } = await chrome.storage.local.get(["queue", "stats", "paused", "jobQueue", "jobStats"]);
-  // 033: jobs from Naukri, Indeed, Wellfound, Instahyre
+  // 033: jobs from Naukri, Indeed, Wellfound, Instahyre (040: TokyoDev)
   $("jobLine").textContent = jobStats.captured
-    ? `Jobs (Naukri, Indeed, Wellfound, Instahyre): ${jobStats.captured} captured · ${jobStats.newOnServer || 0} new${jobQueue.length ? ` · ${jobQueue.length} queued` : ""}`
+    ? `Jobs (Naukri, Indeed, Wellfound, Instahyre, TokyoDev): ${jobStats.captured} captured · ${jobStats.newOnServer || 0} new${jobQueue.length ? ` · ${jobQueue.length} queued` : ""}`
     : "";
   $("captured").textContent = stats.captured || 0;
   $("delivered").textContent = stats.delivered || 0;
@@ -48,7 +48,7 @@ async function renderTab() {
     const s = await chrome.tabs.sendMessage(tab.id, { type: "hl:pageStats" });
     if (s.jobs) {
       // 033: a job site
-      const name = { naukri: "Naukri", indeed: "Indeed", wellfound: "Wellfound", instahyre: "Instahyre" }[s.site] || "This site";
+      const name = { naukri: "Naukri", indeed: "Indeed", wellfound: "Wellfound", instahyre: "Instahyre", tokyodev: "TokyoDev" }[s.site] || "This site";
       show("tabBox", s.found
         ? `${name}: ${s.found} job(s) on this page, ${s.captured} captured (${s.full} with the full description). Open a job to capture its full description.`
         : `${name}: no jobs read on this page yet. Open a search results list or a job.`);
@@ -61,7 +61,7 @@ async function renderTab() {
     if (s.found === 0) text += " No posts detected yet. Scroll a little, or reload the tab if you just installed the extension.";
     show("tabBox", text);
   } catch {
-    show("tabBox", "Open a LinkedIn, Naukri, Indeed, Wellfound or Instahyre tab to capture. Already open? Reload it once.");
+    show("tabBox", "Open a LinkedIn, Naukri, Indeed, Wellfound, Instahyre or TokyoDev tab to capture. Already open? Reload it once.");
   }
 }
 

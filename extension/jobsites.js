@@ -1,4 +1,4 @@
-// 033: reads jobs from Naukri, Indeed, Wellfound and Instahyre pages you open. Pure DOM reading, no side effects,
+// 033: reads jobs from Naukri, Indeed, Wellfound and Instahyre pages you open (040: and TokyoDev). Pure DOM reading, no side effects,
 // so it can be tested on saved pages (test/jobsites.test.html). Selectors come from selectors.js (HL_JOB_SELECTORS).
 //
 // HL_JOBS.parse(document, location) → { site, jobs: [...] }. One job:
@@ -306,7 +306,68 @@
     },
   };
 
-  const SITES = { naukri, indeed, wellfound, instahyre };
+  // ---------- TokyoDev (040) ----------
+
+  const tdKey = (company, job) => `td:${fnv(`${company.toLowerCase()}/${job.toLowerCase()}`)}`;
+  const titleCase = (slug) => slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  /** { company, job, url } from a job link on tokyodev.com, else null. */
+  function tdPath(href, base) {
+    const url = abs(href, base);
+    if (!url) return null;
+    const u = new URL(url);
+    if (!S.hosts.tokyodev.test(u.hostname)) return null;
+    const m = S.tokyodev.jobPath.exec(u.pathname);
+    return m ? { company: m[1], job: m[2], url: `${u.origin}${u.pathname.replace(/\/$/, "")}` } : null;
+  }
+  /** The text of a company link that points to /companies/<slug>. */
+  function tdCompanyName(root, slug) {
+    const a = qa(root, S.tokyodev.companyLink).find((x) => new RegExp(`/companies/${slug}/?$`, "i").test(x.getAttribute("href") || ""));
+    return a ? oneLine(a.textContent) : "";
+  }
+  const tokyodev = {
+    cards(doc, loc) {
+      const T = S.tokyodev;
+      if (tdPath(loc.href, loc.href)) return []; // on a job page the links are "other jobs", not a list you searched
+      const seen = new Set();
+      return qa(doc, T.jobLink).flatMap((a) => {
+        const p = tdPath(a.getAttribute("href"), loc.href);
+        const title = oneLine(a.textContent);
+        if (!p || !title || title.length > 150 || seen.has(p.url)) return [];
+        seen.add(p.url);
+        // The job's card: climb while the parent still holds only this one job.
+        let card = a;
+        for (let i = 0; i < 6 && card.parentElement && new Set(qa(card.parentElement, T.jobLink).map((x) => (tdPath(x.getAttribute("href"), loc.href) || {}).url)).size === 1; i++) card = card.parentElement;
+        let block = card;
+        let company = "";
+        for (let i = 0; i < 4 && block && !company; i++, block = block.parentElement) company = tdCompanyName(block, p.company);
+        const rest = textOf(card).split("\n").map(oneLine).filter((l) => l && l !== title && l !== company);
+        return [{
+          site: "tokyodev", key: tdKey(p.company, p.job), title, company: company || titleCase(p.company), partial: true,
+          location: null, experience: null, salary: rest.find((l) => /¥|円|jpy|\bm\b.*year/i.test(l)) || null,
+          skills: [], postedText: null, postedAt: null, url: p.url, applyUrl: null, description: rest.join("\n"),
+        }];
+      });
+    },
+    detail(doc, loc) {
+      const T = S.tokyodev;
+      const p = tdPath(loc.href, loc.href);
+      if (!p) return [];
+      const jp = jobPostings(doc)[0];
+      const title = oneLine(jp && jp.title) || lineOf(doc, T.pageTitle);
+      const company = oneLine(jp && jp.hiringOrganization && jp.hiringOrganization.name) || tdCompanyName(doc, p.company) || lineOf(doc, T.pageCompany) || titleCase(p.company);
+      const description = (jp && htmlText(jp.description)) || textOf(q(doc, T.pageDescription));
+      if (!title || !company || !description) return [];
+      const facts = jp && jp.employmentType ? [`Type: ${arr(jp.employmentType).join(", ")}`] : [];
+      return [{
+        site: "tokyodev", key: tdKey(p.company, p.job), title, company, partial: false,
+        location: (jp && ldLocation(jp)) || null, experience: null, salary: (jp && ldSalary(jp)) || null, skills: [],
+        postedText: null, postedAt: (jp && jp.datePosted) || null, url: p.url, applyUrl: null,
+        description: facts.length ? `${facts.join("\n")}\n\n${description}` : description,
+      }];
+    },
+  };
+
+  const SITES = { naukri, indeed, wellfound, instahyre, tokyodev };
 
   /** Every job on the page: the full job (page or open panel) wins over its own search card. */
   function parse(doc = globalThis.document, loc = globalThis.location) {

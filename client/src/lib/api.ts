@@ -84,7 +84,12 @@ export type Post = {
   decision: "accepted" | "rejected" | null; // 025: your Accept / Reject (only accepted posts get an email drafted)
   decided_at: number | null;
   source_links?: string | null; // 032: JSON [{source, url}]: every place a fetched job was seen
+  country: Country | null; // 041
+  japan: JapanFacts | null; // 041: Japan jobs only; shown, never used to filter
 };
+
+export type Country = "india" | "japan";
+export type JapanFacts = { japanese: string | null; visa: "yes" | "no" | null; abroad: "yes" | "no" | null };
 
 /** "Wrong?" flag: the owner says this decision is wrong (010). */
 export type Flag = { note: string; status: string; reason: string | null; created_at: number };
@@ -98,12 +103,14 @@ export type PostList = {
   counts: Record<string, number>;
   views?: Record<string, number>; // 031: counts of views that overlap the tabs (to_approve); not part of All
   flagged: number;
+  country?: Country | null; // 041: the switch the counts are for (null = All)
+  country_counts?: Record<Country, number>;
 };
 
 export type PostEvent = { id: number; at: number; type: string; data: Record<string, unknown> | null };
 
 export const postsApi = {
-  list: (params: { status?: string; q?: string; limit?: number; offset?: number; sort?: "recent" | "score"; flagged?: 1 }) => {
+  list: (params: { status?: string; q?: string; limit?: number; offset?: number; sort?: "recent" | "score"; flagged?: 1; country?: Country }) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));
     return getJSON<PostList>(`/api/posts?${qs}`);
@@ -358,6 +365,9 @@ export type PrefsValues = {
   block_authors: string[];
   disable_rules: string[];
   max_post_age_days: number | null;
+  countries: Country[]; // 041
+  min_salary_lpa: number; // 041: India; 0 = off
+  japan: JapanPrefs; // 041
   send: {
     daily_cap: number;
     gap_seconds: [number, number];
@@ -367,6 +377,17 @@ export type PrefsValues = {
     hours: [string, string];
     timezone: string;
   };
+};
+/** 041: Japan jobs' filters (the top-level ones are India's). */
+export type JapanPrefs = {
+  roles: string[]; // empty = the India roles
+  locations: string[];
+  accept_exp_range: [number, number];
+  must_have_any: string[];
+  avoid: string[];
+  min_score: number;
+  min_salary_jpy: number; // yen a year; 0 = off
+  drop_residents_only: boolean;
 };
 export type Secrets = {
   envFile: boolean;
@@ -437,7 +458,7 @@ export type SearchStatus = {
 };
 // ---------- job sources (032) ----------
 
-export type SourcesSettings = { watchlist: string[]; serpapi_queries: string[]; title_keywords: string[]; fetch_at: string };
+export type SourcesSettings = { watchlist: string[]; serpapi_queries: string[]; title_keywords: string[]; fetch_at: string; japandev: boolean };
 export type SourceRun = { run: string; at: number; trigger: string; source: string; target: string; found: number; kept: number; new_jobs: number; calls: number; error: string | null };
 export type SourcesStatus = {
   ok: boolean;

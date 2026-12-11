@@ -117,7 +117,7 @@ test("preferences: the sources block is optional and never an error", () => {
   assert.equal(ok.prefs!.sources.fetch_at, "");
   assert.match(ok.warnings.join(" "), /"monster:x" isn't board:slug/);
   assert.match(ok.warnings.join(" "), /fetch_at/);
-  assert.deepEqual(validatePreferences(base).prefs!.sources, { watchlist: [], serpapi_queries: [], title_keywords: [], fetch_at: "" });
+  assert.deepEqual(validatePreferences(base).prefs!.sources, { watchlist: [], serpapi_queries: [], title_keywords: [], fetch_at: "", japandev: false });
 });
 
 test("title gate: whole words with aliases; no words keeps everything", () => {

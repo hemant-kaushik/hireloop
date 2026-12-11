@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { eventsForPost, logEvent } from "../lib/events.js";
 import { LlmBudgetError } from "../llm/gateway.js";
 import { salaryFrom } from "../lib/salary.js";
+import { COUNTRIES, japanFacts, type Country } from "../lib/country.js";
 import { tailoringOn } from "../resume/source.js";
 import { dequeuePost, enqueue, queueRow, tailoredRow } from "../resume/store.js";
 import { createDraft, DraftError, EMAILABLE, EMAILABLE_SQL, rejectDraft, setDecision, DRAFTABLE_SQL, type Decision } from "../pipeline/drafts.js";
@@ -14,7 +15,7 @@ import { LlmUnavailableError } from "../llm/gateway.js";
 type PostRow = Record<string, unknown> & { emails: string; phones: string | null };
 
 const COLUMNS = `id, urn, author, author_headline, author_url, text, url, emails, posted_label, page_url,
-                 parse_quality, status, reject_reason, seen_at, job_url, source, phones, decision, decided_at`;
+                 parse_quality, status, reject_reason, seen_at, job_url, source, phones, decision, decided_at, country`;
 
 const toApi = (r: PostRow) => ({ ...r, emails: JSON.parse(r.emails) as string[], phones: JSON.parse(r.phones ?? "[]") as string[] });
 
@@ -71,6 +72,7 @@ const withDetails = (rows: PostRow[]) => {
     // 035: not for job lists, where a number could belong to another role
     salary: ((jobs.get(r.id as number)?.roles as unknown[] | undefined)?.length ?? 0) > 1 ? null : salaryFrom(String(r.text ?? "")), flag: flags.get(r.id as number) ?? null, drafts: drafts.get(r.id as number) ?? [],
     note: noteApi(notes.get(r.id as number)),
+    japan: r.country === "japan" ? japanFacts(String(r.text ?? "")) : null, // 041: shown only, never filters
   }));
 };
 
@@ -124,8 +126,13 @@ postsRouter.get("/", (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
 
+  // 041: the All / Japan / India switch narrows every tab, and the counts with it.
+  const country = (COUNTRIES as readonly string[]).includes(String(req.query.country)) ? (req.query.country as Country) : null;
+  const inCountry = country ? ` AND country = '${country}'` : ""; // from a fixed list, never the raw query
+
   const where: string[] = [];
   const params: (string | number)[] = [];
+  if (country) where.push(`country = '${country}'`);
   if (status === "all") where.push("status != 'duplicate'");
   else if (TAB_WHERE[status] ?? VIEW_WHERE[status]) where.push(TAB_WHERE[status] ?? VIEW_WHERE[status]);
   else {
@@ -150,16 +157,19 @@ postsRouter.get("/", (req, res) => {
   const rows = db.prepare(`SELECT ${COLUMNS} FROM posts ${whereSql} ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as PostRow[];
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM posts ${whereSql}`).get(...params) as { total: number };
   const counts = Object.fromEntries(
-    (db.prepare("SELECT status, COUNT(*) AS n FROM posts GROUP BY status").all() as { status: string; n: number }[]).map(
+    (db.prepare(`SELECT status, COUNT(*) AS n FROM posts WHERE 1${inCountry} GROUP BY status`).all() as { status: string; n: number }[]).map(
       (c) => [c.status, c.n],
     ),
   );
-  for (const [tab, sql] of Object.entries(TAB_WHERE)) counts[tab] = (db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE ${sql}`).get() as { n: number }).n;
+  for (const [tab, sql] of Object.entries(TAB_WHERE)) counts[tab] = (db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE (${sql})${inCountry}`).get() as { n: number }).n;
   for (const s of DROPPED) if (s !== "filtered_out") delete counts[s]; // counted in Filtered out (026)
 
   const { flagged } = db.prepare("SELECT COUNT(*) AS flagged FROM flags").get() as { flagged: number };
-  const views = Object.fromEntries(Object.entries(VIEW_WHERE).map(([v, sql]) => [v, (db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE ${sql}`).get() as { n: number }).n]));
-  res.json({ ok: true, posts: withDetails(rows), total, limit, offset, counts, views, flagged });
+  const views = Object.fromEntries(Object.entries(VIEW_WHERE).map(([v, sql]) => [v, (db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE (${sql})${inCountry}`).get() as { n: number }).n]));
+  const country_counts = Object.fromEntries(
+    COUNTRIES.map((c) => [c, (db.prepare("SELECT COUNT(*) AS n FROM posts WHERE country = ? AND status != 'duplicate'").get(c) as { n: number }).n]),
+  );
+  res.json({ ok: true, posts: withDetails(rows), total, limit, offset, counts, views, flagged, country, country_counts });
 });
 
 /** GET /api/posts/:id → the post with its full text and its event log. */

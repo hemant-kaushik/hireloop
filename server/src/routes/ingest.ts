@@ -1,6 +1,7 @@
 // POST /api/ingest — the extension delivers captured posts here. Accept fast, process later:
 // this only stores and dedupes, it never calls an LLM.
 
+import { countryOf } from "../lib/country.js";
 import { Router } from "express";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
@@ -106,8 +107,8 @@ const q = {
   ),
   insert: db.prepare(`
     INSERT INTO posts (urn, text_hash, author, author_headline, author_url, text, raw_text, url, emails,
-                       posted_label, page_url, parse_quality, status, reject_reason, seen_at, job_url, source, phones)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+                       posted_label, page_url, parse_quality, status, reject_reason, seen_at, job_url, source, phones, country)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   updateText: db.prepare(`
     UPDATE posts SET text = ?, raw_text = ?, text_hash = ?, emails = ?, parse_quality = ?, job_url = COALESCE(job_url, ?), phones = ?
     WHERE id = ?`),
@@ -179,6 +180,7 @@ export function ingestPosts(posts: IncomingPost[]): IngestResult {
       const res = q.insert.run(
         p.key, hash, p.author, p.authorHeadline, p.authorUrl, p.text, p.rawText, p.url, emails,
         p.postedLabel, p.pageUrl, p.parseQuality, status, rejectReason, Date.now(), p.jobUrl, p.source, phones,
+        countryOf({ source: p.source, text: p.text || p.rawText }), // 041
       );
       const id = Number(res.lastInsertRowid);
       if (status === "duplicate") {
@@ -212,8 +214,8 @@ const qj = {
   reopen: db.prepare("UPDATE posts SET status = 'new', reject_reason = NULL WHERE id = ?"),
   insert: db.prepare(`
     INSERT INTO posts (urn, text_hash, author, author_headline, text, raw_text, url, emails, posted_label, parse_quality,
-                       status, seen_at, job_url, source, phones, dedupe_key, source_links)
-    VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?)`),
+                       status, seen_at, job_url, source, phones, dedupe_key, source_links, country)
+    VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?)`),
   setLinks: db.prepare("UPDATE posts SET source_links = ? WHERE id = ?"),
 };
 
@@ -293,7 +295,7 @@ export function ingestJobs(jobs: SourceJob[]): IngestResult {
       const res = qj.insert.run(
         j.key, textHash(text), j.company.slice(0, 200), `${SOURCE_NAMES[j.source]}${j.location ? ` · ${j.location}` : ""}`.slice(0, 300),
         text, webUrl(j.url), JSON.stringify(extractEmails(text)), j.postedLabel, j.partial ? "truncated" : "ok", Date.now(), webUrl(j.applyUrl), j.source,
-        JSON.stringify(extractPhones(text)), dk, JSON.stringify([link]),
+        JSON.stringify(extractPhones(text)), dk, JSON.stringify([link]), countryOf({ source: j.source, text }), // 041
       );
       logEvent(Number(res.lastInsertRowid), "ingest_inserted", { key: j.key, source: j.source, board: j.board });
       r.inserted++;
@@ -306,7 +308,7 @@ export function ingestJobs(jobs: SourceJob[]): IngestResult {
   return r;
 }
 
-// ---------- 033: jobs the extension read on Naukri, Indeed, Wellfound, Instahyre ----------
+// ---------- 033: jobs the extension read on Naukri, Indeed, Wellfound, Instahyre (040: TokyoDev) ----------
 
 /** Each site's key format and the hosts its job links may point to. */
 const SITES: Record<SiteSource, { key: RegExp; host: RegExp }> = {
@@ -314,6 +316,7 @@ const SITES: Record<SiteSource, { key: RegExp; host: RegExp }> = {
   indeed: { key: /^in:[0-9a-f]{12,20}$/, host: /(^|\.)indeed\.com$/i },
   wellfound: { key: /^wf:\d{3,12}$/, host: /(^|\.)wellfound\.com$/i },
   instahyre: { key: /^ih:[0-9a-f]{8}$/, host: /(^|\.)instahyre\.com$/i },
+  tokyodev: { key: /^td:[0-9a-f]{8}$/, host: /(^|\.)tokyodev\.com$/i }, // 040
 };
 const listOf = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter((x): x is string => !!x).slice(0, n) : []);
 

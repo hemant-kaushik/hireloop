@@ -78,6 +78,21 @@
             <div id="job-details-section"><div id="job-description" class="profile-block"><h2 class="profile-block-heading">Job Description</h2>
               <div class="skills-container"><ul id="job-skills-description" class="tags"><li>Express</li><li>Node</li></ul></div>
               <div class="profile-content job-description"><p><strong>Responsibilities:</strong></p><ul><li>Design and maintain APIs.</li></ul></div></div></div></div>`,
+        // 040: TokyoDev. Made up, not from a saved page (the site blocks scripts); see README "Job sites".
+        tokyodevList: `
+          <main><ul>
+            <li><div class="company"><a href="/companies/kumo-inc">Kumo Inc</a></div>
+              <h3><a href="/companies/kumo-inc/jobs/backend-engineer">Backend Engineer</a></h3>
+              <div>¥8M ~ ¥11M annually</div><div>No Japanese required</div></li>
+            <li><div class="company"><a href="/companies/fuji-tech">Fuji Tech</a></div>
+              <h3><a href="/companies/fuji-tech/jobs/full-stack-developer">Full Stack Developer</a></h3><div>Apply from abroad</div></li>
+          </ul></main>`,
+        tokyodevJob: `
+          <script type="application/ld+json">{"@context":"https://schema.org","@type":"JobPosting","title":"Backend Engineer","employmentType":"FULL_TIME","hiringOrganization":{"@type":"Organization","name":"Kumo Inc"},"description":"<p>Build <b>Node.js</b> APIs.</p><ul><li>No Japanese required</li></ul>","datePosted":"2026-12-01","jobLocation":{"@type":"Place","address":{"@type":"PostalAddress","addressLocality":"Tokyo","addressCountry":"JP"}},"baseSalary":{"@type":"MonetaryAmount","currency":"JPY","value":{"@type":"QuantitativeValue","minValue":8000000,"maxValue":11000000,"unitText":"YEAR"}}}<\/script>
+          <main><h1>Backend Engineer</h1><a href="/companies/kumo-inc">Kumo Inc</a>
+            <aside><a href="/companies/other/jobs/designer">Designer</a></aside></main>`,
+        tokyodevJobNoLd: `
+          <main><h1>Backend Engineer</h1><a href="/companies/kumo-inc">Kumo Inc</a><article><p>Build Node.js APIs.</p></article></main>`,
       };
       const docOf = (html) => new DOMParser().parseFromString(`<!doctype html><html><body>${html}</body></html>`, "text/html");
       const run = (page, url) => HL_JOBS.parse(docOf(PAGES[page]), new URL(url));
@@ -119,6 +134,18 @@
       check("instahyre: card and pop-up are one job (same key), full text wins", r.jobs.length === 1 && /^ih:[0-9a-f]{8}$/.test(r.jobs[0].key) && !r.jobs[0].partial, r.jobs);
       j = r.jobs[0];
       check("instahyre: 'Company - Title' split, experience, skills, description", j && j.company === "Test Co" && j.title === "Node.js Developer" && j.location === "Bangalore" && j.experience === "3-4 Years" && j.skills.join() === "Express,Node" && /- Design and maintain APIs\./.test(j.description) && !/^Job Description/.test(j.description), j);
+
+      // TokyoDev (040)
+      r = run("tokyodevList", "https://www.tokyodev.com/jobs");
+      const [t1, t2] = r.jobs;
+      check("tokyodev list: one snippet job per /companies/<c>/jobs/<j> link, company from its link", r.site === "tokyodev" && r.jobs.length === 2 && t1.partial && /^td:[0-9a-f]{8}$/.test(t1.key) && t1.company === "Kumo Inc" && t1.title === "Backend Engineer" && t2.company === "Fuji Tech", r.jobs);
+      check("tokyodev list: link and snippet", t1.url === "https://www.tokyodev.com/companies/kumo-inc/jobs/backend-engineer" && /No Japanese required/.test(t1.description) && t1.salary === "¥8M ~ ¥11M annually", t1);
+      r = run("tokyodevJob", "https://www.tokyodev.com/companies/kumo-inc/jobs/backend-engineer?ref=list");
+      j = r.jobs[0];
+      check("tokyodev page: JSON-LD, same key as its list card; other jobs' links on the page ignored", r.jobs.length === 1 && j.key === t1.key && !j.partial && j.company === "Kumo Inc" && j.location === "Tokyo, JP" && j.salary === "JPY 8000000–11000000 YEAR" && /^Type: FULL_TIME\n\nBuild Node\.js APIs\./.test(j.description) && j.url === "https://www.tokyodev.com/companies/kumo-inc/jobs/backend-engineer", r.jobs);
+      r = run("tokyodevJobNoLd", "https://www.tokyodev.com/companies/kumo-inc/jobs/backend-engineer");
+      j = r.jobs[0];
+      check("tokyodev page without JSON-LD: h1, company link, article text", j && j.key === t1.key && j.title === "Backend Engineer" && j.company === "Kumo Inc" && j.description === "Build Node.js APIs.", j);
 
       // Other sites are ignored
       r = HL_JOBS.parse(docOf(PAGES.naukriSearch), new URL("https://www.linkedin.com/feed/"));

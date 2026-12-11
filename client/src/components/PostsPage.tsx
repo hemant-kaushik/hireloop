@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { TailoredResume } from "./TailoredResume";
-import { postsApi, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
+import { postsApi, type Country, type Job, type JobRole, type Post, type PostEvent, type PostList } from "../lib/api";
 import { PhoneLinks } from "../lib/format";
 import { ProcessBar } from "./ProcessBar";
 import { FetchJobsButton } from "./SourcesCard";
@@ -32,11 +32,12 @@ const SOURCE_LABEL: Record<string, string> = {
   feed: "LinkedIn", search: "LinkedIn", profile: "LinkedIn", other: "LinkedIn",
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", serpapi: "Google Jobs",
   naukri: "Naukri", indeed: "Indeed", wellfound: "Wellfound", instahyre: "Instahyre", // 033: read by the extension
+  japandev: "Japan Dev", tokyodev: "TokyoDev", // 040
 };
 /** 032: fetched by the server from a job board, or (033) read by the extension on a job site: not a LinkedIn post. */
-const JOB_BOARD = new Set(["greenhouse", "lever", "ashby", "serpapi", "naukri", "indeed", "wellfound", "instahyre"]);
+const JOB_BOARD = new Set(["greenhouse", "lever", "ashby", "serpapi", "naukri", "indeed", "wellfound", "instahyre", "japandev", "tokyodev"]);
 /** 033: job sites the extension reads; a search card there is a snippet until you open the job. */
-const JOB_SITE = new Set(["naukri", "indeed", "wellfound", "instahyre"]);
+const JOB_SITE = new Set(["naukri", "indeed", "wellfound", "instahyre", "tokyodev"]);
 const linksOf = (p: Post): { source: string; url: string | null }[] => {
   try {
     return JSON.parse(p.source_links ?? "[]");
@@ -616,6 +617,7 @@ function JobFacts({ post }: { post: Post }) {
       <span className="fact src" title="Where it was captured">
         {SOURCE_LABEL[post.source ?? "other"] ?? post.source}
       </span>
+      {post.japan && <JapanBadges facts={post.japan} />}
       {fact("exp", "Experience", "💼", exp)}
       {fact("loc", "Location", "📍", where)}
       {fact("pay", "Salary", "💰", salary)}
@@ -623,6 +625,39 @@ function JobFacts({ post }: { post: Post }) {
     </span>
   );
 }
+
+/** 041: Japanese level, visa sponsorship and "must live in Japan", on Japan jobs. Shown only: they never drop a job. */
+function JapanBadges({ facts }: { facts: NonNullable<Post["japan"]> }) {
+  const jp = facts.japanese ? `Japanese: ${facts.japanese}` : "Japanese: not stated";
+  return (
+    <>
+      <span className="fact jp" title={jp} aria-label={jp}>
+        🇯🇵 {facts.japanese ?? "JP ?"}
+      </span>
+      {facts.visa && (
+        <span className={`fact jp ${facts.visa === "no" ? "no" : "yes"}`} title={`Visa sponsorship: ${facts.visa}`}>
+          {facts.visa === "yes" ? "visa ✓" : "no visa"}
+        </span>
+      )}
+      {facts.abroad === "no" && (
+        <span className="fact jp no" title="Needs you to already live in Japan">
+          lives in JP only
+        </span>
+      )}
+    </>
+  );
+}
+
+const COUNTRY_TABS: { id: Country | "all"; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "japan", label: "🇯🇵 Japan" },
+  { id: "india", label: "🇮🇳 India" },
+];
+const COUNTRY_KEY = "hireloop.postsCountry";
+const savedCountry = (): Country | "all" => {
+  const v = typeof localStorage !== "undefined" ? localStorage.getItem(COUNTRY_KEY) : null;
+  return v === "japan" || v === "india" ? v : "all";
+};
 
 /** Compact row (019): click to expand into the full card with every action. */
 function PostRow({
@@ -697,6 +732,7 @@ function PostRow({
 export function PostsPage() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [status, setStatus] = useState("all");
+  const [country, setCountry] = useState<Country | "all">(savedCountry); // 041: All / Japan / India, remembered
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState(""); // debounced search
   const [limit, setLimit] = useState(PAGE);
@@ -716,6 +752,7 @@ export function PostsPage() {
         sort: SORT_BY_SCORE.has(status) ? "score" : undefined,
         q: query,
         limit,
+        country: country === "all" ? undefined : country,
       });
       if (!d.ok) throw new Error("API error");
       setData(d);
@@ -723,7 +760,7 @@ export function PostsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [status, query, limit]);
+  }, [status, query, limit, country]);
 
   useEffect(() => {
     load();
@@ -746,6 +783,28 @@ export function PostsPage() {
       </header>
       <FetchJobsButton onDone={load} />
       <ProcessBar pending={(counts.new ?? 0) + (counts.error ?? 0)} onChange={load} />
+      <div className="country-switch" role="radiogroup" aria-label="Country">
+        {COUNTRY_TABS.map((c) => {
+          const n = c.id === "all" ? null : data?.country_counts?.[c.id];
+          return (
+            <button
+              key={c.id}
+              role="radio"
+              aria-checked={country === c.id}
+              className={`chip ${country === c.id ? "active" : ""}`}
+              onClick={() => {
+                setCountry(c.id);
+                localStorage.setItem(COUNTRY_KEY, c.id);
+                setLimit(PAGE);
+              }}
+            >
+              {c.label}
+              {n !== null && n !== undefined && <span className="count">{n}</span>}
+            </button>
+          );
+        })}
+        <span className="muted small">Every tab below shows only {country === "all" ? "both countries" : country === "japan" ? "Japan jobs" : "India jobs"}.</span>
+      </div>
       <div className="toolbar">
         <div className="tabs" role="tablist">
           {[...TABS, ...extraTabs].map((t) => (
@@ -779,7 +838,7 @@ export function PostsPage() {
 
       {data && data.total === 0 && (
         <section className="card muted">
-          {query || status !== "all" ? (
+          {query || status !== "all" || country !== "all" ? (
             <p>No posts match.</p>
           ) : (
             <>
