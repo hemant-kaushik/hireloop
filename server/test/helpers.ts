@@ -63,3 +63,52 @@ export async function processAcceptDraft(m: Runner, db: { exec: (sql: string) =>
   m.startProcessing(limit, { draftsOnly: true });
   await waitRun(m);
 }
+
+// ---------- 045: fake models ----------
+
+type FakeCall = (input: { system: string; prompt: string }) => Promise<string>;
+type FakeProvider = { call: FakeCall };
+
+/**
+ * A screening call holds up to SCREEN_BATCH_SIZE posts. Each test's fake answers one post at a time, so the batch
+ * is split back into single-post prompts (`POST:\n"""…"""`, like before 045) and the answers are put together.
+ * A post whose fake throws is left out (the app then asks for it alone); if every post throws, the call fails.
+ */
+export async function answerScreenBatch(call: FakeCall, input: { system: string; prompt: string }): Promise<string> {
+  const parts = input.prompt.replace(/\n\nReturn \{"posts"[\s\S]*$/, "").split(/^=== POST (P\d+) ===\n/m);
+  const posts: { id: string; body: string }[] = [];
+  for (let i = 1; i < parts.length; i += 2) posts.push({ id: parts[i], body: parts[i + 1].trimEnd() });
+  const answers: unknown[] = [];
+  const errors: unknown[] = [];
+  for (const p of posts) {
+    try {
+      const text = await call({ system: input.system, prompt: `POST:\n${p.body}` });
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        if (posts.length === 1) return text; // an invalid reply stays invalid
+        throw new Error("fake: not JSON");
+      }
+      answers.push(parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { id: p.id, ...parsed } : parsed);
+    } catch (err) {
+      errors.push(err);
+    }
+  }
+  if (!answers.length && errors.length) throw errors[0];
+  return JSON.stringify({ posts: answers });
+}
+
+/**
+ * Uses one fake for everything: screening batches through the LLM gateway, and drafts / notes through the Claude
+ * hook (unless `claude: false`, e.g. when a test runs the stand-in `claude` program instead).
+ */
+export async function useFakeModel(p: FakeProvider, opts: { claude?: boolean } = {}): Promise<void> {
+  const { setProvidersForTest } = await import("../src/llm/gateway.ts");
+  const { setClaudeForTest } = await import("../src/skills/runner.ts");
+  const { SYSTEM_PROMPT } = await import("../src/process/extract-prompt.ts");
+  const call: FakeCall = (input) => p.call(input);
+  const wrapped = { ...p, call: (input: { system: string; prompt: string }) => (input.system === SYSTEM_PROMPT ? answerScreenBatch(call, input) : call(input)) };
+  setProvidersForTest([wrapped as unknown as import("../src/llm/providers.ts").Provider]);
+  setClaudeForTest(opts.claude === false ? null : call);
+}

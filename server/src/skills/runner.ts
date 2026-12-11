@@ -65,9 +65,23 @@ function kindOf(message: string): ClaudeErrorKind {
   return "failed";
 }
 
+type FakeClaude = (input: { system: string; prompt: string }) => Promise<string>;
+let fake: FakeClaude | null = null;
+/** For tests (045): answer with a function instead of the `claude` program. A throw is a failed run. */
+export function setClaudeForTest(fn: FakeClaude | null): void {
+  fake = fn;
+}
+
 export async function runClaude<S extends z.ZodTypeAny>(input: { system: string; prompt: string; schema: S }): Promise<{ data: z.infer<S>; model: string }> {
   const { model, timeoutMs } = config.claude;
-  const r = await exec(claudeArgs(input.system, model), input.prompt, timeoutMs);
+  const r = fake
+    ? await fake({ system: input.system, prompt: input.prompt }).then(
+        (result) => ({ code: 0, stdout: JSON.stringify({ is_error: false, result, modelUsage: { "fake-claude": {} } }), stderr: "" }),
+        (err: unknown) => {
+          throw err instanceof ClaudeError ? err : new ClaudeError("failed", err instanceof Error ? err.message : String(err));
+        },
+      )
+    : await exec(claudeArgs(input.system, model), input.prompt, timeoutMs);
   let envelope: { result?: unknown; is_error?: boolean; modelUsage?: Record<string, unknown> } | null = null;
   try {
     envelope = JSON.parse(r.stdout);

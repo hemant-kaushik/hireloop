@@ -13,7 +13,7 @@ process.env.GMAIL_USER = "test.candidate@example.com";
 process.env.GMAIL_APP_PASSWORD = "dummy dummy dummy dummy";
 
 const { toHtml } = await import("../src/lib/email-format.ts");
-const { DUMMY_PREFS, DUMMY_PROFILE, cleanup, processAcceptDraft, profileDir, writeProfile } = await import("./helpers.ts");
+const { DUMMY_PREFS, DUMMY_PROFILE, cleanup, processAcceptDraft, profileDir, writeProfile, useFakeModel } = await import("./helpers.ts");
 
 const PROFILE = DUMMY_PROFILE.replace("## Summary", `## Contact\n- Email: test.candidate@example.com\n- Phone: +91 90000 00000\n\n## Summary`);
 const EMAIL_YAML = `
@@ -154,7 +154,7 @@ async function call(method: string, p: string, body?: unknown) {
 
 before(async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm);
   ingestPosts(
     ["a", "b", "c", "d"].map((t, i) => ({
       key: `ck:send-${t}-00000000000${i}`, author: `Person ${t.toUpperCase()}x Sharma`,

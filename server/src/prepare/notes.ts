@@ -1,9 +1,9 @@
 // Notes for "Apply manually" posts (013): a 3–4 line text to paste into an application form or a LinkedIn
-// message. Written only when the owner clicks (1 LLM call). Same privacy as drafts: masked profile + role facts.
+// message. Written only when the owner clicks (1 Claude run, 045). Same privacy as drafts: masked profile + role facts.
 
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
-import { generateJSON } from "../llm/gateway.js";
+import { askClaude } from "../skills/claude.js";
 import { buildNotePrompt, checkClaims, MY_NAME, NOTE_SYSTEM_PROMPT, NoteSchema, profileForLlm } from "./draft-prompt.js";
 import { DraftError, loadCtx, pickResume, targetFor } from "./drafts.js";
 
@@ -20,13 +20,13 @@ export function notesFor(ids: number[]): Map<number, NoteRow> {
   return new Map(rows.map((n) => [n.post_id, n]));
 }
 
-/** Writes (or rewrites) the note for a no_email post. 1 LLM call. Keeps applied_at. */
+/** Writes (or rewrites) the note for a no_email post. 1 Claude run. Keeps applied_at. */
 export async function writeNote(postId: number, hint: string | null = null): Promise<NoteRow> {
   const ctx = loadCtx();
   const t = targetFor(postId, undefined, "no_email");
   const h = hint?.trim().slice(0, 300) || null;
-  const res = await generateJSON({
-    task: "note",
+  const res = await askClaude({
+    job: "note",
     system: NOTE_SYSTEM_PROMPT,
     prompt: buildNotePrompt({ profile: profileForLlm(ctx.profileMd, ctx.contact.name), role: t.role, hint: h }),
     schema: NoteSchema,

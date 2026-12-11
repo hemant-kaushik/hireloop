@@ -1,15 +1,17 @@
-// Runs posts through: pre-filter → LLM extract → rules + score, then drafts an email for every post you
-// accepted that has none (012; 025: only accepted posts). Started only by the user
-// (Process button / POST /api/process). One run at a time; LLM_CONCURRENCY posts are processed at
-// once (028) and the LLM rate limiter paces the calls per provider. Every decision is logged to `events`.
+// Runs posts through: pre-filter → screen (Gemini → Groq, SCREEN_BATCH_SIZE posts per call, 045) → rules + score,
+// then drafts an email with Claude for every post you accepted that has none (012; 025: only accepted posts).
+// Started only by the user (Process button / POST /api/process). One run at a time; LLM_CONCURRENCY screening
+// calls at once (028) and the LLM rate limiter paces them per provider. Every decision is logged to `events`.
 
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
 import { countryOf, type Country } from "../lib/country.js";
 import { loadProfile, prefsFor, skillsFromProfile, type Preferences } from "../lib/profile.js";
-import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
-import { extractJob, type Extraction } from "./extract.js";
+import { LlmBudgetError } from "../llm/gateway.js";
+import { type Extraction } from "./extract.js";
+import { batches, screenPosts, type ScreenResult } from "./screen.js";
+import { ClaudeUnavailableError } from "../skills/claude.js";
 import { EXTRACT_VERSION, PER_ROLE_VERSION, rowToExtraction, type JobRow } from "./job-row.js";
 import { prefilter } from "./prefilter.js";
 import { createDraft, DraftError, EMAILABLE, pendingDraftIds, retireDrafts } from "../prepare/drafts.js";
@@ -120,31 +122,31 @@ function runRules(post: PostRow, extraction: Extraction, ctx: Ctx): string {
   return out.status;
 }
 
-/** Full pipeline for one post. Throws LlmBudgetError (the run stops; the post stays as it was). */
+/** Stage 2 result → `jobs` row → stage 3. Returns the final status. */
+function applyScreen(post: PostRow, r: ScreenResult, ctx: Ctx): string {
+  if (!r.ok) {
+    setStatus(post.id, "error", r.error.slice(0, 500), "llm_error", { error: r.error.slice(0, 1000), unavailable: r.unavailable });
+    state.lastError = r.error.slice(0, 500);
+    return "error";
+  }
+  const e = r.data;
+  q.upsertJob.run(
+    post.id, e.is_job_post ? 1 : 0, e.is_job_seeker ? 1 : 0, e.company, post.emails, e.apply_url, e.summary, JSON.stringify(e.roles),
+    JSON.stringify(e.apply), r.provider, r.model, Date.now(),
+  );
+  logEvent(post.id, "llm_extract", {
+    provider: r.provider, model: r.model, is_job_post: e.is_job_post, roles: e.roles.length, title: e.roles[0]?.title ?? null,
+  });
+  return runRules(post, e, ctx);
+}
+
+/** Full pipeline for one post (a screening batch of one). Throws LlmBudgetError (the post stays as it was). */
 export async function processPost(id: number, ctx: Ctx): Promise<string> {
   const post = q.post.get(id) as PostRow | undefined;
   if (!post) return "missing";
   if (!runPrefilter(post, ctx)) return (q.post.get(id) as PostRow).status;
-
-  let res;
-  try {
-    res = await extractJob({ id, text: bodyOf(post) });
-  } catch (err) {
-    if (err instanceof LlmBudgetError) throw err;
-    const msg = err instanceof Error ? err.message : String(err);
-    setStatus(id, "error", msg.slice(0, 500), "llm_error", { error: msg.slice(0, 1000), unavailable: err instanceof LlmUnavailableError });
-    state.lastError = msg.slice(0, 500);
-    return "error";
-  }
-  const e = res.data;
-  q.upsertJob.run(
-    id, e.is_job_post ? 1 : 0, e.is_job_seeker ? 1 : 0, e.company, post.emails, e.apply_url, e.summary, JSON.stringify(e.roles),
-    JSON.stringify(e.apply), res.provider, res.model, Date.now(),
-  );
-  logEvent(id, "llm_extract", {
-    provider: res.provider, model: res.model, is_job_post: e.is_job_post, roles: e.roles.length, title: e.roles[0]?.title ?? null,
-  });
-  return runRules(post, e, ctx);
+  const r = (await screenPosts([{ id, text: bodyOf(post) }])).get(id)!;
+  return applyScreen(post, r, ctx);
 }
 
 /**
@@ -165,7 +167,7 @@ export async function runPool<T>(ids: T[], n: number, fn: (id: T) => Promise<boo
 /** Posts extracted before per-role support (010); "Re-extract older posts" re-runs them. */
 export const legacyCount = (): number => q.legacy.all().length;
 
-/** Drafts for accepted posts without one (1 LLM call each, none for skipped addresses). Stops when the budget runs out. */
+/** Drafts for accepted posts without one (1 Claude run each, none for skipped addresses). Stops when Claude can't run (045). */
 async function draftPending(): Promise<void> {
   const settings = checkEmailSettings();
   if (!settings.settings) {
@@ -176,7 +178,7 @@ async function draftPending(): Promise<void> {
   }
   const ids = pendingDraftIds();
   state.total += ids.length;
-  await runPool(ids, config.llm.concurrency, async (id) => {
+  await runPool(ids, config.claude.concurrency, async (id) => {
     if (state.stoppedReason) return true;
     try {
       await refreshForDraft(id); // 023: older extractions don't have the post's good-to-have skills / instructions
@@ -186,6 +188,10 @@ async function draftPending(): Promise<void> {
     } catch (err) {
       if (err instanceof LlmBudgetError) {
         state.stoppedReason = err.message;
+        return true;
+      }
+      if (err instanceof ClaudeUnavailableError) {
+        state.stoppedReason = `Drafts wait: ${err.message}`; // the accepted posts keep waiting for a draft
         return true;
       }
       const msg = err instanceof Error ? err.message : String(err);
@@ -212,19 +218,47 @@ export function startProcessing(limit = 500, opts: { reextractLegacy?: boolean; 
 
   void (async () => {
     try {
-      await runPool(ids, config.llm.concurrency, async (id) => {
+      const count = (status: string) => {
+        state.counts[status] = (state.counts[status] ?? 0) + 1;
+        state.done++;
+      };
+      // Stage 1 for every post first (free), so the screening calls get full batches (045).
+      const toScreen: PostRow[] = [];
+      for (const id of ids) {
         try {
-          const status = await processPost(id, ctx);
-          state.counts[status] = (state.counts[status] ?? 0) + 1;
+          const post = q.post.get(id) as PostRow | undefined;
+          if (!post) count("missing");
+          else if (runPrefilter(post, ctx)) toScreen.push(post);
+          else count((q.post.get(id) as PostRow).status);
+        } catch (err) {
+          state.lastError = err instanceof Error ? err.message : String(err);
+          console.error("[process] post", id, err);
+          state.done++;
+        }
+      }
+      await runPool(batches(toScreen, config.llm.screenBatch), config.llm.concurrency, async (batch) => {
+        let results: Map<number, ScreenResult>;
+        try {
+          results = await screenPosts(batch.map((p) => ({ id: p.id, text: bodyOf(p) })));
         } catch (err) {
           if (err instanceof LlmBudgetError) {
             state.stoppedReason = err.message;
-            return true; // the post stays as it was
+            return true; // the batch's posts stay as they were
           }
           state.lastError = err instanceof Error ? err.message : String(err);
-          console.error("[process] post", id, err);
+          console.error("[process] batch", batch.map((p) => p.id), err);
+          state.done += batch.length;
+          return;
         }
-        state.done++;
+        for (const p of batch) {
+          try {
+            count(applyScreen(p, results.get(p.id)!, ctx));
+          } catch (err) {
+            state.lastError = err instanceof Error ? err.message : String(err);
+            console.error("[process] post", p.id, err);
+            state.done++;
+          }
+        }
       });
       if (!state.stoppedReason) await draftPending();
     } finally {

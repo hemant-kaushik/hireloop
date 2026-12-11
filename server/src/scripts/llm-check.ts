@@ -1,17 +1,16 @@
 // npm run llm:check -w server            → free: list models per provider, confirm the configured one exists
-// npm run llm:check -w server -- --call  → also ONE real extraction call per provider on a DUMMY post
+// npm run llm:check -w server -- --call  → also ONE real screening call (screen-jobs skill) per provider on a DUMMY post
 //                                          (costs one call each). Nothing is written to the DB.
 
 import { config } from "../config.js";
 import { ALL_PROVIDERS } from "../llm/providers.js";
-import { buildExtractPrompt, ExtractionSchema, SYSTEM_PROMPT } from "../process/extract-prompt.js";
+import { buildScreenPrompt, ExtractionSchema, ScreenBatchSchema, SYSTEM_PROMPT } from "../process/extract-prompt.js";
 
 const doCall = process.argv.includes("--call");
 
 const HINT: Record<string, RegExp> = {
   gemini: /flash/i,
   groq: /llama|gpt-oss|qwen|kimi/i,
-  ollama: /./,
 };
 
 // Dummy post (no real person): exercises role, experience, location, stack, masking.
@@ -31,7 +30,7 @@ for (const name of config.llm.order) {
     continue;
   }
   if (!p.configured()) {
-    console.log(`- ${name}: not configured (${name === "ollama" ? "set OLLAMA_MODEL" : `set ${name.toUpperCase()}_API_KEY`} in server/.env)`);
+    console.log(`- ${name}: not configured (set ${name.toUpperCase()}_API_KEY in server/.env)`);
     continue;
   }
   try {
@@ -44,11 +43,12 @@ for (const name of config.llm.order) {
     if (!ok || !doCall) continue;
 
     const t0 = Date.now();
-    const raw = await p.call({ system: SYSTEM_PROMPT, prompt: buildExtractPrompt(DUMMY_POST) });
+    const raw = await p.call({ system: SYSTEM_PROMPT, prompt: buildScreenPrompt([DUMMY_POST]) });
     const ms = Date.now() - t0;
     let parsed;
     try {
-      parsed = ExtractionSchema.safeParse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, "")));
+      const batch = ScreenBatchSchema.parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, "")));
+      parsed = ExtractionSchema.safeParse(batch.posts[0]);
     } catch {
       parsed = null;
     }

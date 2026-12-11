@@ -59,7 +59,7 @@ function KeysStep({ secrets, reload }: { secrets: Secrets | null; reload: () => 
   return (
     <section className="card">
       <h3>1. Free LLM keys</h3>
-      <p className="small">HireLoop reads posts and writes emails with free LLM tiers. You need at least one key; two gives a fallback.</p>
+      <p className="small">HireLoop screens posts with free LLM tiers (emails and resumes are written by Claude with your Claude Code login). You need at least one key; two gives a fallback.</p>
       <ul className="small status-list">
         {(secrets?.llm ?? []).map((p) => (
           <li key={p.name}>

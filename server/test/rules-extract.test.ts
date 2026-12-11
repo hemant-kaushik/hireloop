@@ -248,11 +248,21 @@ test("apply_url is kept only if it is in the post text; seekers are never job po
 });
 
 test("prompt asks for roles and tells the model recruiter lists are job posts", async () => {
-  const { buildExtractPrompt } = await import("../src/process/extract.ts");
-  const p = buildExtractPrompt("Looking for a new opportunity? Openings: x@a.example");
-  assert.match(p, /"roles"/);
-  assert.match(p, /even when they open with a question like "Looking for a new opportunity\?"/);
-  assert.match(p, /\[EMAIL1\]/);
+  const { buildScreenPrompt, SYSTEM_PROMPT } = await import("../src/process/extract.ts");
+  assert.match(SYSTEM_PROMPT, /"roles"/);
+  assert.match(SYSTEM_PROMPT, /even when they open with a question like "Looking for a new opportunity\?"/);
+  assert.match(buildScreenPrompt(["Looking for a new opportunity? Openings: x@a.example"]), /\[EMAIL1\]/);
+});
+
+test("045: a screening batch numbers posts P1…Pn, masks emails per post, and asks for every id", async () => {
+  const { buildScreenPrompt, SYSTEM_PROMPT } = await import("../src/process/extract.ts");
+  assert.doesNotMatch(SYSTEM_PROMPT, /^---/, "the skill's frontmatter isn't sent");
+  assert.match(SYSTEM_PROMPT, /"posts": \[/);
+  const p = buildScreenPrompt(["Mail a@x.example", "Mail b@y.example or c@z.example"]);
+  assert.match(p, /=== POST P1 ===\n"""\nMail \[EMAIL1\]\n"""/);
+  assert.match(p, /=== POST P2 ===\n"""\nMail \[EMAIL1\] or \[EMAIL2\]\n"""/, "numbering restarts in every post");
+  assert.match(p, /one entry for each of these 2 post\(s\): P1, P2\.$/);
+  assert.ok(!p.includes("@"));
 });
 
 test("022 routing of fitting posts: email only → matched, phone (with or without email) → phone, neither → no_email", () => {

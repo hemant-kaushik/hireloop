@@ -10,7 +10,7 @@ import { logEvent } from "../lib/events.js";
 import { findTerms, hasTerm } from "../lib/match.js";
 import { contactFromProfile, loadProfile, type Contact } from "../lib/profile.js";
 import { normalizeEmail } from "../lib/text.js";
-import { generateJSON } from "../llm/gateway.js";
+import { askClaude } from "../skills/claude.js";
 import {
   buildDraftPrompt, checkClaims, DRAFT_SYSTEM_PROMPT, DraftSchema, FILL_IN, fixInventedName, hasFillIn, MY_NAME, niceInProfile, profileForLlm,
   type DetailReply, type DraftParts, type RoleFacts,
@@ -436,8 +436,8 @@ function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrNa
 }
 
 async function writeParts(ctx: Ctx, t: Target, hint: string | null) {
-  const res = await generateJSON({
-    task: "draft",
+  const res = await askClaude({
+    job: "draft",
     system: DRAFT_SYSTEM_PROMPT,
     prompt: buildDraftPrompt({
       profile: profileForLlm(ctx.profileMd, ctx.contact.name),
@@ -470,8 +470,8 @@ export const getDraft = (id: number) => q.draft.get(id) as DraftRow | undefined;
 export const pendingDraftIds = (): number[] => (q.pending.all() as { id: number }[]).map((r) => r.id);
 
 /**
- * Drafts one post (its best role, or `roleIndex`): 1 LLM call, or none if the address was contacted recently
- * (stored as `skipped`). Throws DraftError / LlmBudgetError / LlmUnavailableError / settings errors.
+ * Drafts one post (its best role, or `roleIndex`): 1 Claude run, or none if the address was contacted recently
+ * (stored as `skipped`). Throws DraftError / ClaudeUnavailableError / settings errors (045: no fallback).
  */
 export async function createDraft(postId: number, roleIndex?: number): Promise<DraftRow> {
   const ctx = loadCtx();
@@ -520,7 +520,7 @@ function mustBe(id: number, statuses: string[]): DraftRow {
   return d;
 }
 
-/** New intro/highlights from the LLM (1 call), optionally steered by a hint. Replaces manual edits. */
+/** New intro/highlights from Claude (1 run), optionally steered by a hint. Replaces manual edits. */
 export async function regenerateDraft(id: number, hint: string | null): Promise<DraftRow> {
   const d = mustBe(id, ["drafted"]);
   if (d.kind === "followup") throw new DraftError(400, "Follow-ups use your template from email.yaml: edit the text instead.");

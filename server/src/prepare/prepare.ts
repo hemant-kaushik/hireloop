@@ -1,15 +1,14 @@
-// The Prepare worker (038 + 039): for each queued job, ask Claude (else the LLM gateway) how to tailor the resume,
-// check the claims, print a one-page PDF and store it. Limits: CLAUDE_CONCURRENCY at a time, CLAUDE_DAILY_JOBS Claude
-// runs a day. Every run is logged to `events`.
+// The Prepare worker (038 + 039): for each queued job, ask Claude how to tailor the resume, check the claims, print a
+// one-page PDF and store it. 045: Claude only (skills/claude.ts: shared limits, no fallback); while Claude can't run,
+// jobs stay queued. Every run is logged to `events`.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ClaudeError, runClaude } from "../skills/runner.js";
+import { askClaude, claudeBlocker, ClaudeUnavailableError, resetClaudeForTest } from "../skills/claude.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { logEvent } from "../lib/events.js";
-import { generateJSON } from "../llm/gateway.js";
 import { renderOnePage } from "./resume/render.js";
 import { loadResumeSource, sectionsOf, tailoringOn, type ResumeSource, type ResumeVariant } from "./resume/source.js";
 import { dequeue, onEnqueue, queueRow, resumeFile, tailoredRow, type QueueRow } from "./resume/store.js";
@@ -35,7 +34,6 @@ const q = {
   ),
   state: db.prepare("UPDATE prepare_queue SET state = ?, error = ?, updated_at = ? WHERE id = ? AND rev = ?"),
   recover: db.prepare("UPDATE prepare_queue SET state = 'queued' WHERE state = 'running'"),
-  claudeRuns: db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'claude_run' AND at >= ?"),
   save: db.prepare(`
     INSERT INTO tailored_resumes (post_id, role_index, kind, variant, status, choices, changes, gaps, warnings, pdf_path, pages, provider, model, note, created_at)
     VALUES (?, ?, 'resume_en', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -96,45 +94,9 @@ async function build(postId: number, role: number, s: ResumeSource, v: ResumeVar
   logEvent(postId, "resume_tailored", { role, variant: v.id, status, provider: meta.provider, warnings: warnings.length, pages });
 }
 
-// ---------- Claude, then the fallback ----------
+// ---------- Claude ----------
 
-const CLAUDE_PAUSE_MS = 60 * 60_000;
-let claudePausedUntil = 0;
-let claudeLastError: string | null = null;
-const startOfToday = () => new Date().setHours(0, 0, 0, 0);
-
-export const claudeState = () => ({
-  usedToday: Number((q.claudeRuns.get(startOfToday()) as { n: number }).n),
-  limit: config.claude.dailyJobs,
-  pausedUntil: claudePausedUntil > Date.now() ? claudePausedUntil : null,
-  lastError: claudeLastError,
-});
-
-async function askModel(postId: number, prompt: string): Promise<{ data: Choices; provider: string; model: string }> {
-  const c = config.claude;
-  let why = !c.enabled ? "turned off" : claudeState().pausedUntil ? "paused after an error" : claudeState().usedToday >= c.dailyJobs ? `daily limit of ${c.dailyJobs} reached` : null;
-  if (!why) {
-    const t0 = Date.now();
-    const seconds = () => Math.round((Date.now() - t0) / 1000);
-    try {
-      const r = await runClaude({ system: RESUME_SYSTEM_PROMPT, prompt, schema: ChoicesSchema });
-      logEvent(postId, "claude_run", { job: "resume", seconds: seconds(), ok: true, model: r.model });
-      claudeLastError = null;
-      return { data: r.data, provider: "claude", model: r.model };
-    } catch (err) {
-      const e = err instanceof ClaudeError ? err : new ClaudeError("failed", err instanceof Error ? err.message : String(err));
-      why = claudeLastError = e.message;
-      // A missing command isn't a run: it doesn't count toward the daily limit.
-      logEvent(postId, e.kind === "not_installed" ? "claude_unavailable" : "claude_run", { job: "resume", seconds: seconds(), ok: false, kind: e.kind, error: e.message });
-      if (["usage_limit", "not_logged_in", "not_installed"].includes(e.kind)) claudePausedUntil = Date.now() + CLAUDE_PAUSE_MS;
-    }
-  }
-  try {
-    return await generateJSON({ task: "resume", system: RESUME_SYSTEM_PROMPT, prompt, schema: ChoicesSchema, postId });
-  } catch (err) {
-    throw new Error(`Claude: ${why}. Fallback: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
+export { claudeState } from "../skills/claude.js";
 
 async function runOne(w: QueueRow): Promise<void> {
   const set = (state: QueueRow["state"], error: string | null = null) => q.state.run(state, error, Date.now(), w.id, w.rev);
@@ -144,12 +106,13 @@ async function runOne(w: QueueRow): Promise<void> {
     if (snippetOnly(post)) return void set("waiting_jd");
     const s = loadResumeSource();
     const v = pickVariant(s, w.post_id, w.role_index, job);
-    const r = await askModel(w.post_id, buildResumePrompt(s, v, job, w.note));
+    const r = await askClaude({ job: "resume", postId: w.post_id, system: RESUME_SYSTEM_PROMPT, prompt: buildResumePrompt(s, v, job, w.note), schema: ChoicesSchema });
     if (!current()) return; // asked again, or you chose the base resume meanwhile
     await build(w.post_id, w.role_index, s, v, job, r.data, { provider: r.provider, model: r.model, note: w.note }, current);
     set("done");
   } catch (err) {
     const msg = (err instanceof Error ? err.message : String(err)).slice(0, 600);
+    if (err instanceof ClaudeUnavailableError) return void set("queued", msg); // waits; pump() starts it once Claude is back
     set("failed", msg);
     logEvent(w.post_id, "resume_failed", { role: w.role_index, error: msg });
   }
@@ -161,6 +124,7 @@ const running = new Set<Promise<void>>();
 export function pump(): void {
   if (!tailoringOn()) return;
   q.waiting.run();
+  if (claudeBlocker()) return; // 045: no fallback, queued jobs wait
   while (running.size < config.claude.concurrency) {
     const w = q.next.get() as QueueRow | undefined;
     if (!w) return;
@@ -200,10 +164,7 @@ export async function drainPrepare(): Promise<void> {
     await Promise.race(running);
   }
 }
-export const resetPrepareForTest = () => {
-  claudePausedUntil = 0;
-  claudeLastError = null;
-};
+export const resetPrepareForTest = resetClaudeForTest;
 
 // ---------- your actions (no model call) ----------
 

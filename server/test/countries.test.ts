@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
 
-const { DUMMY_PREFS, cleanup, profileDir, writeProfile } = await import("./helpers.ts");
+const { DUMMY_PREFS, cleanup, profileDir, writeProfile, useFakeModel } = await import("./helpers.ts");
 const JAPAN = {
   roles: [], locations: ["tokyo", "remote"], accept_exp_range: [0, 6], must_have_any: [], avoid: [], min_score: 0, min_salary_jpy: 6000000, drop_residents_only: true,
 };
@@ -191,7 +191,7 @@ const statusOf = (key: string) => db.prepare("SELECT status, country, reject_rea
 
 test("pipeline: country stored at ingest and processing; Posts ?country= narrows tabs and counts; badges only on Japan jobs", async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm);
   ingestJobs([
     sjob("jd:sakura-labs-backend-ab12", "japandev", jdText(), "Tokyo, Japan"),
     sjob("jd:fuji-backend-cd34", "japandev", jdText({ details: ["Japanese: business", "Apply from abroad: no (must already live in Japan)"] }), "Tokyo, Japan", "Fuji Systems"),

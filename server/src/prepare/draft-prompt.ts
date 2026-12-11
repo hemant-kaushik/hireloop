@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { hasTerm } from "../lib/match.js";
 import { maskContacts, type ApplyInfo } from "../process/extract-prompt.js";
+import { loadSkill } from "../skills/load.js";
 
 export const MY_NAME = "[MY_NAME]";
 /** 023: a value the app doesn't know. A draft with it is listed under "Needs details" and can't be approved. */
@@ -77,12 +78,8 @@ export function profileForLlm(md: string, name: string | null): string {
   return t.trim();
 }
 
-export const DRAFT_SYSTEM_PROMPT = `You write two short parts of a job application email for a software developer in India, in first person.
-Use ONLY facts from the candidate profile you are given. Never invent skills, tools, companies, numbers, dates or degrees.
-Write plain text: no bullet points, no headings, no emojis, no greeting, no sign-off, no links, no email addresses.
-The only formatting allowed is **double asterisks** around 2–3 key phrases in total (a skill that matches the job, or a concrete result), e.g. **10 organisations in production**. Never bold whole sentences.
-Refer to the candidate as "I"; if you need the full name write exactly ${MY_NAME}. You do NOT know the candidate's name: never write any other name in its place.
-Reply with ONE JSON object only.`;
+/** 045: from .claude/skills/draft-email/SKILL.md (it writes [MY_NAME] literally, like MY_NAME). */
+export const DRAFT_SYSTEM_PROMPT = loadSkill("draft-email");
 
 function factsLine(r: RoleFacts): string {
   const exp =
@@ -246,11 +243,8 @@ export function checkClaims(parts: DraftParts, profileMd: string, stack: string[
 export const NoteSchema = z.object({ note: slot(600) });
 export type NoteParts = z.infer<typeof NoteSchema>;
 
-export const NOTE_SYSTEM_PROMPT = `You write a very short note a software developer in India pastes into a job application form or a LinkedIn message to a recruiter, in first person.
-Use ONLY facts from the candidate profile you are given. Never invent skills, tools, companies, numbers, dates or degrees.
-Write plain text: no markdown, no emojis, no greeting line, no sign-off, no links, no email addresses.
-If you need the full name write exactly ${MY_NAME}.
-Reply with ONE JSON object only.`;
+/** 045: from .claude/skills/draft-email/note.md. */
+export const NOTE_SYSTEM_PROMPT = loadSkill("draft-email", "note.md");
 
 export function buildNotePrompt(input: { profile: string; role: RoleFacts; hint?: string | null }): string {
   return `The job:

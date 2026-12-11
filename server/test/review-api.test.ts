@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, writeProfile } from "./helpers.ts";
+import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, writeProfile, useFakeModel } from "./helpers.ts";
 
 writeProfile();
 const { createApp } = await import("../src/app.ts");
@@ -47,7 +47,7 @@ const ids: Record<string, number> = {};
 
 before(async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm);
   ingestPosts([
     { key: "ck:review-list-0000000001", author: "R1", text: "[T:list] Hiring now:\n1. Full Stack Developer, Noida\n2. Data Analyst, Noida\nhr@a.example" },
     { key: "ck:review-half-0000000002", author: "R2", text: "[T:half] We're hiring a Node.js developer, Noida, 2-4 yrs. jobs@b.example" },

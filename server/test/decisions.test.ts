@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile } from "./helpers.ts";
+import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, profileDir, writeProfile, useFakeModel } from "./helpers.ts";
 
 const PROFILE = DUMMY_PROFILE.replace("## Summary", "## Contact\n- Email: test.candidate@example.com\n- Phone: +91 90000 00000\n\n## Summary");
 const EMAIL_YAML = `
@@ -129,7 +129,7 @@ const inTab = async (s: string, id: number) => (await tab(s)).posts.some((p: any
 
 before(async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm);
   ingestPosts(
     ["keep", "skip", "later", "cont", "low"].map((t, i) => ({
       key: `ck:decide-${t}-0000000${i}`, author: `HR ${t}`, text: `[T:${t}] We're hiring a developer, Noida, 2-4 yrs. Mail hr@${t}.example`,

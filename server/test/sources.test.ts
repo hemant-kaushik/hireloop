@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 process.env.SERPAPI_KEY = "test-serp-key";
 process.env.SERPAPI_MONTHLY_CAP = "3";
 
-const { DUMMY_PREFS, cleanup, profileDir, writeProfile } = await import("./helpers.ts");
+const { DUMMY_PREFS, cleanup, profileDir, writeProfile, useFakeModel } = await import("./helpers.ts");
 // The fetch tests use the real clock (the board readers date jobs from now); FIXED is a known 11:30 IST for the
 // daily-fetch-time checks.
 const NOW = Date.now();
@@ -172,7 +172,7 @@ const fakeLlm: Provider = {
     return JSON.stringify({ is_job_post: true, company: "X", roles: [{ title, exp_min: 2, exp_max: 4, location: loc, tech_stack: ["Node.js"], email_refs: [] }] });
   },
 };
-setProvidersForTest([fakeLlm]);
+await useFakeModel(fakeLlm);
 
 let base = "";
 let server: ReturnType<ReturnType<typeof createApp>["listen"]>;

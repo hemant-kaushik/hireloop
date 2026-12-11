@@ -2,7 +2,7 @@
 // One table of mismatches is printed if anything is off, so a rule change shows exactly what moved.
 import assert from "node:assert/strict";
 import { before, after, test } from "node:test";
-import { cleanup, writeProfile } from "./helpers.ts";
+import { cleanup, writeProfile, useFakeModel } from "./helpers.ts";
 import { SYNTHETIC } from "./fixtures/synthetic-posts.ts";
 
 writeProfile();
@@ -38,7 +38,7 @@ const rows = new Map<string, Row>();
 
 before(async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm);
   ingestPosts(SYNTHETIC.map((s) => ({ key: `ck:synthetic${s.id.padStart(12, "0")}`, author: s.author, text: s.text })));
   startProcessing();
   for (let i = 0; i < 500 && runState().running; i++) await new Promise((r) => setTimeout(r, 10));

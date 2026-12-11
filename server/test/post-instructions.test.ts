@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, processAcceptDraft, profileDir, writeProfile } from "./helpers.ts";
+import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, processAcceptDraft, profileDir, writeProfile, useFakeModel } from "./helpers.ts";
 
 const PROFILE = DUMMY_PROFILE.replace("## Summary", "## Contact\n- Email: test.candidate@example.com\n- Phone: +91 90000 00000\n\n## Summary");
 const EMAIL_YAML = `
@@ -42,7 +42,7 @@ const { ingestPosts } = await import("../src/capture/ingest.ts");
 const { startProcessing, runState } = await import("../src/process/process.ts");
 const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
 const { DRAFT_SYSTEM_PROMPT, DraftSchema, buildDraftPrompt, fixInventedName, niceInProfile } = await import("../src/prepare/draft-prompt.ts");
-const { ExtractionSchema, buildExtractPrompt, SYSTEM_PROMPT } = await import("../src/process/extract-prompt.ts");
+const { ExtractionSchema, buildScreenPrompt, SYSTEM_PROMPT } = await import("../src/process/extract-prompt.ts");
 const { detailLines, pickCombinedResume, pickResume, withDetailsSlot } = await import("../src/prepare/drafts.ts");
 const { applyRules } = await import("../src/process/rules.ts");
 const { rowToExtraction } = await import("../src/process/job-row.ts");
@@ -88,10 +88,9 @@ test("extraction: nice_to_have per role and the post's apply info; missing / odd
   const bare = ExtractionSchema.parse({ is_job_post: true, apply: "none", roles: [{ title: "Dev", nice_to_have: null }] });
   assert.deepEqual(bare.apply, { instructions: null, subject_format: null, details_requested: [] });
   assert.deepEqual(bare.roles[0].nice_to_have, []);
-  const p = buildExtractPrompt("We're hiring. Good to have: LangChain. Mail hr@x.example");
-  assert.match(p, /"nice_to_have"/);
-  assert.match(p, /"details_requested"/);
-  assert.match(p, /\[EMAIL1\]/);
+  assert.match(SYSTEM_PROMPT, /"nice_to_have"/); // 045: the fields live in the screen-jobs skill
+  assert.match(SYSTEM_PROMPT, /"details_requested"/);
+  assert.match(buildScreenPrompt(["We're hiring. Good to have: LangChain. Mail hr@x.example"]), /\[EMAIL1\]/);
   // A v2 row (before 023) still reads: no nice_to_have, no apply info.
   const old = rowToExtraction({ extract_version: 2, is_job_post: 1, is_job_seeker: 0, roles: JSON.stringify([{ title: "Dev", tech_stack: [] }]), other_titles: "[]", tech_stack: "[]" } as never);
   assert.deepEqual([old.roles[0].nice_to_have, old.apply.details_requested], [[], []]);
@@ -215,7 +214,7 @@ async function call(method: string, p: string, body?: unknown) {
 
 before(async () => {
   resetGatewayState();
-  setProvidersForTest([fakeLlm]);
+  await useFakeModel(fakeLlm);
   ingestPosts([
     { key: "ck:mern-ai-000000000001", author: "HR One", text: "[T:mern-ai] We're hiring a Full Stack Developer (MERN), Noida, 2-5 yrs. Good to have: LLM, RAG. Email jobs@acme.example with subject Application - MERN Developer - <Your Name> - <Experience>. Share current CTC, expected CTC, notice period." },
     { key: "ck:plain-0000000000002", author: "HR Two", text: "[T:plain] We're hiring a Full Stack Developer, Noida, 2-4 yrs. Mail hr@other.example" },
