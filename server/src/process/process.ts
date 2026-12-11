@@ -12,7 +12,7 @@ import { LlmBudgetError, LlmUnavailableError } from "../llm/gateway.js";
 import { extractJob, type Extraction } from "./extract.js";
 import { EXTRACT_VERSION, PER_ROLE_VERSION, rowToExtraction, type JobRow } from "./job-row.js";
 import { prefilter } from "./prefilter.js";
-import { createDraft, DraftError, EMAILABLE, pendingDraftIds, retireDrafts } from "./drafts.js";
+import { createDraft, DraftError, EMAILABLE, pendingDraftIds, retireDrafts } from "../prepare/drafts.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { applyRules } from "./rules.js";
 

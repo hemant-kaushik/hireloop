@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ExtractionSchema, maskContacts, sanitizeExtraction, type Extraction, type Role } from "../src/pipeline/extract.ts";
-import { isJobList } from "../src/pipeline/prefilter.ts";
-import { applyRules } from "../src/pipeline/rules.ts";
+import { ExtractionSchema, maskContacts, sanitizeExtraction, type Extraction, type Role } from "../src/process/extract.ts";
+import { isJobList } from "../src/process/prefilter.ts";
+import { applyRules } from "../src/process/rules.ts";
 import { skillsFromProfile } from "../src/lib/profile.ts";
 import { DUMMY_PREFS, DUMMY_PROFILE } from "./helpers.ts";
 
@@ -248,7 +248,7 @@ test("apply_url is kept only if it is in the post text; seekers are never job po
 });
 
 test("prompt asks for roles and tells the model recruiter lists are job posts", async () => {
-  const { buildExtractPrompt } = await import("../src/pipeline/extract.ts");
+  const { buildExtractPrompt } = await import("../src/process/extract.ts");
   const p = buildExtractPrompt("Looking for a new opportunity? Openings: x@a.example");
   assert.match(p, /"roles"/);
   assert.match(p, /even when they open with a question like "Looking for a new opportunity\?"/);

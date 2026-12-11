@@ -14,11 +14,11 @@ writeProfile(PREFS);
 
 const { createApp } = await import("../src/app.ts");
 const { db } = await import("../src/db/index.ts");
-const { parseSitemap, slugTitle, jobSlug, readNuxtData, parseJapanDevJob, JAPANDEV_SITEMAP } = await import("../src/sources/japandev.ts");
-const { googleCountry } = await import("../src/sources/serpapi.ts");
-const { setFetchForTest } = await import("../src/sources/http.ts");
-const { fetchAll } = await import("../src/sources/index.ts");
-const { cleanSiteJob } = await import("../src/routes/ingest.ts");
+const { parseSitemap, slugTitle, jobSlug, readNuxtData, parseJapanDevJob, JAPANDEV_SITEMAP } = await import("../src/fetch/japandev.ts");
+const { googleCountry } = await import("../src/fetch/serpapi.ts");
+const { setFetchForTest } = await import("../src/fetch/http.ts");
+const { fetchAll } = await import("../src/fetch/index.ts");
+const { cleanSiteJob } = await import("../src/capture/ingest.ts");
 const { validatePreferences } = await import("../src/lib/profile.ts");
 
 const NOW = Date.parse("2026-12-09T03:00:00Z");

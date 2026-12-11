@@ -6,7 +6,7 @@ import { cleanup, writeProfile } from "./helpers.ts";
 
 writeProfile();
 const { createApp } = await import("../src/app.ts");
-const { ingestPosts } = await import("../src/routes/ingest.ts");
+const { ingestPosts } = await import("../src/capture/ingest.ts");
 const { logEvent } = await import("../src/lib/events.ts");
 const { db } = await import("../src/db/index.ts");
 

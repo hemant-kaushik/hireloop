@@ -4,7 +4,7 @@ import {
   checkSettings, isSettingsName, preferencesForm, readSettings, savePreferencesForm, saveSettings, SettingsError,
 } from "../lib/settings-files.js";
 import { activeProviders, llmStatus } from "../llm/gateway.js";
-import { openInbox } from "../replies/inbox.js";
+import { openInbox } from "../send/replies/inbox.js";
 import { sendStatus } from "../send/sender.js";
 
 export const settingsRouter = Router();

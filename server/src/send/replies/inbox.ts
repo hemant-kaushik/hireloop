@@ -4,7 +4,7 @@
 
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
-import { config } from "../config.js";
+import { config } from "../../config.js";
 
 export type InboxMessage = {
   key: string; // Message-ID (dedupe), or a uid-based fallback

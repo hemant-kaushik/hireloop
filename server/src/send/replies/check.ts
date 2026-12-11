@@ -2,9 +2,9 @@
 // Runs only when the owner clicks. No LLM: nothing from the inbox leaves this machine.
 // Every check and every new reply is logged to `events`.
 
-import { config } from "../config.js";
-import { db } from "../db/index.js";
-import { logEvent } from "../lib/events.js";
+import { config } from "../../config.js";
+import { db } from "../../db/index.js";
+import { logEvent } from "../../lib/events.js";
 import { openInbox, type Inbox, type InboxMessage } from "./inbox.js";
 
 const LOOKBACK_MS = 90 * 86_400_000;

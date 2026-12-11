@@ -11,11 +11,11 @@ process.env.GMAIL_APP_PASSWORD = "dummy";
 const { cleanup, writeProfile } = await import("./helpers.ts");
 writeProfile();
 const { createApp } = await import("../src/app.ts");
-const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { classify, snippetOf } = await import("../src/replies/check.ts");
-const { setInboxForTest } = await import("../src/replies/inbox.ts");
+const { ingestPosts } = await import("../src/capture/ingest.ts");
+const { classify, snippetOf } = await import("../src/send/replies/check.ts");
+const { setInboxForTest } = await import("../src/send/replies/inbox.ts");
 const { db } = await import("../src/db/index.ts");
-type InboxMessage = import("../src/replies/inbox.ts").InboxMessage;
+type InboxMessage = import("../src/send/replies/inbox.ts").InboxMessage;
 
 test("classify: bounce / auto-reply / reply, without an LLM", () => {
   const m = (from: string, subject: string, autoSubmitted: string | null = null) => ({ from, subject, autoSubmitted });

@@ -2,9 +2,9 @@
 
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { config } from "../config.js";
-import { db } from "../db/index.js";
-import { logEvent } from "../lib/events.js";
+import { config } from "../../config.js";
+import { db } from "../../db/index.js";
+import { logEvent } from "../../lib/events.js";
 
 export type QueueRow = {
   id: number; post_id: number; role_index: number; state: "waiting_jd" | "queued" | "running" | "done" | "failed";

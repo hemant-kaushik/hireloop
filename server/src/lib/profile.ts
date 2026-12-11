@@ -7,7 +7,7 @@ import { parse as parseYaml, YAMLParseError } from "yaml";
 import { config } from "../config.js";
 import { COUNTRIES, type Country } from "./country.js";
 import type { Currency } from "./salary.js";
-import { RULE_IDS } from "../pipeline/prefilter.js";
+import { RULE_IDS } from "../process/prefilter.js";
 import { checkEmailSettings } from "./email-settings.js";
 
 export type FileState = "ok" | "missing" | "template" | "invalid";

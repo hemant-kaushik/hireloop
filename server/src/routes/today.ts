@@ -3,7 +3,7 @@
 import { Router } from "express";
 import { db } from "../db/index.js";
 import { sendStatus } from "../send/sender.js";
-import { DRAFTABLE_SQL } from "../pipeline/drafts.js";
+import { DRAFTABLE_SQL } from "../prepare/drafts.js";
 import { buildStats } from "../stats.js";
 
 export const todayRouter = Router();

@@ -2,10 +2,10 @@
 // npm run claude:check -w server -- --call  → one tiny real run (uses your Claude plan)
 
 import { z } from "zod";
-import { claudeVersion, runClaude } from "../claude/runner.js";
+import { claudeVersion, runClaude } from "../skills/runner.js";
 import { config } from "../config.js";
-import { chromePath } from "../resume/render.js";
-import { checkResumeSource } from "../resume/source.js";
+import { chromePath } from "../prepare/resume/render.js";
+import { checkResumeSource } from "../prepare/resume/source.js";
 
 const c = config.claude;
 const v = await claudeVersion();

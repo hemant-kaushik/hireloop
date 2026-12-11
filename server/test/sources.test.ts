@@ -19,16 +19,16 @@ const DAY = 86_400_000;
 
 const { createApp } = await import("../src/app.ts");
 const { db } = await import("../src/db/index.ts");
-const { parseGreenhouse, parseLever, parseAshby, ageLabel } = await import("../src/sources/boards.ts");
-const { parseSerpapi, googleAge, splitQuery, stripTracking } = await import("../src/sources/serpapi.ts");
-const { htmlToText } = await import("../src/sources/html.ts");
-const { setFetchForTest } = await import("../src/sources/http.ts");
-const { fetchAll, titleFits, dailyDue, serpapiUsedThisMonth } = await import("../src/sources/index.ts");
-const { prefilter } = await import("../src/pipeline/prefilter.ts");
+const { parseGreenhouse, parseLever, parseAshby, ageLabel } = await import("../src/fetch/boards.ts");
+const { parseSerpapi, googleAge, splitQuery, stripTracking } = await import("../src/fetch/serpapi.ts");
+const { htmlToText } = await import("../src/fetch/html.ts");
+const { setFetchForTest } = await import("../src/fetch/http.ts");
+const { fetchAll, titleFits, dailyDue, serpapiUsedThisMonth } = await import("../src/fetch/index.ts");
+const { prefilter } = await import("../src/process/prefilter.ts");
 const { validatePreferences } = await import("../src/lib/profile.ts");
-const { startProcessing, runState } = await import("../src/pipeline/process.ts");
+const { startProcessing, runState } = await import("../src/process/process.ts");
 const { setProvidersForTest } = await import("../src/llm/gateway.ts");
-const { SYSTEM_PROMPT } = await import("../src/pipeline/extract-prompt.ts");
+const { SYSTEM_PROMPT } = await import("../src/process/extract-prompt.ts");
 type Provider = import("../src/llm/providers.ts").Provider;
 
 // ---------- recorded-style API answers (shapes from each API's docs) ----------

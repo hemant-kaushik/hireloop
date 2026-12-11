@@ -4,7 +4,7 @@
 
 import { config } from "../config.js";
 import { ALL_PROVIDERS } from "../llm/providers.js";
-import { buildExtractPrompt, ExtractionSchema, SYSTEM_PROMPT } from "../pipeline/extract-prompt.js";
+import { buildExtractPrompt, ExtractionSchema, SYSTEM_PROMPT } from "../process/extract-prompt.js";
 
 const doCall = process.argv.includes("--call");
 

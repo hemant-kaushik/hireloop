@@ -1,9 +1,9 @@
 import { createApp } from "./app.js";
 import { config } from "./config.js";
-import { startPreparer } from "./pipeline/prepare.js";
-import { backfillCountries, movePhoneLeads } from "./pipeline/process.js";
+import { startPreparer } from "./prepare/prepare.js";
+import { backfillCountries, movePhoneLeads } from "./process/process.js";
 import { startSender } from "./send/sender.js";
-import { startDailyFetch } from "./sources/index.js";
+import { startDailyFetch } from "./fetch/index.js";
 
 createApp().listen(config.port, "127.0.0.1", () => {
   console.log(`[api] HireLoop API on http://localhost:${config.port}`);

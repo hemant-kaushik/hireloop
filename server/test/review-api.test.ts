@@ -9,8 +9,8 @@ import { DUMMY_PREFS, DUMMY_PROFILE, cleanup, writeProfile } from "./helpers.ts"
 
 writeProfile();
 const { createApp } = await import("../src/app.ts");
-const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { startProcessing, runState } = await import("../src/pipeline/process.ts");
+const { ingestPosts } = await import("../src/capture/ingest.ts");
+const { startProcessing, runState } = await import("../src/process/process.ts");
 const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
 const { buildReport, formatReport } = await import("../src/scripts/replay.ts");
 const { skillsFromProfile } = await import("../src/lib/profile.ts");

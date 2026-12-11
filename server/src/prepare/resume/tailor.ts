@@ -3,8 +3,8 @@
 // model. checkClaims() flags anything in the model's text that resume.yaml doesn't contain.
 
 import { z } from "zod";
-import { hasTerm } from "../lib/match.js";
-import { maskContacts } from "../pipeline/extract-prompt.js";
+import { hasTerm } from "../../lib/match.js";
+import { maskContacts } from "../../process/extract-prompt.js";
 import { sectionsOf, variantBullets, type ResumeSource, type ResumeVariant } from "./source.js";
 
 const line = (max: number) => z.string().transform((s) => s.replace(/\*\*/g, "").replace(/\s+/g, " ").trim().slice(0, max));

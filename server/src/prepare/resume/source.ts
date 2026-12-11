@@ -5,8 +5,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { z } from "zod";
-import { config } from "../config.js";
-import type { FileStatus } from "../lib/profile.js";
+import { config } from "../../config.js";
+import type { FileStatus } from "../../lib/profile.js";
 
 const text = z.union([z.string(), z.number()]).transform((v) => String(v).trim()).pipe(z.string().min(1));
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/, "ids use letters, numbers, - and _");

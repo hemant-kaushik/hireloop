@@ -16,9 +16,9 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { countryOf } from "../lib/country.js";
 import { loadProfile, prefsFor, skillsFromProfile, type Preferences } from "../lib/profile.js";
-import { PER_ROLE_VERSION, rowToExtraction, type JobRow } from "../pipeline/job-row.js";
-import { prefilter } from "../pipeline/prefilter.js";
-import { applyRules } from "../pipeline/rules.js";
+import { PER_ROLE_VERSION, rowToExtraction, type JobRow } from "../process/job-row.js";
+import { prefilter } from "../process/prefilter.js";
+import { applyRules } from "../process/rules.js";
 import { reasonCategory } from "../lib/reasons.js";
 
 const FUNNEL = ["duplicate", "blocked", "rejected_prefilter", "new", "error", "not_job", "filtered_out", "no_email", "phone", "contract", "matched"] as const;

@@ -8,7 +8,7 @@ import { isMap, isNode, parse as parseYaml, parseDocument, Scalar, type Node, ty
 import { config } from "../config.js";
 import { emailContentStatus } from "./email-settings.js";
 import { logEvent } from "./events.js";
-import { resumeContentStatus } from "../resume/source.js";
+import { resumeContentStatus } from "../prepare/resume/source.js";
 import { preferencesContentStatus, profileContentStatus, type FileStatus, type Preferences } from "./profile.js";
 
 export const SETTINGS_FILES = {

@@ -9,10 +9,10 @@ import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
 import { contactFromProfile, loadProfile, type Preferences } from "../lib/profile.js";
-import { followupStop, getDraft, recontactReason, type DraftRow } from "../pipeline/drafts.js";
-import { createDueFollowups } from "../pipeline/followups.js";
-import { attachmentsOnDisk, resumeFile } from "../resume/store.js";
-import { scanOne } from "../replies/check.js";
+import { followupStop, getDraft, recontactReason, type DraftRow } from "../prepare/drafts.js";
+import { createDueFollowups } from "./followups.js";
+import { attachmentsOnDisk, resumeFile } from "../prepare/resume/store.js";
+import { scanOne } from "./replies/check.js";
 import { classify, gmailConfigured, transport } from "./mailer.js";
 import { isOpen, label, nextOpen, startOfDay, type SendWindow } from "./window.js";
 

@@ -47,15 +47,15 @@ followup:
 );
 
 const { createApp } = await import("../src/app.ts");
-const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { addWorkingDays, createDueFollowups } = await import("../src/pipeline/followups.ts");
-const { retireDrafts } = await import("../src/pipeline/drafts.ts");
+const { ingestPosts } = await import("../src/capture/ingest.ts");
+const { addWorkingDays, createDueFollowups } = await import("../src/send/followups.ts");
+const { retireDrafts } = await import("../src/prepare/drafts.ts");
 const { setTransportForTest } = await import("../src/send/mailer.ts");
-const { setInboxForTest } = await import("../src/replies/inbox.ts");
+const { setInboxForTest } = await import("../src/send/replies/inbox.ts");
 const { tick, resetSenderForTest } = await import("../src/send/sender.ts");
 const { db } = await import("../src/db/index.ts");
 type OutMail = import("../src/send/mailer.ts").OutMail;
-type InboxMessage = import("../src/replies/inbox.ts").InboxMessage;
+type InboxMessage = import("../src/send/replies/inbox.ts").InboxMessage;
 
 const DAY = 86_400_000;
 const WIN = { days: ["mon", "tue", "wed", "thu", "fri"], hours: ["09:30", "18:30"] as [string, string], timezone: "Asia/Kolkata" };

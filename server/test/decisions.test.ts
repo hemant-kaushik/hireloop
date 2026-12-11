@@ -32,16 +32,16 @@ writeFileSync(path.join(profileDir, "profile.md"), PROFILE);
 writeFileSync(path.join(profileDir, "email.yaml"), EMAIL_YAML);
 
 const { createApp } = await import("../src/app.ts");
-const { ingestPosts } = await import("../src/routes/ingest.ts");
-const { startProcessing, runState } = await import("../src/pipeline/process.ts");
+const { ingestPosts } = await import("../src/capture/ingest.ts");
+const { startProcessing, runState } = await import("../src/process/process.ts");
 const { setProvidersForTest, resetGatewayState } = await import("../src/llm/gateway.ts");
-const { DRAFT_SYSTEM_PROMPT } = await import("../src/pipeline/draft-prompt.ts");
-const { SYSTEM_PROMPT } = await import("../src/pipeline/extract-prompt.ts");
-const { applyRules } = await import("../src/pipeline/rules.ts");
+const { DRAFT_SYSTEM_PROMPT } = await import("../src/prepare/draft-prompt.ts");
+const { SYSTEM_PROMPT } = await import("../src/process/extract-prompt.ts");
+const { applyRules } = await import("../src/process/rules.ts");
 const { validatePreferences } = await import("../src/lib/profile.ts");
 const { db } = await import("../src/db/index.ts");
 type Provider = import("../src/llm/providers.ts").Provider;
-type Role = import("../src/pipeline/extract-prompt.ts").Role;
+type Role = import("../src/process/extract-prompt.ts").Role;
 
 // ---------- rules ----------
 

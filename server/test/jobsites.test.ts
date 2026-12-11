@@ -11,10 +11,10 @@ writeProfile({ ...DUMMY_PREFS, roles: ["node", "backend", "full stack"], locatio
 
 const { createApp } = await import("../src/app.ts");
 const { db } = await import("../src/db/index.ts");
-const { cleanSiteJob } = await import("../src/routes/ingest.ts");
-const { startProcessing, runState } = await import("../src/pipeline/process.ts");
+const { cleanSiteJob } = await import("../src/capture/ingest.ts");
+const { startProcessing, runState } = await import("../src/process/process.ts");
 const { setProvidersForTest } = await import("../src/llm/gateway.ts");
-const { SYSTEM_PROMPT } = await import("../src/pipeline/extract-prompt.ts");
+const { SYSTEM_PROMPT } = await import("../src/process/extract-prompt.ts");
 type Provider = import("../src/llm/providers.ts").Provider;
 
 let llmCalls = 0;

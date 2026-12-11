@@ -6,9 +6,9 @@ import { db } from "../db/index.js";
 import { loadEmailSettings, type Placeholder } from "../lib/email-settings.js";
 import { logEvent } from "../lib/events.js";
 import { contactFromProfile, loadProfile } from "../lib/profile.js";
-import { dayKey, type SendWindow } from "../send/window.js";
-import { RESUME_ATTACHED, renderTemplate, signatureFor, type DraftRow } from "./drafts.js";
-import { rowToExtraction, type JobRow } from "./job-row.js";
+import { dayKey, type SendWindow } from "./window.js";
+import { RESUME_ATTACHED, renderTemplate, signatureFor, type DraftRow } from "../prepare/drafts.js";
+import { rowToExtraction, type JobRow } from "../process/job-row.js";
 
 const DAY = 86_400_000;
 
