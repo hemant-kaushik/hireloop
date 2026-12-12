@@ -1,7 +1,7 @@
 // 032: GET JSON with a timeout and an honest User-Agent. Tests replace fetch with setFetchForTest (no network).
 
 export class SourceError extends Error {
-  constructor(readonly status: number | null, message: string) {
+  constructor(readonly status: number | null, message: string, readonly timedOut = false) {
     super(message);
   }
 }
@@ -19,13 +19,14 @@ const TIMEOUT_MS = 20_000;
 /** The URL without secrets (api_key=…), for messages and logs. */
 export const safeUrl = (url: string): string => url.replace(/([?&]api_key=)[^&]+/i, "$1***");
 
-async function get(url: string, accept: string): Promise<{ res: Response; body: string }> {
+async function get(url: string, accept: string, timeoutMs = TIMEOUT_MS): Promise<{ res: Response; body: string }> {
   let res: Response;
   try {
-    res = await (fetchImpl ?? fetch)(url, { headers: { Accept: accept, "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    res = await (fetchImpl ?? fetch)(url, { headers: { Accept: accept, "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
-    const msg = err instanceof Error ? (err.name === "TimeoutError" ? `no answer in ${TIMEOUT_MS / 1000} s` : err.message) : String(err);
-    throw new SourceError(null, `${safeUrl(url)}: ${msg}`);
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    const msg = timedOut ? `no answer in ${Math.round(timeoutMs / 1000)} s` : err instanceof Error ? err.message : String(err);
+    throw new SourceError(null, `${safeUrl(url)}: ${msg}`, timedOut);
   }
   return { res, body: await res.text() };
 }
@@ -37,8 +38,9 @@ export async function getText(url: string): Promise<string> {
   return body;
 }
 
-export async function getJSON(url: string): Promise<unknown> {
-  const { res, body } = await get(url, "application/json");
+/** `timeoutMs`: 047 fix, SerpApi gets longer than the 20 s the job boards get. */
+export async function getJSON(url: string, timeoutMs?: number): Promise<unknown> {
+  const { res, body } = await get(url, "application/json", timeoutMs);
   let json: unknown = null;
   try {
     json = body ? JSON.parse(body) : null;

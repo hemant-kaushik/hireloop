@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { CompanyFinder } from "./CompanyFinder";
 import type { HealthState } from "../lib/useHealth";
 import { HealthCard } from "./HealthCard";
 import { PreferencesForm } from "./PreferencesForm";
@@ -17,6 +18,7 @@ export function SettingsPage({ health }: { health: HealthState }) {
   const profile = online ? (health.health.profile ?? null) : null;
   const sendOk = online && !!health.health.send?.configured && !!health.health.send.fromOk;
   const emailOk = online && health.health.profile.files.email?.state === "ok";
+  const [sourcesRev, setSourcesRev] = useState(0); // 047: reload the Sources editor after Add to watchlist
   const [open, setOpen] = useState<Section | null>(() => (localStorage.getItem(KEY) as Section | null) ?? (profile && !profile.ready ? "profile" : null));
   const toggle = (s: Section) => {
     const next = open === s ? null : s;
@@ -48,8 +50,13 @@ export function SettingsPage({ health }: { health: HealthState }) {
     {
       id: "sources",
       title: "Sources",
-      sub: "Job boards, Google Jobs searches, and the daily fetch time.",
-      body: online ? <SourcesCard /> : null,
+      sub: "Job boards, Google Jobs searches, the daily fetch time, and Find companies.",
+      body: online ? (
+        <>
+          <CompanyFinder onAdded={() => setSourcesRev((n) => n + 1)} />
+          <SourcesCard key={sourcesRev} />
+        </>
+      ) : null,
     },
     {
       id: "email",

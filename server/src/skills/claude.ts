@@ -1,4 +1,4 @@
-// 045: the one way the app asks Claude (drafts, Apply-manually notes, tailored resumes). Your Claude Code login,
+// 045: the one way the app asks Claude (drafts, Apply-manually notes, tailored resumes; 047: find-companies). Your Claude Code login,
 // one shared concurrency limit, one daily limit for every run, a 1-hour pause after a usage-limit or login error,
 // and every run logged to `events` as `claude_run`. No fallback: when Claude can't run, the work waits.
 
@@ -6,7 +6,7 @@ import type { z } from "zod";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { logEvent } from "../lib/events.js";
-import { ClaudeError, runClaude } from "./runner.js";
+import { ClaudeError, runClaude, type ClaudeTool } from "./runner.js";
 
 /** Claude can't run now (off, not installed, paused, daily limit). The caller leaves the work waiting. */
 export class ClaudeUnavailableError extends Error {
@@ -18,7 +18,7 @@ export class ClaudeUnavailableError extends Error {
 /** One run failed (bad reply, timeout, crash): reported like any failure; the next run may work. */
 export class ClaudeRunError extends Error {}
 
-export type ClaudeJob = "draft" | "note" | "resume";
+export type ClaudeJob = "draft" | "note" | "resume" | "companies"; // 047: companies = find-companies
 
 const PAUSE_MS = 60 * 60_000;
 let pausedUntil = 0;
@@ -67,7 +67,15 @@ function release(): void {
  * One Claude run. Throws ClaudeUnavailableError when Claude can't run (the work should wait), or an Error for a
  * failed run (bad reply, timeout…), which the caller reports like any failure.
  */
-export async function askClaude<S extends z.ZodTypeAny>(input: { job: ClaudeJob; postId: number | null; system: string; prompt: string; schema: S }): Promise<{ data: z.infer<S>; provider: string; model: string }> {
+export async function askClaude<S extends z.ZodTypeAny>(input: {
+  job: ClaudeJob;
+  postId: number | null;
+  system: string;
+  prompt: string;
+  schema: S;
+  tools?: readonly ClaudeTool[]; // 047: only find-companies passes any
+  timeoutMs?: number;
+}): Promise<{ data: z.infer<S>; provider: string; model: string }> {
   const blocked = claudeBlocker();
   if (blocked) throw blocked;
   await acquire();
@@ -77,7 +85,7 @@ export async function askClaude<S extends z.ZodTypeAny>(input: { job: ClaudeJob;
     const t0 = Date.now();
     const seconds = () => Math.round((Date.now() - t0) / 1000);
     try {
-      const r = await runClaude({ system: input.system, prompt: input.prompt, schema: input.schema });
+      const r = await runClaude({ system: input.system, prompt: input.prompt, schema: input.schema, tools: input.tools, timeoutMs: input.timeoutMs });
       logEvent(input.postId, "claude_run", { job: input.job, seconds: seconds(), ok: true, model: r.model });
       lastError = null;
       return { data: r.data, provider: "claude", model: r.model };

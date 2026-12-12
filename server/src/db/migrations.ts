@@ -325,4 +325,26 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE posts ADD COLUMN country TEXT;
   CREATE INDEX idx_posts_country ON posts(country);
   `,
+
+  // v16 — 047: job boards find-companies suggested, after the server checked them. One row per board, ever:
+  // added or dismissed boards are never suggested again.
+  `
+  CREATE TABLE company_suggestions (
+    id            INTEGER PRIMARY KEY,
+    board         TEXT NOT NULL,                       -- greenhouse | lever | ashby
+    slug          TEXT NOT NULL,                       -- lower case
+    company       TEXT NOT NULL,
+    country       TEXT,                                -- india | japan
+    why           TEXT,
+    url           TEXT,                                -- the board page Claude saw
+    jobs_total    INTEGER NOT NULL DEFAULT 0,
+    jobs_fit      INTEGER NOT NULL DEFAULT 0,          -- titles that fit your roles
+    sample_titles TEXT NOT NULL DEFAULT '[]',          -- JSON, up to 3
+    status        TEXT NOT NULL DEFAULT 'suggested',   -- suggested | added | dismissed
+    run_id        TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    decided_at    INTEGER,
+    UNIQUE (board, slug)
+  );
+  `,
 ];

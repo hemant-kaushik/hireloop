@@ -5,7 +5,7 @@
 import { sha256 } from "../lib/text.js";
 import { jobText } from "./boards.js";
 import { htmlToText } from "./html.js";
-import { getJSON } from "./http.js";
+import { getJSON, SourceError } from "./http.js";
 import type { SourceJob } from "./types.js";
 
 type Obj = Record<string, unknown>;
@@ -82,14 +82,38 @@ export function parseSerpapi(query: string, json: unknown): SourceJob[] {
 const JAPAN_PLACE = /\b(japan|tokyo|osaka|kyoto|yokohama|nagoya|fukuoka|sapporo|kobe|sendai)\b/i;
 export const googleCountry = (location: string | null): string | null => (location && JAPAN_PLACE.test(location) ? "jp" : null);
 
-export async function fetchSerpapi(query: string, apiKey: string): Promise<SourceJob[]> {
+/** A failed search, with how many searches it used (they may count toward the SerpApi plan). */
+export class SerpapiError extends Error {
+  constructor(message: string, readonly calls: number) {
+    super(message);
+  }
+}
+
+/**
+ * One Google Jobs search. A new (uncached) search often takes SerpApi 20–40 s, so it gets SERPAPI_TIMEOUT_MS
+ * (60 s), and a timeout is retried once: SerpApi usually finishes the first one meanwhile and answers the retry
+ * from its cache. `calls` counts both tries toward the monthly cap, to stay on the safe side.
+ */
+export async function fetchSerpapi(query: string, apiKey: string, timeoutMs = 60_000): Promise<{ jobs: SourceJob[]; calls: number }> {
   const { q, location } = splitQuery(query);
   const params = new URLSearchParams({ engine: "google_jobs", q, hl: "en", api_key: apiKey });
   if (location) params.set("location", location);
   const gl = googleCountry(location);
   if (gl) params.set("gl", gl);
-  const json = await getJSON(`https://serpapi.com/search.json?${params}`);
+  const url = `https://serpapi.com/search.json?${params}`;
+  let calls = 0;
+  let json: unknown;
+  for (;;) {
+    calls++;
+    try {
+      json = await getJSON(url, timeoutMs);
+      break;
+    } catch (err) {
+      if (err instanceof SourceError && err.timedOut && calls < 2) continue;
+      throw new SerpapiError(`${err instanceof Error ? err.message : String(err)}${calls > 1 ? " (tried twice)" : ""}`, calls);
+    }
+  }
   const err = str(obj(json).error);
-  if (err && !/hasn't returned any results/i.test(err)) throw new Error(`SerpApi: ${err}`);
-  return parseSerpapi(query, json);
+  if (err && !/hasn't returned any results/i.test(err)) throw new SerpapiError(`SerpApi: ${err}`, calls);
+  return { jobs: parseSerpapi(query, json), calls };
 }

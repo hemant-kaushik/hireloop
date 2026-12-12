@@ -32,6 +32,7 @@ On first run, the UI opens a **setup wizard**: LLM keys → profile → preferen
 ## Job boards and Google Jobs (032)
 - **Settings → Sources**: company job boards as `board:slug` (Greenhouse, Lever, Ashby; public APIs, no key), and optional Google Jobs searches (needs `SERPAPI_KEY` in `server/.env`; free plan 250 searches a month, capped by `SERPAPI_MONTHLY_CAP`, default 200).
 - **Inbox → Fetch jobs now** (or a daily `sources.fetch_at`) reads them all; nothing is sent to an LLM until you press **Process**. A job's title must match one of your `roles` (or `sources.title_keywords`) to be kept.
+- **Find companies** (047, Settings → Sources): one Claude run with **web search only** (no other tools) looks for companies that hire your roles in your countries and have a Greenhouse, Lever or Ashby board. HireLoop calls each board's public API itself before showing it ("N open · M fit your roles"). **Add to watchlist** writes `board:slug` into `sources.watchlist`; **Dismiss** hides it for good. It runs only when you press it and counts toward `CLAUDE_DAILY_RUNS`; `CLAUDE_FIND_TIMEOUT_MS` (default 600000) caps its time. Only your roles, places, title keywords and the Skills list of profile.md go into its prompt.
 - Jobs are filtered like posts. The same job found in two sources is stored once, with links to both. Most have no HR email, so they land in **Apply manually** with the apply link.
 
 ## Naukri, Indeed, Wellfound, Instahyre, TokyoDev (033, 040)
@@ -201,6 +202,9 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/sources/status` | 032: job sources, last fetch per board / search, SerpApi usage; `mine` = the `sources:` block |
 | `POST /api/sources/fetch` | 032: fetch every job board and Google Jobs search now (background) |
 | `PUT /api/sources/settings` | 032: `{ sources: { watchlist, serpapi_queries, title_keywords, fetch_at } }` into preferences.yaml |
+| `GET /api/sources/companies` | 047: find-companies suggestions waiting for you, run state, last run summary |
+| `POST /api/sources/companies/find` | 047: one Claude run (WebSearch + WebFetch); 409 while running, 503 when Claude can't run |
+| `POST /api/sources/companies/:id` | 047: `{ action: "add" \| "dismiss" }`; add appends `board:slug` to `sources.watchlist` |
 | `POST /api/ingest/jobs` | 033: `{ jobs: [...] }` from the extension's job-site capture (max 100); checked per site |
 | `GET /api/posts/:id` | One post with its extracted job (roles included), flag and event log |
 | `POST /api/posts/:id/reextract` | Pre-filter → LLM → rules on one post (1 LLM call) |

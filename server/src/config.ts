@@ -36,6 +36,7 @@ export const config = {
   sources: {
     serpapiKey: (process.env.SERPAPI_KEY ?? "").trim(),
     serpapiMonthlyCap: num("SERPAPI_MONTHLY_CAP", 200),
+    serpapiTimeoutMs: num("SERPAPI_TIMEOUT_MS", 60_000), // a new Google Jobs search can take SerpApi 20–40 s
   },
   /** 040: Japan Dev job pages downloaded per fetch (only new jobs), and the average wait before each one in ms
    *  (±1 s at random; tests set 0). Read on each use (tests change it). */
@@ -52,6 +53,7 @@ export const config = {
       concurrency: Math.min(num("CLAUDE_CONCURRENCY", 1), 4),
       dailyRuns: num("CLAUDE_DAILY_RUNS", num("CLAUDE_DAILY_JOBS", 60)), // 045: drafts, notes and resumes together (CLAUDE_DAILY_JOBS = old name)
       timeoutMs: num("CLAUDE_TIMEOUT_MS", 180_000),
+      findTimeoutMs: num("CLAUDE_FIND_TIMEOUT_MS", 600_000), // 047: find-companies searches the web, so it gets longer
     };
   },
   /** 039: tailored resume PDFs, next to the database. */

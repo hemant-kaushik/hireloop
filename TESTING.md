@@ -175,7 +175,7 @@ For each of Naukri, Indeed, Wellfound, Instahyre:
 - [ ] The popup has no "Read full JD" switch.
 
 ### C4. Job boards and Google Jobs
-- [ ] **Fetch jobs now** → Settings → Sources shows the last fetch per source. Earlier runs had 3 SerpApi "no answer in 20 s" errors: see whether they repeat.
+- [ ] **Fetch jobs now** → Settings → Sources shows the last fetch per source. SerpApi searches now wait up to 60 s (`SERPAPI_TIMEOUT_MS`) and a timed-out one is retried once, so "no answer in 20 s" shouldn't come back; a search that still fails says "(tried twice)".
 - [ ] Next day after 10:10 with the server running → a scheduled fetch happened.
 
 ### C6. Gmail, replies, follow-ups
@@ -238,3 +238,11 @@ Stop the sandbox (Ctrl+C). Remove it with `rm -rf data/sandbox` when you're done
 - [ ] Approve an Apply-yourself job and a phone-only job → Ready → To review → **Apply yourself / Call**. Mark applied / **Mark called** → they move to Sent → Applied / called yourself. Undo puts them back.
 - [ ] Settings: five sections, one open at a time (remembered after reload); each editor still saves.
 - [ ] Overview: Today / Stats / Guide switch; Esc, × or a click outside closes it; a link inside goes to its screen and closes it.
+
+## 047 — Find companies
+- [ ] Settings → Sources → **Find companies**: the button says Searching…, and you can leave the page. A few minutes later, suggestions appear, each with board, country, why, "N fit your roles · M open", sample titles and Open board ↗.
+- [ ] Open a board: it is real and lists jobs. **Add to watchlist** → the Sources editor below shows `board:slug`; **Fetch jobs now** brings in its jobs.
+- [ ] **Dismiss** one, then Find again: added and dismissed boards don't come back.
+- [ ] Ready → drafts still work afterwards (Claude was free again); `claude_run` events with `job: companies` in the events table.
+- [ ] With `CLAUDE_ENABLED=false` the button is disabled and says why.
+
