@@ -451,3 +451,23 @@ export const sourcesApi = {
   fetch: () => postJSON<{ ok: boolean; started: boolean; targets: number }>("/api/sources/fetch"),
   save: (sources: SourcesSettings) => sendJSON<{ ok: boolean; check: FileStatus }>("PUT", "/api/sources/settings", { sources }),
 };
+
+// ---------- find-companies (047) ----------
+
+export type CompanySuggestion = {
+  id: number; board: "greenhouse" | "lever" | "ashby"; slug: string; company: string; country: "india" | "japan" | null; why: string | null; url: string | null;
+  jobs_total: number; jobs_fit: number; sample_titles: string[]; created_at: number;
+};
+export type CompaniesState = {
+  ok: boolean;
+  running: { at: number } | null;
+  last: { id: string; at: number; done: boolean; candidates: number; kept: number; dropped: { board: string; slug: string; why: string }[]; error: string | null } | null;
+  counts: Record<string, number>;
+  blocker: string | null;
+  suggestions: CompanySuggestion[];
+};
+export const companiesApi = {
+  get: () => getJSON<CompaniesState>("/api/sources/companies"),
+  find: () => postJSON<{ ok: boolean; started: boolean }>("/api/sources/companies/find"),
+  decide: (id: number, action: "add" | "dismiss") => postJSON<{ ok: boolean; status: string; entry?: string }>(`/api/sources/companies/${id}`, { action }),
+};

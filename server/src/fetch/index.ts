@@ -11,7 +11,7 @@ import { loadPreferences, WATCH_RE, type Preferences } from "../lib/profile.js";
 import { ingestJobs } from "../capture/ingest.js";
 import { FETCH_BOARD } from "./boards.js";
 import { fetchJapanDev } from "./japandev.js";
-import { fetchSerpapi } from "./serpapi.js";
+import { fetchSerpapi, SerpapiError } from "./serpapi.js";
 import type { BoardSource, SourceJob } from "./types.js";
 
 export type Target = { source: BoardSource | "serpapi" | "japandev"; target: string };
@@ -87,7 +87,7 @@ async function fetchTarget(t: Target, keywords: string[]): Promise<{ jobs: Sourc
   }
   if (t.source !== "serpapi") return { jobs: (await FETCH_BOARD[t.source](t.target)).jobs, calls: 0 };
   if (!config.sources.serpapiKey) throw new Error("SERPAPI_KEY isn't set in server/.env, so Google Jobs searches are skipped");
-  return { jobs: await fetchSerpapi(t.target, config.sources.serpapiKey), calls: 1 };
+  return fetchSerpapi(t.target, config.sources.serpapiKey, config.sources.serpapiTimeoutMs);
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>): Promise<void> {
@@ -125,7 +125,7 @@ export async function fetchAll(trigger: "manual" | "daily" = "manual", now = Dat
         r.new_jobs = res.inserted;
         logEvent(null, "source_fetch_done", { run: state.run, trigger, source: t.source, target: t.target, found: r.found, kept: r.kept, new: res.inserted, also_seen: res.duplicates, ...(note ? { note } : {}) });
       } catch (err) {
-        if (t.source === "serpapi" && !/monthly cap|isn't set/.test(String(err))) r.calls = 1; // a failed search may still count
+        if (t.source === "serpapi" && !/monthly cap|isn't set/.test(String(err))) r.calls = err instanceof SerpapiError ? err.calls : 1; // a failed search may still count
         r.error = (err instanceof Error ? err.message : String(err)).slice(0, 500);
         logEvent(null, "source_fetch_done", { run: state.run, trigger, source: t.source, target: t.target, error: r.error });
       }

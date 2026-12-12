@@ -146,7 +146,7 @@ statuses don't change (no migration of old rows needed).
 | 044 | Extension: remove the auto search runner | ✅ built |
 | 045 | Skill files + `screen-jobs` (Gemini, batched), `tailor-resume`, `draft-email` (Claude); Ollama and the Gemini draft/resume paths removed | ✅ built |
 | 046 | UI: Inbox / Ready / Settings + side drawer, one PR (owner, 2026-12-11: UI before find-companies; processing stays manual; Posts and Drafts pages removed) | ✅ built |
-| 047 | `find-companies` skill + suggestions in Settings → Sources | next |
+| 047 | `find-companies` skill + suggestions in Settings → Sources | ✅ built |
 
 (Swapped on 2026-12-11: the UI went first.) Later phases (Japanese resume, referrals, `reply-help`, `skill-gaps`)
 are 048+.
