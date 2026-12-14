@@ -136,6 +136,13 @@ Each accepted job gets a one-page resume tailored to it, and that PDF is attache
   Claude gets no tools.
 - Limits: `CLAUDE_CONCURRENCY` (1), `CLAUDE_DAILY_RUNS` (40, drafts + notes + resumes together; `CLAUDE_DAILY_JOBS` is the old name). PDFs: `data/resumes/`. Needs Chrome or Chromium.
 
+### Japanese resume: 履歴書 + 職務経歴書 (048)
+For Japan jobs. `profile/resume_ja.yaml` (template `profile/resume_ja.example.yaml`, gitignored) holds everything in
+Japanese, and `profile/photo.jpg` is the 3 × 4 cm photo. Settings → Profile → **Japanese resume** shows the file's state,
+lists **unfinished** fields (any 【…】, 要記入, 要確認 or 作成メモ, marked red in the preview) and opens **Preview 履歴書 /
+職務経歴書**. The date, your age (満N歳) and `{{experience}}` (約N年Nか月 since `career_start`) are computed when printed.
+Set `checked: true` once both previews look right. Per-job tailoring and attaching them to Japan emails come in 049.
+
 ### Claude skills (045)
 The model instructions are skill files in `.claude/skills/`: `screen-jobs` (sent to Gemini / Groq), `draft-email` (+ `note.md`) and `tailor-resume` (sent to Claude with your Claude Code login, `claude -p`, no tools). Edit a file and restart the server to change a prompt; you can also run them by hand in Claude Code.
 **No fallback for Claude:** when it's off, not installed, out of usage (paused 1 h) or past `CLAUDE_DAILY_RUNS`, a Draft click says why (HTTP 503), the Process run stops its drafting step with the reason, and resumes stay queued. Everything continues once Claude is back.
@@ -225,6 +232,7 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `POST /api/replies/check` · `GET /api/replies/status` | Check Gmail for replies to sent emails (read-only) / the last check's result |
 | `GET /api/stats` | `?days=7\|30\|90\|0`: funnel, tiles, per-day series, per-resume rows, drop reasons, LLM usage |
 | `GET /api/resumes/status` · `/preview/:variant` | 038/039: resume.yaml, Claude and queue status; a variant's PDF |
+| `GET /api/resumes/ja/status` · `/ja/preview/rirekisho\|shokumu` | 048: resume_ja.yaml state (unfinished fields, photo); the 履歴書 / 職務経歴書 PDF |
 | `GET/PUT /api/resumes/:post/:role` · `POST …/tailor` `/base` `/accept` · `GET …/pdf` | Tailored resume of one role: view / edit, queue it, use the base one, accept warnings, the PDF |
 | `POST /api/drafts/attach-all` · `GET /api/drafts/:id/attachment` | Switch linking drafts to a tailored PDF / the PDF frozen with an email |
 | `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email` / `resume`: read (or the example), save (checked, backed up), check without saving |

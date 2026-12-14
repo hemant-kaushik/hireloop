@@ -246,3 +246,11 @@ Stop the sandbox (Ctrl+C). Remove it with `rm -rf data/sandbox` when you're done
 - [ ] Ready → drafts still work afterwards (Claude was free again); `claude_run` events with `job: companies` in the events table.
 - [ ] With `CLAUDE_ENABLED=false` the button is disabled and says why.
 
+
+## 048 — Japanese resume (履歴書 + 職務経歴書)
+- [ ] Settings → Profile → **Japanese resume (Japan jobs)**: "● not ready", the list of unfinished fields (by project name), photo found.
+- [ ] **Preview 履歴書**: today's date (…現在), photo top right, age 満N歳, 学歴 / 職歴 rows ending with 以上, 免許・資格 table on one page, 志望動機・自己PR, 本人希望記入欄. Compare with your reference PDF.
+- [ ] **Preview 職務経歴書**: 職務要約 with 約N年Nか月, the company table, each project with 期間 / 体制 / 役割, 【担当業務】【実績】【技術】, skills table, 資格・語学・活動, 自己PR. 【要記入】 and 要確認 are red.
+- [ ] Fill in or delete one 【要記入】 in the editor below → Save → it leaves the list.
+- [ ] Break the YAML (e.g. `birth_date: 6/1/2005`) → Save is refused with the reason.
+- [ ] Rename `profile/photo.jpg` → the card warns and the 履歴書 shows 写真なし in red.

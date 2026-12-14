@@ -1,0 +1,75 @@
+# Copy to profile/resume_ja.yaml (gitignored). The Japanese 履歴書 and 職務経歴書 are printed ONLY from this file (048).
+# Write only true facts, in Japanese. Text with 【…】, 要記入, 要確認 or 作成メモ counts as unfinished: it's marked red in the
+# preview and the documents aren't used until you fill it in or delete it. Open both previews in Settings → Profile,
+# then set `checked: true`.
+# Computed when printed: the date (…現在), your age (満N歳) and {{experience}} (約N年Nか月 since career_start).
+# Name, birth date, address, phone, email and photo never go to Claude.
+checked: false
+
+name: 山田 太郎
+name_latin: Taro Yamada          # optional, printed in brackets after the name
+furigana: やまだ たろう
+birth_date: 2000-01-31
+address: 123 Example Road, Example City, India（PIN：000000）
+phone: "+91-0000000000"
+email: you@example.com
+linkedin: linkedin.com/in/your-handle   # optional
+photo: photo.jpg                  # 3 × 4 cm ID photo in profile/ (optional; delete the line for none)
+career_start: 2024-07             # first month of work, for {{experience}}
+
+# 学歴・職歴: year / month / text. "以上" is added at the end.
+education:
+  - { year: 2018, month: 4, text: Example High School（インド・都市名）入学 }
+  - { year: 2020, month: 3, text: Example High School 卒業 }
+  - { year: 2020, month: 8, text: Example University（インド・都市名）コンピュータサイエンス学科 入学 }
+  - { year: 2024, month: 6, text: 同大学 同学科 卒業（Bachelor of Technology 取得） }
+work:
+  - { year: 2024, month: 7, text: Example Co.（インド・都市名）ソフトウェアエンジニアとして入社 }
+  - { text: 現在に至る }
+licenses:
+  - { year: 2026, month: 7, text: 日本語能力試験（JLPT）N5 取得 }
+languages: 日本語：JLPT N5 取得 ／ 英語：ビジネスレベル ／ ヒンディー語：母語
+
+# 履歴書: 志望動機・自己PR (049 adds one line per job about the company)
+motivation: |
+  日本の開発現場で長く技術を磨きながら貢献したいと考え、日本での就業を志望いたしました。
+pr: |
+  Node.js と React を用いて、画面からAPI、データベースまでを一貫して開発してきました（{{experience}}）。
+pr_highlights:
+  - Shop：3チームが利用するECサイトをゼロから設計・開発。
+pr_closing: 今後はバックエンド設計を深めていきます。
+requests: # 本人希望記入欄, one paragraph each
+  - 在留資格：現在は日本の在留資格を有しておりません。就労ビザの取得のご支援をいただけますと幸いです。
+  - 採用に関するご連絡はメールでお願いいたします。その他の条件は貴社の規定に従います。
+
+# 職務経歴書
+cv:
+  summary: |
+    フルスタックエンジニア。Node.js と React を用いたWebアプリの開発を担当してきました。{{experience}}の経験があります。
+  highlights:
+    - Shop：3チームが利用するECサイトをゼロから設計・開発。
+  companies:
+    - { period: 2024年7月～現在, name: Example Co.（インド・都市名）, role: ソフトウェアエンジニア（正社員） }
+  company_note: 事業内容：Webサービスの受託開発 ／ 従業員数：約50名
+  projects:
+    - id: shop
+      name: Shop｜ECサイト
+      period: 2024年7月～現在
+      team: 3名
+      role: 開発担当
+      duties:
+        - ECサイトの設計・開発。
+      results:
+        - 3チームが利用。
+      tech: [React, Node.js, PostgreSQL]
+  personal_projects: []
+  skills:
+    - { label: 言語, items: [JavaScript, TypeScript] }
+    - { label: フロントエンド, items: [React.js, Next.js] }
+    - { label: バックエンド, items: [Node.js, Express.js] }
+  activities:
+    - 日本語能力試験（JLPT）N5 取得（2026年7月）
+  self_pr:
+    - title: 画面からデータベースまで一貫して担当できます
+      text: |
+        {{experience}}、実際の事業で使われるWebアプリを開発してきました。

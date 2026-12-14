@@ -205,6 +205,12 @@ export type ResumeView = {
     changes: string[]; gaps: string[]; warnings: string[]; file: string; edit: ResumeEdit | null;
   } | null;
 };
+export type ResumeJaStatus = {
+  ok: boolean;
+  file: FileStatus & { checked: boolean; unfinished: string[]; photo: "found" | "missing" | "none" };
+  ready: boolean;
+  chrome: boolean;
+};
 export type ResumeStatus = {
   ok: boolean;
   file: FileStatus & { checked: boolean };
@@ -232,6 +238,9 @@ export const resumeApi = {
     }),
   pdfUrl: (post: number, role: number, version?: number) => `${one_(post, role)}/pdf?v=${version ?? 0}`,
   previewUrl: (variant: string) => `/api/resumes/preview/${variant}`,
+  // 048: Japanese 履歴書 / 職務経歴書
+  jaStatus: () => getJSON<ResumeJaStatus>("/api/resumes/ja/status"),
+  jaPreviewUrl: (kind: "rirekisho" | "shokumu") => `/api/resumes/ja/preview/${kind}`,
   attachAll: () => postJSON<{ ok: boolean; switched: number }>("/api/drafts/attach-all"),
 };
 
@@ -354,7 +363,7 @@ export const statsApi = { get: (days: number) => getJSON<Stats>(`/api/stats?days
 
 // ---------- settings + wizard (018) ----------
 
-export type SettingsName = "profile" | "preferences" | "email" | "resume";
+export type SettingsName = "profile" | "preferences" | "email" | "resume" | "resume_ja";
 export type PrefsValues = {
   roles: string[];
   my_experience_years: number;
