@@ -9,6 +9,8 @@ import { attachInstead, DraftError, getDraft } from "../prepare/drafts.js";
 import { chromePath } from "../prepare/resume/render.js";
 import { checkResumeSource, tailoringOn } from "../prepare/resume/source.js";
 import { enqueue, resumeFile, tailoredRow } from "../prepare/resume/store.js";
+import { checkResumeJa, resumeJaReady } from "../prepare/resume/ja-source.js";
+import { JA_KINDS, JA_TITLES, renderJa, type JaKind } from "../prepare/resume/ja-render.js";
 
 export const resumesRouter = Router();
 
@@ -38,6 +40,28 @@ resumesRouter.get("/preview/:variant", async (req, res) => {
   try {
     const r = await previewVariant(req.params.variant);
     res.type("application/pdf").setHeader("Content-Disposition", `inline; filename="preview-${req.params.variant.replace(/[^\w-]/g, "")}.pdf"`);
+    res.send(r.pdf);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+/** 048: the Japanese 履歴書 / 職務経歴書 source file. (Before /:post/:role, which would match these paths too.) */
+resumesRouter.get("/ja/status", (_req, res) => {
+  const { source, ...file } = checkResumeJa();
+  res.json({ ok: true, file, ready: resumeJaReady({ source, ...file }), chrome: !!chromePath() });
+});
+
+/** The base 履歴書 or 職務経歴書 as it prints today, to check resume_ja.yaml by eye. */
+resumesRouter.get("/ja/preview/:kind", async (req, res) => {
+  try {
+    const kind = req.params.kind as JaKind;
+    if (!JA_KINDS.includes(kind)) throw new PrepareError(404, "Use rirekisho or shokumu");
+    const { source, reason } = checkResumeJa();
+    if (!source) throw new PrepareError(409, `profile/resume_ja.yaml isn't usable: ${reason ?? "missing"}`);
+    const r = await renderJa(kind, source);
+    res.type("application/pdf").setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(`${JA_TITLES[kind]}.pdf`)}`);
+    res.setHeader("X-Pages", String(r.pages));
     res.send(r.pdf);
   } catch (err) {
     fail(res, err);

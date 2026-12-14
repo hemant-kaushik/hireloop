@@ -1,4 +1,4 @@
-// Settings in the browser (018, 039): read / check / save exactly four profile files. No other path is reachable.
+// Settings in the browser (018, 039): read / check / save exactly five profile files. No other path is reachable.
 // Saves are atomic (temp + rename, mode 600) and keep the previous version in profile/.backups/ (last 10 per file).
 // Every save is logged to `events` (file name and size only, never the content).
 
@@ -9,6 +9,7 @@ import { config } from "../config.js";
 import { emailContentStatus } from "./email-settings.js";
 import { logEvent } from "./events.js";
 import { resumeContentStatus } from "../prepare/resume/source.js";
+import { resumeJaContentStatus } from "../prepare/resume/ja-source.js";
 import { preferencesContentStatus, profileContentStatus, type FileStatus, type Preferences } from "./profile.js";
 
 export const SETTINGS_FILES = {
@@ -16,6 +17,7 @@ export const SETTINGS_FILES = {
   preferences: { file: "preferences.yaml", example: "preferences.example.yaml" },
   email: { file: "email.yaml", example: "email.example.yaml" },
   resume: { file: "resume.yaml", example: "resume.example.yaml" },
+  resume_ja: { file: "resume_ja.yaml", example: "resume_ja.example.yaml" }, // 048
 } as const;
 export type SettingsName = keyof typeof SETTINGS_FILES;
 export const isSettingsName = (n: string): n is SettingsName => Object.hasOwn(SETTINGS_FILES, n);
@@ -42,7 +44,7 @@ export function readSettings(name: SettingsName): { content: string; exists: boo
 
 /** Same checks as the Setup card, on text that isn't saved yet. */
 export function checkSettings(name: SettingsName, content: string): FileStatus {
-  const checks = { profile: profileContentStatus, preferences: preferencesContentStatus, email: emailContentStatus, resume: resumeContentStatus };
+  const checks = { profile: profileContentStatus, preferences: preferencesContentStatus, email: emailContentStatus, resume: resumeContentStatus, resume_ja: resumeJaContentStatus };
   const full: FileStatus = checks[name](content);
   const { state, path: p, reason, fix, warnings } = full;
   return { state, path: p, ...(reason && { reason }), ...(fix && { fix }), ...(warnings && { warnings }) };

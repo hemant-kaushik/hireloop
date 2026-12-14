@@ -80,6 +80,8 @@ const chromePrint: Printer = async (html) => {
 let printer: Printer = chromePrint;
 /** For tests. */
 export const setPrinterForTest = (p: Printer | null) => void (printer = p ?? chromePrint);
+/** 048: any page count (the Japanese documents). */
+export const printPdf: Printer = (html) => printer(html);
 
 export const pageCount = (pdf: Buffer): number => (pdf.toString("latin1").match(/\/Type\s*\/Page(?![A-Za-z])/g) ?? []).length;
 

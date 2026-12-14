@@ -4,6 +4,7 @@ import type { HealthState } from "../lib/useHealth";
 import { HealthCard } from "./HealthCard";
 import { PreferencesForm } from "./PreferencesForm";
 import { ProfileCard } from "./ProfileCard";
+import { ResumeJaSetup } from "./ResumeJaSetup";
 import { ResumeSetup } from "./ResumeSetup";
 import { TextFileEditor } from "./SettingsEditors";
 import { SourcesCard } from "./SourcesCard";
@@ -31,13 +32,14 @@ export function SettingsPage({ health }: { health: HealthState }) {
     {
       id: "profile",
       title: "Profile",
-      sub: "Who you are: profile.md, and the resume source Claude tailors from.",
+      sub: "Who you are: profile.md, the resume source Claude tailors from, and the Japanese resume.",
       state: profile ? (profile.ready ? "ok" : "bad") : undefined,
       body: (
         <>
           <ProfileCard profile={profile} />
           {online && <TextFileEditor name="profile" title="profile.md" help="Plain Markdown. Drafts may only claim what's written here." />}
           {online && <ResumeSetup />}
+          {online && <ResumeJaSetup />}
         </>
       ),
     },

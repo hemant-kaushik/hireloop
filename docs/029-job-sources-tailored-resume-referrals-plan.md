@@ -235,6 +235,9 @@ japan:
 - The extraction prompt stops assuming "a developer in India".
 
 **042 Japanese-format resume**
+> **Replaced (2026-12-14)** by `docs/048` (built) and `docs/049` (next); see `docs/japan-phase-handover.md`.
+> The design below is kept as history; where it differs (only jobs that ask, a Setup form), 048/049 win.
+
 Japanese companies usually ask for two documents:
 - **職務経歴書 (shokumu keirekisho, career history)**: free format, A4, 1–2 pages, in Japanese. Sections: 職務要約
   (summary), 職務経歴 (each company: period, role, 業務内容 work, 実績 results), 活かせる経験・知識・技術 (skills),
