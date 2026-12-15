@@ -9,7 +9,7 @@ Written so a second developer can clone the repo and carry on.
 | `docs/040` | Japan job sources: Japan Dev (server), TokyoDev (extension), Google Jobs `gl=jp` | ✅ built |
 | `docs/041` | Japan preferences (`japan:` block in `preferences.yaml`), `posts.country`, All / Japan / India switch | ✅ built |
 | `docs/048-japanese-resume-source-and-pdfs.md` | `resume_ja.yaml` + photo → 履歴書 and 職務経歴書 PDFs, previews in Settings | ✅ built (branch `HL-26`) |
-| `docs/049-japanese-resume-tailoring-and-email.md` | Per-job tailoring by Claude, attach all three PDFs, bilingual email | **next: build this** |
+| `docs/049-japanese-resume-tailoring-and-email.md` | Per-job tailoring by Claude, attach all three PDFs, bilingual email | ✅ built (branch `HL-27`, 2026-12-15) |
 
 After 049: referrals (050), then `reply-help` and `skill-gaps`. See `PLAN.md` § 7.
 The old 042 design in `docs/029` (履歴書 only for jobs that ask, a Setup form) is **replaced** by the decisions below.
@@ -148,7 +148,12 @@ Check: Settings → Profile → **Japanese resume** → Preview 履歴書 / 職�
 - Secrets only in `server/.env`. Real profile files stay gitignored. Every pipeline decision is logged to `events`.
 - Never add LinkedIn automation; job sites are read only.
 
-## 7. Next: build 049
+## 7. 049 (built 2026-12-15)
+Built as planned; what changed from the plan and the test results are in the 049 doc's **Status**. The owner's answers
+to its open questions: English resume only (with a warning) when `resume_ja.yaml` isn't ready; Apply-manually Japan jobs
+get all three PDFs to download; no page warning. Next: referrals (050).
+
+The original plan, for reference:
 Everything is in `docs/049-japanese-resume-tailoring-and-email.md`: the skill, what Claude may see (career facts
 only), the JSON it returns (with an English translation), the claim check, queue (`ja_state`, migration v17), two
 `tailored_resumes` rows (`rirekisho`, `shokumu`), three attachments, bilingual email (`subject_ja` / `body_ja`,

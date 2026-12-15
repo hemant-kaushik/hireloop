@@ -16,6 +16,7 @@ import type { RoleResult } from "../process/rules.js";
 import { PrepareError, resumeView } from "../prepare/prepare.js";
 import { tailoringOn } from "../prepare/resume/source.js";
 import { enqueue, parseAttachments, resumeFile } from "../prepare/resume/store.js";
+import { contentDisposition } from "../lib/content-disposition.js";
 
 export const draftsRouter = Router();
 
@@ -30,12 +31,15 @@ const inStatuses = (list: string[]) => `status IN (${list.map((x) => `'${x}'`).j
 
 /**
  * Drafts in To review that can't be approved yet (listed under "Needs details"): a [FILL IN] (023), or an email that
- * attaches the resume and has no ready PDF (039).
+ * attaches the resume and has no ready PDF (039), or a Japan job whose 履歴書 / 職務経歴書 aren't ready (049).
  */
 const NEEDS = `(status = 'drafted' AND (body LIKE '%[FILL IN]%' OR subject LIKE '%[FILL IN]%'
   OR (resume_mode = 'attach' AND kind = 'email' AND (
     NOT EXISTS (SELECT 1 FROM tailored_resumes t WHERE t.post_id = drafts.post_id AND t.role_index = drafts.role_index AND t.status = 'ready')
-    OR EXISTS (SELECT 1 FROM prepare_queue w WHERE w.post_id = drafts.post_id AND w.role_index = drafts.role_index AND w.state != 'done')))))`;
+    OR EXISTS (SELECT 1 FROM prepare_queue w WHERE w.post_id = drafts.post_id AND w.role_index = drafts.role_index
+               AND (w.state != 'done' OR w.ja_state IN ('queued', 'running', 'failed')))
+    OR EXISTS (SELECT 1 FROM tailored_resumes t WHERE t.post_id = drafts.post_id AND t.role_index = drafts.role_index
+               AND t.kind IN ('rirekisho', 'shokumu') AND t.status != 'ready')))))`;
 
 /** [EMAIL2] → the post's 2nd email (the LLM only saw placeholders; you see the real address). */
 const unmask = (s: string | null, emails: string[]) => s?.replace(/\[EMAIL(\d+)\]/g, (m, n: string) => emails[Number(n) - 1] ?? m) ?? null;
@@ -216,11 +220,12 @@ draftsRouter.get("/:id", (req, res) => {
   res.json({ ok: true, draft: one(d) });
 });
 
-/** GET /api/drafts/:id/attachment — 039: the PDF frozen with an approved or sent email. */
+/** GET /api/drafts/:id/attachment?i=N — 039: a PDF frozen with an approved or sent email (049: a Japan email has three). */
 draftsRouter.get("/:id/attachment", (req, res) => {
-  const file = parseAttachments(getDraft(Number(req.params.id))?.attachments)[0];
+  const i = Number(req.query.i ?? 0);
+  const file = Number.isInteger(i) && i >= 0 ? parseAttachments(getDraft(Number(req.params.id))?.attachments)[i] : undefined;
   if (!file) return void res.status(404).json({ ok: false, error: "No attachment" });
-  res.type("application/pdf").setHeader("Content-Disposition", `inline; filename="${file.filename}"`);
+  res.type("application/pdf").setHeader("Content-Disposition", contentDisposition("inline", file.filename));
   res.sendFile(resumeFile(file.path), (err) => {
     if (err && !res.headersSent) res.status(404).json({ ok: false, error: "The file is missing" });
   });

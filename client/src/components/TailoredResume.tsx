@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { resumeApi, type ResumeEdit, type ResumeView } from "../lib/api";
+import { TailoredResumeJa } from "./TailoredResumeJa";
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const BUSY = ["queued", "running", "waiting_jd"];
@@ -54,6 +55,7 @@ export function TailoredResume({ postId, role, refreshKey, onChange, download }:
   const pdf = resumeApi.pdfUrl(postId, role, r?.created_at);
 
   return (
+    <>
     <div className="tailored small">
       <div className="post-foot">
         <strong>Tailored resume</strong>
@@ -135,6 +137,9 @@ export function TailoredResume({ postId, role, refreshKey, onChange, download }:
       {edit && <Editor edit={edit} busy={busy === "edit"} onChange={setEdit} onSave={() => act("edit", () => resumeApi.save(postId, role, edit))} />}
       {error && <div className="state-bad">{error}</div>}
     </div>
+    {/* 049: a Japan job's 履歴書 + 職務経歴書 (nothing for other jobs) */}
+    <TailoredResumeJa postId={postId} role={role} refreshKey={refreshKey} onChange={onChange} download={download} />
+    </>
   );
 }
 

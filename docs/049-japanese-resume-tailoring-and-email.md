@@ -132,11 +132,74 @@ A Japan job is 3 Claude runs: draft (with Japanese parts), English resume, Japan
   Japan job → Ready: three PDFs, English toggle, warnings → Approve → the dry-run email in your inbox has both
   languages and three attachments.
 
-## Open questions (ask the owner)
-1. `resume_ja.yaml` not ready: send Japan jobs with the English resume only (recommended, with a warning), or hold
-   them in To review until it's ready?
-2. Should Japan jobs that only have an apply form (no email) also get the PDFs to download? (Recommended: yes.)
-3. Soft warning when the 職務経歴書 is longer than 4 pages?
+## Open questions — answered by the owner (2026-12-15)
+1. `resume_ja.yaml` not ready → **send Japan jobs with the English resume only**, with a warning on the Ready card
+   ("Japanese resume not ready: Settings → Profile"). Not held in To review.
+2. Japan jobs that only have an apply form (no email) → **yes**: the Japanese documents are tailored for them too,
+   and Apply manually shows **Download** links for all three PDFs.
+3. 職務経歴書 longer than 4 pages → **no warning**.
 
 ## Status
-Planned.
+✅ Built on 2026-12-15 (branch `HL-27`). Server suite: **250 pass** (23 new). Client type-checks and builds. UI checked in
+a throwaway sandbox (scratch DB + example profiles, Claude off, fake model replies, real Chrome printing).
+
+### What was built
+- **Skill** `.claude/skills/tailor-resume-ja/SKILL.md`; `ClaudeJob` gets `"resume_ja"`.
+- **`prepare/resume/ja-tailor.ts`**: `jaSourceForLlm` (career facts only), `buildJaPrompt`, `JaChoicesSchema` (lists
+  capped; `en` optional), `baseJaChoices`, `applyJaChoices` (an empty text keeps the file's), `checkJaClaims`.
+- **Claim check** (Japanese texts only, never `en`): numbers (NFKC, `4,000` → `4000`, `{{experience}}` removed first),
+  every Latin-script word (any position in a sentence) must be in what Claude saw, the company's name only in the
+  志望動機, unfinished markers, links / emails / placeholders. A number glued to letters (the 5 of `JLPT N5`) isn't a
+  reusable number, so `5年の経験` is still flagged. Known limit: skills in katakana (パイソン) aren't caught.
+- **Migration v17**: `prepare_queue.ja_state`, `ja_error` and **`ja_note`** (added: your Regenerate note for the
+  Japanese documents, kept apart from the English one).
+- **Queue** (`store.ts`): the first `enqueue()` of a Japan job with `resumeJaReady()` sets `ja_state = 'queued'`;
+  Regenerate on the English resume doesn't redo them. `enqueueJa()` (re)makes only the Japanese ones. English **Use
+  base** / **Edit** keep the row while Japanese work is pending (before, the row was deleted).
+- **Worker** (`prepare.ts`): one row can be picked for its English resume, its Japanese documents, or both (same
+  slot, English first). `ja_state = 'running'` is the run's claim: Regenerate or Use base meanwhile drops its result.
+  Snippet-only jobs wait for both; `ClaudeUnavailableError` → stays queued; other errors → `failed` +
+  `resume_ja_failed`. Events: `resume_ja_queued`, `resume_ja_tailored`, `resume_ja_failed`, `resume_ja_accepted`.
+- **Storage**: two `tailored_resumes` rows (`rirekisho`, `shokumu`, `variant = 'ja'`, same choices / status /
+  warnings), PDFs `履歴書_<name_latin>.pdf` / `職務経歴書_<name_latin>.pdf` (`jaFileName`). `useBaseResumeJa`,
+  `acceptResumeJa`.
+- **Attaching**: `resumeBlock()` = English block, then the Japanese one (queued / running / failed / flagged / file
+  missing). `readyAttachments()` → 履歴書, 職務経歴書, English. The Japanese documents are attached when they were
+  wanted (queued, or made with Use base); a Japan job queued while `resume_ja.yaml` wasn't ready → English only.
+  Drafts → Needs details includes Japan emails waiting on their Japanese documents.
+- **Bilingual email**: `email.yaml` `subject_ja` / `body_ja` (checked like `body`); placeholders `{{intro_ja}}`,
+  `{{highlights_ja}}`, `{{my_name_ja}}`. The `draft-email` run returns `intro_ja` / `highlights_ja` for a Japan job when
+  `body_ja` is set (same run). Body = Japanese, `――――――――――――`, English. Japanese parts are claim-checked
+  (warnings start "Japanese:"); missing parts → a warning, not a failed draft. `{{resume_attached}}` in Japanese:
+  `履歴書・職務経歴書・英文レジュメを添付いたします。` (three PDFs) or `英文レジュメを添付いたします。` (English only).
+  In English, a Japan email with three PDFs says "I've attached my resume, along with my 履歴書 (rirekisho) and
+  職務経歴書 (shokumu keirekisho) in Japanese." Follow-ups stay English and repeat all three files.
+- **Routes**: `GET …/ja`, `GET …/ja/:kind/pdf` (`?download=1`), `POST …/ja/tailor` `{ note? }`, `…/ja/base`,
+  `…/ja/accept`; `GET /api/drafts/:id/attachment?i=N`. `lib/content-disposition.ts`: UTF-8 file names with an ASCII
+  fallback (`Rirekisho_…`, `Shokumu_Keirekisho_…`); Node refuses raw non-ASCII header values.
+- **UI**: `TailoredResumeJa.tsx` under the English resume box (Ready card and Apply-manually jobs): Japan badge, both
+  PDFs + page counts (Download on Apply-manually), warnings, the tailored texts with an **English** toggle
+  (`{{experience}}` filled in as printed), changes, gaps, **Use it anyway**, **Regenerate…**, **Use base**, and
+  "Japanese resume not ready …" when it applies. Sent emails and follow-ups link every attached file.
+
+### Owner answers (open questions, 2026-12-15)
+1. Not ready → English resume only, with the warning. 2. Apply-manually Japan jobs → yes, download links for all
+three. 3. No page warning for the 職務経歴書.
+
+### Tests
+- `server/test/resume-ja-tailor.test.ts` (9): skill loads; no personal data in the prompt, contacts masked; schema caps;
+  apply fallback; base and a faithful reply pass; numbers (full-width, commas, `N5`, experience); tools / names / the
+  company; markers / links; `en` never checked.
+- `server/test/resume-ja-prepare.test.ts` (14): Japan job → English + two Japanese rows from one run, nothing personal
+  sent; India job; file not ready; flagged → Use it anyway; Regenerate English doesn't redo them; regenerate with a
+  note; bad reply; usage limit waits; Apply-manually job; three attachments frozen, sent, repeated by the follow-up;
+  approve blocked while queued / flagged; attachment route by index; bilingual body and subject; India stays English;
+  Japanese claim warnings; `email.yaml` checks; the five routes.
+
+### Not done / open
+- Not run against the real Claude or a real Gmail send. Before using it: add `subject_ja` / `body_ja` to your
+  `profile/email.yaml` (copy from `email.example.yaml`), set `checked: true` in `resume_ja.yaml` once it has no
+  unfinished fields, then follow **How to test** with Dry run on.
+- A Japan job drafted before `resume_ja.yaml` was ready stays English-only until you press **Make Japanese
+  documents…** on its card; its email text keeps the English-only wording (Regenerate the email to update it).
+- Japanese follow-up text (`followup.body_ja`) is still out of scope.

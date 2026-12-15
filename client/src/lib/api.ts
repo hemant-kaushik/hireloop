@@ -205,6 +205,26 @@ export type ResumeView = {
     changes: string[]; gaps: string[]; warnings: string[]; file: string; edit: ResumeEdit | null;
   } | null;
 };
+/** 049: the Japanese 履歴書 + 職務経歴書 of one Japan job. */
+export type JaKind = "rirekisho" | "shokumu";
+export type JaTexts = {
+  motivation: string; pr: string; pr_highlights: string[]; summary: string; highlights: string[]; self_pr: { title: string; text: string }[];
+};
+export type ResumeJaView = {
+  ok: boolean;
+  tailoring: boolean;
+  japan: boolean;
+  ready: boolean; // resume_ja.yaml checked, finished, photo there
+  wanted: boolean; // attached to this job's email
+  queue: { state: "queued" | "running" | "failed"; error: string | null; note: string | null } | null;
+  docs: {
+    status: "ready" | "needs_review"; provider: string | null; created_at: number; note: string | null;
+    pages: Record<JaKind, number>; files: Record<JaKind, string>;
+    changes: string[]; gaps: string[]; warnings: string[];
+    texts: JaTexts & { company_line: string };
+    en: Partial<JaTexts> | null;
+  } | null;
+};
 export type ResumeJaStatus = {
   ok: boolean;
   file: FileStatus & { checked: boolean; unfinished: string[]; photo: "found" | "missing" | "none" };
@@ -241,6 +261,18 @@ export const resumeApi = {
   // 048: Japanese 履歴書 / 職務経歴書
   jaStatus: () => getJSON<ResumeJaStatus>("/api/resumes/ja/status"),
   jaPreviewUrl: (kind: "rirekisho" | "shokumu") => `/api/resumes/ja/preview/${kind}`,
+  // 049: per job
+  ja: {
+    get: async (post: number, role: number) => {
+      const r = await getJSON<ResumeJaView & { error?: string }>(`${one_(post, role)}/ja`);
+      if (!r.ok) throw new Error(r.error ?? "Could not load the Japanese documents");
+      return r;
+    },
+    tailor: (post: number, role: number, note: string) => postJSON<ResumeJaView>(`${one_(post, role)}/ja/tailor`, { note }),
+    base: (post: number, role: number) => postJSON<ResumeJaView>(`${one_(post, role)}/ja/base`),
+    accept: (post: number, role: number) => postJSON<ResumeJaView>(`${one_(post, role)}/ja/accept`),
+    pdfUrl: (post: number, role: number, kind: JaKind, version?: number) => `${one_(post, role)}/ja/${kind}/pdf?v=${version ?? 0}`,
+  },
   attachAll: () => postJSON<{ ok: boolean; switched: number }>("/api/drafts/attach-all"),
 };
 
