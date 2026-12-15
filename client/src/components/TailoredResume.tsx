@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { resumeApi, type ResumeEdit, type ResumeView } from "../lib/api";
+import { resumeApi, type ResumeEdit, type ResumeView, type TicksView } from "../lib/api";
+import { AttachChoice } from "./AttachChoice";
+import { TailoredCv } from "./TailoredCv";
 import { TailoredResumeJa } from "./TailoredResumeJa";
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -21,11 +23,15 @@ export function TailoredResume({ postId, role, refreshKey, onChange, download }:
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [edit, setEdit] = useState<ResumeEdit | null>(null);
+  const [ticks, setTicks] = useState<TicksView | null>(null); // 050: which documents this job attaches
+  const [ticked, setTicked] = useState(0); // bumped when the ticks change, so every box reloads
 
   const load = useCallback(() => resumeApi.get(postId, role).then(setView, (err) => setError(errText(err))), [postId, role]);
   useEffect(() => {
     load();
-  }, [load, refreshKey]);
+    resumeApi.ticks.get(postId, role).then(setTicks, () => null);
+  }, [load, refreshKey, postId, role, ticked]);
+  const childKey = `${refreshKey ?? ""}|${ticked}`;
   const state = view?.queue?.state;
   useEffect(() => {
     if (!state || !BUSY.includes(state)) return;
@@ -53,9 +59,25 @@ export function TailoredResume({ postId, role, refreshKey, onChange, download }:
   const q = view.queue;
   if (!view.tailoring && !r) return null;
   const pdf = resumeApi.pdfUrl(postId, role, r?.created_at);
+  // 050: the English resume box shows while it's ticked, made or on its way.
+  const english = !ticks || ticks.kinds.includes("resume_en") || !!r || !!q;
 
   return (
     <>
+    {ticks && view.tailoring && (
+      <AttachChoice
+        postId={postId}
+        role={role}
+        ticks={ticks}
+        label={download ? "Prepare:" : "Attach:"}
+        onSaved={(t) => {
+          setTicks(t);
+          setTicked((n) => n + 1);
+          onChange?.();
+        }}
+      />
+    )}
+    {english && (
     <div className="tailored small">
       <div className="post-foot">
         <strong>Tailored resume</strong>
@@ -135,10 +157,14 @@ export function TailoredResume({ postId, role, refreshKey, onChange, download }:
         </form>
       )}
       {edit && <Editor edit={edit} busy={busy === "edit"} onChange={setEdit} onSave={() => act("edit", () => resumeApi.save(postId, role, edit))} />}
+      {ticks && !ticks.kinds.includes("resume_en") && <div className="muted">Not attached (unticked).</div>}
       {error && <div className="state-bad">{error}</div>}
     </div>
+    )}
     {/* 049: a Japan job's 履歴書 + 職務経歴書 (nothing for other jobs) */}
-    <TailoredResumeJa postId={postId} role={role} refreshKey={refreshKey} onChange={onChange} download={download} />
+    <TailoredResumeJa postId={postId} role={role} refreshKey={childKey} onChange={onChange} download={download} />
+    {/* 050: another job's English CV (nothing for Japan jobs) */}
+    <TailoredCv postId={postId} role={role} refreshKey={childKey} onChange={onChange} download={download} />
     </>
   );
 }
