@@ -21,3 +21,6 @@ profile/*
 # 033: saved job-site pages (Naukri, Wellfound, Instahyre, Indeed) used only to write selectors locally.
 # They contain other people's job posts and your logged-in name, so they're never committed.
 extension/test/pages/
+
+# Claude session summaries (local only)
+compacted-chats/
