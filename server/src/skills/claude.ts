@@ -18,7 +18,7 @@ export class ClaudeUnavailableError extends Error {
 /** One run failed (bad reply, timeout, crash): reported like any failure; the next run may work. */
 export class ClaudeRunError extends Error {}
 
-export type ClaudeJob = "draft" | "note" | "resume" | "companies"; // 047: companies = find-companies
+export type ClaudeJob = "draft" | "note" | "resume" | "resume_ja" | "companies"; // 047: companies = find-companies; 049: resume_ja
 
 const PAUSE_MS = 60 * 60_000;
 let pausedUntil = 0;

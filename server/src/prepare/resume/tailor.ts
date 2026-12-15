@@ -112,15 +112,15 @@ export function applyChoices(s: ResumeSource, v: ResumeVariant, c: Choices): { d
 const NUM = /\d+(?:\.\d+)?/g;
 const numbers = (t: string) => new Set(t.replace(/(\d),(?=\d{3})/g, "$1").match(NUM) ?? []);
 /** Tools often stuffed into resumes, caught even in lower case or at the start of a sentence. */
-const TECH = (
+export const TECH = (
   "java kotlin swift golang rust ruby rails php laravel django flask spring angular vue svelte nestjs graphql grpc kafka rabbitmq " +
   "docker kubernetes terraform ansible jenkins aws azure gcp lambda dynamodb cassandra elasticsearch mysql oracle snowflake spark hadoop " +
   "airflow pytorch tensorflow pinecone weaviate chromadb llamaindex crewai autogen selenium cypress playwright jest figma jira scrum agile"
 ).split(" ");
 
 /** Words, with "AI-native" and "E-Invoicing/E-Way" split, so each part can be looked up. */
-const words = (t: string) => t.split(/[^A-Za-z0-9.+#]+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
-const forms = (w: string) => {
+export const words = (t: string) => t.split(/[^A-Za-z0-9.+#]+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
+export const forms = (w: string) => {
   const l = w.toLowerCase();
   return [l, l.replace(/s$/, ""), `${l}s`, l.replace(/\.js$/, ""), `${l}.js`];
 };

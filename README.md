@@ -141,7 +141,23 @@ For Japan jobs. `profile/resume_ja.yaml` (template `profile/resume_ja.example.ya
 Japanese, and `profile/photo.jpg` is the 3 × 4 cm photo. Settings → Profile → **Japanese resume** shows the file's state,
 lists **unfinished** fields (any 【…】, 要記入, 要確認 or 作成メモ, marked red in the preview) and opens **Preview 履歴書 /
 職務経歴書**. The date, your age (満N歳) and `{{experience}}` (約N年Nか月 since `career_start`) are computed when printed.
-Set `checked: true` once both previews look right. Per-job tailoring and attaching them to Japan emails come in 049.
+Set `checked: true` once both previews look right.
+
+### Japan jobs: tailored 履歴書 + 職務経歴書, three attachments, bilingual email (049)
+- Once `resume_ja.yaml` is ready (checked, no unfinished fields, photo there), every Japan job you accept gets one
+  more Claude run after its English resume: the `tailor-resume-ja` skill rewrites the 志望動機 (with one line about the
+  company), 自己PR, 職務要約 and the order of 主な実績 from your file only, plus an English translation for you to check.
+  Claude never sees your name, birth date, address, phone, email, LinkedIn, photo or 学歴 / 職歴 rows.
+- A claim check flags any number or English-letter word (tool, name) that isn't in your file; flagged documents wait
+  for **Use it anyway**, **Regenerate…** (with a note) or **Use base** (your file as it is, no AI).
+- The Ready card shows a **Japanese documents** box under the tailored resume: both PDFs, warnings, the texts with an
+  **English** toggle. Apply-manually Japan jobs get **Download** links for all three PDFs.
+- A Japan email attaches **履歴書, 職務経歴書 and the English resume** and can be approved only when all three are ready.
+  Follow-ups repeat them. If `resume_ja.yaml` wasn't ready, the job goes out with the English resume only.
+- Bilingual text: add `subject_ja` and `body_ja` to `profile/email.yaml` (see `email.example.yaml`). The email is then
+  the Japanese body, a line `――――――――――――`, then the English body. `{{intro_ja}}` / `{{highlights_ja}}` come from
+  the same draft run; `{{my_name_ja}}` is `name` in `resume_ja.yaml`. Without `body_ja`, Japan emails stay English.
+- A Japan job costs 3 Claude runs: the email (both languages), the English resume, the Japanese documents.
 
 ### Claude skills (045)
 The model instructions are skill files in `.claude/skills/`: `screen-jobs` (sent to Gemini / Groq), `draft-email` (+ `note.md`) and `tailor-resume` (sent to Claude with your Claude Code login, `claude -p`, no tools). Edit a file and restart the server to change a prompt; you can also run them by hand in Claude Code.
@@ -234,7 +250,8 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/resumes/status` · `/preview/:variant` | 038/039: resume.yaml, Claude and queue status; a variant's PDF |
 | `GET /api/resumes/ja/status` · `/ja/preview/rirekisho\|shokumu` | 048: resume_ja.yaml state (unfinished fields, photo); the 履歴書 / 職務経歴書 PDF |
 | `GET/PUT /api/resumes/:post/:role` · `POST …/tailor` `/base` `/accept` · `GET …/pdf` | Tailored resume of one role: view / edit, queue it, use the base one, accept warnings, the PDF |
-| `POST /api/drafts/attach-all` · `GET /api/drafts/:id/attachment` | Switch linking drafts to a tailored PDF / the PDF frozen with an email |
+| `GET /api/resumes/:post/:role/ja` · `…/ja/rirekisho\|shokumu/pdf` · `POST …/ja/tailor` `/ja/base` `/ja/accept` | 049: a Japan job's 履歴書 + 職務経歴書: view, the PDFs (`?download=1`), regenerate `{ note? }`, use the file as it is, accept warnings |
+| `POST /api/drafts/attach-all` · `GET /api/drafts/:id/attachment?i=N` | Switch linking drafts to a tailored PDF / the Nth file frozen with an email (049: a Japan email has three) |
 | `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email` / `resume`: read (or the example), save (checked, backed up), check without saving |
 | `GET/PUT /api/settings/preferences` | Preferences as form values; only changed lines are rewritten |
 | `GET /api/settings/secrets` · `POST /api/settings/test/llm` · `/test/gmail` | Which keys are set (never their values); free key test (lists models); Gmail login test |

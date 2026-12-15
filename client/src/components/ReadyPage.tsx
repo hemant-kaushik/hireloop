@@ -193,10 +193,15 @@ function DraftEditor({ d, resumes, tailoring, onChange }: { d: Draft; resumes: D
       {attaches && <TailoredResume key={`${d.post_id}-${d.role_index}`} postId={d.post_id} role={d.role_index} refreshKey={JSON.stringify(d.tailored)} onChange={onChange} />}
       {d.kind === "followup" && d.attached.length > 0 && (
         <div className="small">
-          📎 Attaches the same resume as the first email:{" "}
-          <a href={`/api/drafts/${d.id}/attachment`} target="_blank" rel="noreferrer">
-            {d.attached[0]}
-          </a>
+          📎 Attaches the same {d.attached.length > 1 ? "files" : "resume"} as the first email:{" "}
+          {d.attached.map((name, i) => (
+            <span key={name}>
+              {i > 0 && " · "}
+              <a href={`/api/drafts/${d.id}/attachment?i=${i}`} target="_blank" rel="noreferrer">
+                {name}
+              </a>
+            </span>
+          ))}
         </div>
       )}
       {tailoring && d.kind === "email" && d.resume_mode === "link" && (
@@ -423,9 +428,14 @@ function DraftReadOnly({ d, onChange }: { d: Draft; onChange: () => void }) {
           <span>
             {" "}
             · 📎{" "}
-            <a href={`/api/drafts/${d.id}/attachment`} target="_blank" rel="noreferrer">
-              {d.attached[0]}
-            </a>
+            {d.attached.map((name, i) => (
+              <span key={name}>
+                {i > 0 && " · "}
+                <a href={`/api/drafts/${d.id}/attachment?i=${i}`} target="_blank" rel="noreferrer">
+                  {name}
+                </a>
+              </span>
+            ))}
           </span>
         )}
         {d.status === "approved" && d.approved_at && <span className="muted"> · approved {fmt(d.approved_at)}</span>}

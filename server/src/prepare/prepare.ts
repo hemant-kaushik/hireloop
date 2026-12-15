@@ -1,6 +1,8 @@
 // The Prepare worker (038 + 039): for each queued job, ask Claude how to tailor the resume, check the claims, print a
 // one-page PDF and store it. 045: Claude only (skills/claude.ts: shared limits, no fallback); while Claude can't run,
 // jobs stay queued. Every run is logged to `events`.
+// 049: a Japan job's row may also want the Japanese 履歴書 + 職務経歴書 (`ja_state`): one more Claude run in the same slot,
+// after the English resume.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -11,7 +13,10 @@ import { checkEmailSettings } from "../lib/email-settings.js";
 import { logEvent } from "../lib/events.js";
 import { renderOnePage } from "./resume/render.js";
 import { loadResumeSource, sectionsOf, tailoringOn, type ResumeSource, type ResumeVariant } from "./resume/source.js";
-import { dequeue, onEnqueue, queueRow, resumeFile, tailoredRow, type QueueRow } from "./resume/store.js";
+import { dequeue, dequeueJa, isJapan, jaWanted, onEnqueue, queueRow, resumeFile, tailoredJaRows, tailoredRow, type QueueRow } from "./resume/store.js";
+import { checkResumeJa, experienceText, loadResumeJa, resumeJaReady, type JaSource } from "./resume/ja-source.js";
+import { JA_KINDS, jaFileName, renderJa } from "./resume/ja-render.js";
+import { applyJaChoices, baseJaChoices, buildJaPrompt, checkJaClaims, JaChoicesSchema, RESUME_JA_SYSTEM_PROMPT, type JaChoices } from "./resume/ja-tailor.js";
 import { applyChoices, baseChoices, buildResumePrompt, checkClaims, ChoicesSchema, RESUME_SYSTEM_PROMPT, type Choices, type TailorJob } from "./resume/tailor.js";
 import { pickCombinedResume, pickResume, resumeNamed } from "./drafts.js";
 import { rowToExtraction, type JobRow } from "../process/job-row.js";
@@ -27,13 +32,24 @@ const q = {
   post: db.prepare("SELECT id, text, source, parse_quality FROM posts WHERE id = ?"),
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
   draft: db.prepare("SELECT resume FROM drafts WHERE post_id = ? AND role_index = ? AND kind = 'email'"),
-  next: db.prepare("SELECT * FROM prepare_queue WHERE state = 'queued' ORDER BY updated_at ASC, id ASC LIMIT 1"),
+  // 049: a row is picked for its English resume, or for its Japanese documents once the English one is settled.
+  next: db.prepare(`SELECT * FROM prepare_queue WHERE state = 'queued' OR (ja_state = 'queued' AND state IN ('done', 'failed'))
+    ORDER BY updated_at ASC, id ASC LIMIT 1`),
   waiting: db.prepare(
     `UPDATE prepare_queue SET state = 'queued' WHERE state = 'waiting_jd'
        AND post_id IN (SELECT id FROM posts WHERE parse_quality != 'truncated')`,
   ),
   state: db.prepare("UPDATE prepare_queue SET state = ?, error = ?, updated_at = ? WHERE id = ? AND rev = ?"),
-  recover: db.prepare("UPDATE prepare_queue SET state = 'queued' WHERE state = 'running'"),
+  recover: db.prepare("UPDATE prepare_queue SET state = CASE WHEN state = 'running' THEN 'queued' ELSE state END, ja_state = CASE WHEN ja_state = 'running' THEN 'queued' ELSE ja_state END"),
+  // Only while this run still owns it: Regenerate (back to queued) or Use base (NULL) meanwhile drops this run's result.
+  jaState: db.prepare("UPDATE prepare_queue SET ja_state = ?, ja_error = ?, updated_at = ? WHERE id = ? AND ja_state = 'running'"),
+  jaClaim: db.prepare("UPDATE prepare_queue SET ja_state = 'running', ja_error = NULL WHERE id = ? AND ja_state = 'queued'"),
+  saveJa: db.prepare(`
+    INSERT INTO tailored_resumes (post_id, role_index, kind, variant, status, choices, changes, gaps, warnings, pdf_path, pages, provider, model, note, created_at)
+    VALUES (?, ?, ?, 'ja', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (post_id, role_index, kind) DO UPDATE SET variant = excluded.variant, status = excluded.status, choices = excluded.choices,
+      changes = excluded.changes, gaps = excluded.gaps, warnings = excluded.warnings, pdf_path = excluded.pdf_path, pages = excluded.pages,
+      provider = excluded.provider, model = excluded.model, note = excluded.note, created_at = excluded.created_at`),
   save: db.prepare(`
     INSERT INTO tailored_resumes (post_id, role_index, kind, variant, status, choices, changes, gaps, warnings, pdf_path, pages, provider, model, note, created_at)
     VALUES (?, ?, 'resume_en', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -94,28 +110,80 @@ async function build(postId: number, role: number, s: ResumeSource, v: ResumeVar
   logEvent(postId, "resume_tailored", { role, variant: v.id, status, provider: meta.provider, warnings: warnings.length, pages });
 }
 
+/** 049: checks, prints and stores both Japanese documents (two rows, same choices and status). */
+async function buildJa(postId: number, role: number, s: JaSource, job: TailorJob, choices: JaChoices, meta: Meta, stillWanted: () => boolean = () => true) {
+  const doc = applyJaChoices(s, choices);
+  const warnings = checkJaClaims(s, doc, choices.company_line, job);
+  const today = new Date();
+  const printed = [];
+  for (const kind of JA_KINDS) printed.push({ kind, ...(await renderJa(kind, s, doc, today)) }); // one Chrome at a time
+  if (!stillWanted()) return;
+  const dir = path.join(`${postId}-${role}`, `${Date.now()}`);
+  mkdirSync(resumeFile(dir), { recursive: true });
+  const status = warnings.length && !meta.trusted ? "needs_review" : "ready";
+  const now = Date.now();
+  for (const p of printed) {
+    const rel = path.join(dir, jaFileName(p.kind, s));
+    writeFileSync(resumeFile(rel), p.pdf);
+    q.saveJa.run(postId, role, p.kind, status, JSON.stringify(choices), JSON.stringify(choices.changes), JSON.stringify(choices.gaps), JSON.stringify(warnings), rel, p.pages, meta.provider, meta.model, meta.note, now);
+  }
+  logEvent(postId, "resume_ja_tailored", { role, status, provider: meta.provider, warnings: warnings.length, pages: Object.fromEntries(printed.map((p) => [p.kind, p.pages])) });
+}
+
 // ---------- Claude ----------
 
 export { claudeState } from "../skills/claude.js";
 
-async function runOne(w: QueueRow): Promise<void> {
+/** The English resume. "wait" = it can't run now (snippet only, or Claude unavailable), and neither can the Japanese one. */
+async function runEnglish(w: QueueRow): Promise<"done" | "wait"> {
   const set = (state: QueueRow["state"], error: string | null = null) => q.state.run(state, error, Date.now(), w.id, w.rev);
   const current = () => queueRow(w.post_id, w.role_index)?.rev === w.rev;
   try {
     const { post, job } = jobFor(w.post_id, w.role_index);
-    if (snippetOnly(post)) return void set("waiting_jd");
+    if (snippetOnly(post)) return (set("waiting_jd"), "wait");
     const s = loadResumeSource();
     const v = pickVariant(s, w.post_id, w.role_index, job);
     const r = await askClaude({ job: "resume", postId: w.post_id, system: RESUME_SYSTEM_PROMPT, prompt: buildResumePrompt(s, v, job, w.note), schema: ChoicesSchema });
-    if (!current()) return; // asked again, or you chose the base resume meanwhile
+    if (!current()) return "done"; // asked again, or you chose the base resume meanwhile
     await build(w.post_id, w.role_index, s, v, job, r.data, { provider: r.provider, model: r.model, note: w.note }, current);
     set("done");
   } catch (err) {
     const msg = (err instanceof Error ? err.message : String(err)).slice(0, 600);
-    if (err instanceof ClaudeUnavailableError) return void set("queued", msg); // waits; pump() starts it once Claude is back
+    if (err instanceof ClaudeUnavailableError) return (set("queued", msg), "wait"); // waits; pump() starts it once Claude is back
     set("failed", msg);
     logEvent(w.post_id, "resume_failed", { role: w.role_index, error: msg });
   }
+  return "done";
+}
+
+/** 049: the Japanese 履歴書 + 職務経歴書, one Claude run for both. Only while resume_ja.yaml is ready. */
+async function runJapanese(w: QueueRow): Promise<void> {
+  const setJa = (state: NonNullable<QueueRow["ja_state"]>, error: string | null = null) => q.jaState.run(state, error, Date.now(), w.id);
+  const stillJa = () => queueRow(w.post_id, w.role_index)?.ja_state === "running";
+  try {
+    const { post, job } = jobFor(w.post_id, w.role_index);
+    if (snippetOnly(post)) throw new Error("Only a snippet of this job was read: open its page first.");
+    const st = checkResumeJa();
+    if (!resumeJaReady(st)) throw new Error("profile/resume_ja.yaml isn't ready (Settings → Profile → Japanese resume).");
+    const s = st.source!;
+    const r = await askClaude({ job: "resume_ja", postId: w.post_id, system: RESUME_JA_SYSTEM_PROMPT, prompt: buildJaPrompt(s, job, w.ja_note), schema: JaChoicesSchema });
+    if (!stillJa()) return; // asked again, or you chose the base version meanwhile
+    await buildJa(w.post_id, w.role_index, s, job, r.data, { provider: r.provider, model: r.model, note: w.ja_note }, stillJa);
+    setJa("done");
+  } catch (err) {
+    const msg = (err instanceof Error ? err.message : String(err)).slice(0, 600);
+    if (err instanceof ClaudeUnavailableError) return void setJa("queued", msg);
+    setJa("failed", msg);
+    logEvent(w.post_id, "resume_ja_failed", { role: w.role_index, error: msg });
+  }
+}
+
+async function runOne(w: QueueRow, en: boolean, ja: boolean): Promise<void> {
+  if (en && (await runEnglish(w)) === "wait") {
+    if (ja) q.jaState.run("queued", null, Date.now(), w.id); // waits with the English one
+    return;
+  }
+  if (ja) await runJapanese(w);
 }
 
 const running = new Set<Promise<void>>();
@@ -128,8 +196,10 @@ export function pump(): void {
   while (running.size < config.claude.concurrency) {
     const w = q.next.get() as QueueRow | undefined;
     if (!w) return;
-    q.state.run("running", null, Date.now(), w.id, w.rev);
-    const p: Promise<void> = runOne(w).finally(() => {
+    const en = w.state === "queued";
+    const ja = w.ja_state === "queued" && Number(q.jaClaim.run(w.id).changes) > 0;
+    if (en) q.state.run("running", null, Date.now(), w.id, w.rev);
+    const p: Promise<void> = runOne(w, en, ja).finally(() => {
       running.delete(p);
       if (auto) pump();
     });
@@ -198,6 +268,23 @@ export function acceptResume(postId: number, role: number): void {
   logEvent(postId, "resume_accepted", { role, warnings: JSON.parse(row.warnings) });
 }
 
+/** 049: the Japanese documents as the file has them (no Claude). */
+export async function useBaseResumeJa(postId: number, role: number): Promise<void> {
+  if (!resumeJaReady()) throw new PrepareError(409, "profile/resume_ja.yaml isn't ready: finish it and set `checked: true` (Settings → Profile).");
+  const s = loadResumeJa();
+  const { job } = jobFor(postId, role);
+  await buildJa(postId, role, s, job, baseJaChoices(s), { provider: "base", model: null, note: null, trusted: true });
+  dequeueJa(postId, role);
+}
+
+/** 049: Use it anyway, for both Japanese documents. */
+export function acceptResumeJa(postId: number, role: number): void {
+  const rows = tailoredJaRows(postId, role);
+  if (!rows) throw new PrepareError(404, "No Japanese documents yet");
+  for (const r of JA_KINDS) q.accept.run(rows[r].id);
+  logEvent(postId, "resume_ja_accepted", { role, warnings: JSON.parse(rows.rirekisho.warnings) });
+}
+
 /** The base resume of a variant, for checking resume.yaml before you tick it. */
 export async function previewVariant(variantId: string): Promise<{ pdf: Buffer; pages: number; dropped: string[] }> {
   const s = loadResumeSource();
@@ -242,5 +329,40 @@ export function resumeView(postId: number, role: number) {
           file: path.basename(r.pdf_path), edit,
         }
       : null,
+  };
+}
+
+/** 049: everything the Japanese section of the resume card needs for one role. */
+export function resumeJaView(postId: number, role: number) {
+  const w = queueRow(postId, role);
+  const rows = tailoredJaRows(postId, role);
+  const c = rows ? (JSON.parse(rows.rirekisho.choices) as JaChoices) : null;
+  // {{experience}} as the PDF prints it (約2年5か月), and in words for the English translation.
+  const start = checkResumeJa().source?.career_start;
+  const months = start ? Math.max(0, (new Date().getFullYear() - Number(start.slice(0, 4))) * 12 + new Date().getMonth() + 1 - Number(start.slice(5))) : null;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const enExp = months === null ? null : `about ${[Math.floor(months / 12) && plural(Math.floor(months / 12), "year"), months % 12 && plural(months % 12, "month")].filter(Boolean).join(" ") || "1 month"}`;
+  const fill = <T,>(v: T, exp: string | null): T =>
+    exp === null ? v : (JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === "string" ? x.replace(/\{\{\s*experience\s*\}\}/g, exp) : x)) as T);
+  const jaExp = start ? experienceText(start, new Date()) : null;
+  return {
+    japan: isJapan(postId),
+    ready: resumeJaReady(), // resume_ja.yaml checked, finished, photo there
+    wanted: jaWanted(postId, role), // attached to this job's email
+    queue: w?.ja_state && w.ja_state !== "done" ? { state: w.ja_state, error: w.ja_error, note: w.ja_note } : null,
+    docs:
+      rows && c
+        ? {
+            status: rows.rirekisho.status === "ready" && rows.shokumu.status === "ready" ? "ready" : "needs_review",
+            provider: rows.rirekisho.provider, created_at: rows.rirekisho.created_at, note: rows.rirekisho.note,
+            pages: { rirekisho: rows.rirekisho.pages, shokumu: rows.shokumu.pages },
+            files: { rirekisho: path.basename(rows.rirekisho.pdf_path), shokumu: path.basename(rows.shokumu.pdf_path) },
+            changes: JSON.parse(rows.rirekisho.changes) as string[],
+            gaps: JSON.parse(rows.rirekisho.gaps) as string[],
+            warnings: JSON.parse(rows.rirekisho.warnings) as string[],
+            texts: fill({ company_line: c.company_line, motivation: c.motivation, pr: c.pr, pr_highlights: c.pr_highlights, summary: c.summary, highlights: c.highlights, self_pr: c.self_pr }, jaExp),
+            en: c.en ? fill(c.en, enExp) : null,
+          }
+        : null,
   };
 }

@@ -4,11 +4,12 @@ import { Router, type Response } from "express";
 import { claudeVersion } from "../skills/runner.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
-import { acceptResume, claudeState, editResume, PrepareError, previewVariant, resumeView, useBaseResume } from "../prepare/prepare.js";
+import { acceptResume, acceptResumeJa, claudeState, editResume, PrepareError, previewVariant, resumeJaView, resumeView, useBaseResume, useBaseResumeJa } from "../prepare/prepare.js";
 import { attachInstead, DraftError, getDraft } from "../prepare/drafts.js";
 import { chromePath } from "../prepare/resume/render.js";
 import { checkResumeSource, tailoringOn } from "../prepare/resume/source.js";
-import { enqueue, resumeFile, tailoredRow } from "../prepare/resume/store.js";
+import { enqueue, enqueueJa, isJapan, resumeFile, tailoredJaRows, tailoredRow } from "../prepare/resume/store.js";
+import { contentDisposition } from "../lib/content-disposition.js";
 import { checkResumeJa, resumeJaReady } from "../prepare/resume/ja-source.js";
 import { JA_KINDS, JA_TITLES, renderJa, type JaKind } from "../prepare/resume/ja-render.js";
 
@@ -86,6 +87,74 @@ const switchDraft = (post: number, role: number) => {
   if (d && getDraft(d.id)!.resume_mode === "link") attachInstead(d.id);
 };
 
+// ---------- 049: the Japanese 履歴書 + 職務経歴書 of one Japan job (registered before /:post/:role) ----------
+
+const jaView = (res: Response, post: number, role: number) => res.json({ ok: true, tailoring: tailoringOn(), ...resumeJaView(post, role) });
+const needsJa = (post: number) => {
+  needsTailoring();
+  if (!isJapan(post)) throw new PrepareError(400, "The Japanese documents are for Japan jobs only.");
+  if (!resumeJaReady()) throw new PrepareError(409, "Finish profile/resume_ja.yaml and set `checked: true` first (Settings → Profile → Japanese resume).");
+};
+
+resumesRouter.get("/:post/:role/ja", (req, res) => {
+  try {
+    const { post, role } = target(req);
+    jaView(res, post, role);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+resumesRouter.get("/:post/:role/ja/:kind/pdf", (req, res) => {
+  try {
+    const { post, role } = target(req);
+    const kind = req.params.kind as JaKind;
+    if (!JA_KINDS.includes(kind)) throw new PrepareError(404, "Use rirekisho or shokumu");
+    const r = tailoredJaRows(post, role)?.[kind];
+    if (!r) throw new PrepareError(404, "No Japanese documents yet");
+    res.type("application/pdf").setHeader("Content-Disposition", contentDisposition(req.query.download ? "attachment" : "inline", r.pdf_path.split(/[\\/]/).pop()!));
+    res.sendFile(resumeFile(r.pdf_path), (err) => {
+      if (err && !res.headersSent) res.status(404).json({ ok: false, error: "The file is missing" });
+    });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+/** POST …/ja/tailor { note? } — (re)make both Japanese documents: 1 Claude run. */
+resumesRouter.post("/:post/:role/ja/tailor", (req, res) => {
+  try {
+    const { post, role } = target(req);
+    needsJa(post);
+    const note = (req.body as { note?: unknown } | undefined)?.note;
+    enqueueJa(post, role, typeof note === "string" && note.trim() ? note.trim().slice(0, 300) : null);
+    jaView(res, post, role);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+resumesRouter.post("/:post/:role/ja/base", async (req, res) => {
+  try {
+    const { post, role } = target(req);
+    needsJa(post);
+    await useBaseResumeJa(post, role);
+    jaView(res, post, role);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+resumesRouter.post("/:post/:role/ja/accept", (req, res) => {
+  try {
+    const { post, role } = target(req);
+    acceptResumeJa(post, role);
+    jaView(res, post, role);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
 resumesRouter.get("/:post/:role", (req, res) => {
   try {
     const { post, role } = target(req);
@@ -101,7 +170,7 @@ resumesRouter.get("/:post/:role/pdf", (req, res) => {
     const r = tailoredRow(post, role);
     if (!r) throw new PrepareError(404, "No resume yet");
     const name = r.pdf_path.split(/[\\/]/).pop();
-    res.type("application/pdf").setHeader("Content-Disposition", `${req.query.download ? "attachment" : "inline"}; filename="${name}"`);
+    res.type("application/pdf").setHeader("Content-Disposition", contentDisposition(req.query.download ? "attachment" : "inline", name!));
     res.sendFile(resumeFile(r.pdf_path), (err) => {
       if (err && !res.headersSent) res.status(404).json({ ok: false, error: "The file is missing" });
     });

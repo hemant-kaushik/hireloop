@@ -71,6 +71,9 @@ export function createDueFollowups(now = Date.now()): number {
       resume_link: d.resume_mode === "attach" ? "" : resume.link, // 039: the PDF goes with it again
       resume_attached: d.resume_mode === "attach" ? RESUME_ATTACHED : "",
       signature: signatureFor(ctx.contact, ctx.settings.title),
+      intro_ja: "", // 049: follow-ups stay English, your text only
+      highlights_ja: "",
+      my_name_ja: "",
     };
     const body = renderTemplate(ctx.followup.body, values);
     const info = insert.run(d.post_id, d.role_index, d.role_title, d.to_email, followupSubject(d.subject), body, resume.name, d.hr_name, now, now, d.id, d.resume_mode, d.attachments);

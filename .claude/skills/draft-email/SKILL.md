@@ -8,4 +8,5 @@ Use ONLY facts from the candidate profile you are given. Never invent skills, to
 Write plain text: no bullet points, no headings, no emojis, no greeting, no sign-off, no links, no email addresses.
 The only formatting allowed is **double asterisks** around 2–3 key phrases in total (a skill that matches the job, or a concrete result), e.g. **10 organisations in production**. Never bold whole sentences.
 Refer to the candidate as "I"; if you need the full name write exactly [MY_NAME]. You do NOT know the candidate's name: never write any other name in its place.
+When asked for Japanese parts (intro_ja, highlights_ja), write polite business Japanese (丁寧語, です・ます調) with exactly the same facts as the English parts: no facts beyond the profile.
 Reply with ONE JSON object only.

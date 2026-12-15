@@ -19,7 +19,8 @@ import { NO_APPLY_INFO, type ApplyInfo } from "../process/extract-prompt.js";
 import { rowToExtraction, type JobRow } from "../process/job-row.js";
 import type { RoleResult } from "../process/rules.js";
 import { tailoringOn } from "./resume/source.js";
-import { attachmentsOnDisk, enqueue, readyAttachment, resumeBlock } from "./resume/store.js";
+import { attachmentsOnDisk, enqueue, isJapan, jaWanted, readyAttachments, resumeBlock, wantsJa } from "./resume/store.js";
+import { checkResumeJa } from "./resume/ja-source.js";
 
 const DAY = 86_400_000;
 
@@ -285,6 +286,15 @@ type Values = Record<Placeholder, string>;
 
 /** 039: fills {{resume_attached}} when the tailored PDF is attached; empty (line dropped) when the email links the resume. */
 export const RESUME_ATTACHED = "I've attached my resume.";
+/** 049: a Japan email with all three PDFs: the English line names them, and the Japanese body says it in Japanese. */
+export const RESUME_ATTACHED_WITH_JA = "I've attached my resume, along with my 履歴書 (rirekisho) and 職務経歴書 (shokumu keirekisho) in Japanese.";
+export const RESUME_ATTACHED_JA = "履歴書・職務経歴書・英文レジュメを添付いたします。";
+export const RESUME_ATTACHED_JA_EN_ONLY = "英文レジュメを添付いたします。";
+/** 049: between the Japanese and the English version of a Japan email. */
+export const JA_SEPARATOR = "――――――――――――";
+
+/** 049: a Japan job whose email has a Japanese version (email.yaml body_ja). */
+export const bilingual = (settings: EmailSettings, postId: number) => !!settings.body_ja && isJapan(postId);
 
 /** Placeholders whose line is kept when empty: "Hi {{hr_name}}," → "Hi," (021). */
 const KEEP_LINE: string[] = ["hr_name"];
@@ -388,7 +398,11 @@ function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrNa
   const fixedHighlights = fixInventedName(llmParts.highlights, ctx.contact.name);
   const parts: DraftParts = { ...llmParts, intro: fixedIntro.text, highlights: fixedHighlights.text };
   const invented = [...new Set([...fixedIntro.replaced, ...fixedHighlights.replaced])];
-  const fill = (s: string) => balanceBold(s.replaceAll(MY_NAME, name).trim()); // 021: LLM may bold key phrases
+  const fill = (s: string, as = name) => balanceBold(s.replaceAll(MY_NAME, as).trim()); // 021: LLM may bold key phrases
+  // 049: a Japan job: the Japanese version first. Three PDFs when its Japanese documents are (or will be) made.
+  const ja = bilingual(ctx.settings, t.post.id);
+  const jaDocs = mode === "attach" && isJapan(t.post.id) && (jaWanted(t.post.id, t.roleIndex) || wantsJa(t.post.id));
+  const nameJa = (ja && checkResumeJa().source?.name) || name;
   // 023: the details the post asks for, and its subject format.
   const d = detailLines(t.apply.details_requested, parts.details ?? [], ctx.settings.details, name);
   const llmSubject = t.apply.subject_format && parts.subject ? parts.subject.replaceAll(MY_NAME, name).replace(/\s+/g, " ").trim() : "";
@@ -404,10 +418,18 @@ function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrNa
     relevant_experience: resume.relevant_experience ?? "",
     resume_stack: resume.stack ?? "",
     resume_link: mode === "attach" ? "" : resume.link, // 039: an empty value drops the template line
-    resume_attached: mode === "attach" ? RESUME_ATTACHED : "", // 039: only when the PDF goes with the email
+    resume_attached: mode === "attach" ? (jaDocs ? RESUME_ATTACHED_WITH_JA : RESUME_ATTACHED) : "", // 039: only when the PDF goes with the email
     signature: signatureFor(ctx.contact, ctx.settings.title),
+    intro_ja: ja && parts.intro_ja ? fill(parts.intro_ja, nameJa) : "",
+    highlights_ja: ja && parts.highlights_ja ? fill(parts.highlights_ja, nameJa) : "",
+    my_name_ja: nameJa,
   };
+  const valuesJa: Values = { ...values, resume_attached: mode === "attach" ? (jaDocs ? RESUME_ATTACHED_JA : RESUME_ATTACHED_JA_EN_ONLY) : "" };
   const warnings = checkClaims(parts, ctx.profileMd, t.role.tech_stack);
+  if (ja) {
+    if (!parts.intro_ja && !parts.highlights_ja) warnings.push("Claude didn't write the Japanese parts ({{intro_ja}}, {{highlights_ja}}): Regenerate, or write them in the Japanese version yourself.");
+    else warnings.push(...checkClaims({ intro: parts.intro_ja ?? "", highlights: parts.highlights_ja ?? "" }, ctx.profileMd, t.role.tech_stack).map((w) => `Japanese: ${w}`));
+  }
   if (invented.length) {
     warnings.unshift(`The LLM wrote the name ${invented.map((n) => `"${n}"`).join(", ")} instead of yours; it was replaced with ${name || "your name"}. Check the intro.`);
   }
@@ -428,9 +450,10 @@ function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrNa
   if (have.length && !have.some(mentioned)) {
     warnings.push(`The post lists ${have.join(", ")} as good to have and your profile has it, but the email doesn't mention it: Regenerate or add a line.`);
   }
+  const english = renderTemplate(d.lines.length ? withDetailsSlot(ctx.settings.body) : ctx.settings.body, values);
   return {
-    subject: postSubject || renderSubject(ctx.settings.subject, values),
-    body: renderTemplate(d.lines.length ? withDetailsSlot(ctx.settings.body) : ctx.settings.body, values),
+    subject: postSubject || (ja && ctx.settings.subject_ja ? renderSubject(ctx.settings.subject_ja, valuesJa) : renderSubject(ctx.settings.subject, values)),
+    body: ja ? `${renderTemplate(ctx.settings.body_ja!, valuesJa)}\n\n${JA_SEPARATOR}\n\n${english}` : english,
     warnings,
   };
 }
@@ -448,6 +471,7 @@ async function writeParts(ctx: Ctx, t: Target, hint: string | null) {
       resumes: ctx.settings.resumes.map((r) => ({ name: r.name, match: r.match })),
       answerLabels: ctx.settings.details.map((a) => a.label), // labels only: the values never leave the laptop
       niceInProfile: niceInProfile(t.role.nice_to_have ?? [], ctx.profileMd),
+      japanese: bilingual(ctx.settings, t.post.id), // 049: same run, no extra quota
     }),
     schema: DraftSchema,
     postId: t.post.id,
@@ -644,7 +668,7 @@ function queueBlock(d: DraftRow): string | null {
   return recontactReason(d.to_email, preferences.send.recontact_after_days, d.id);
 }
 
-/** 039: the PDF(s) an attach-mode draft is approved with. A follow-up repeats the first email's file. */
+/** 039: the PDF(s) an attach-mode draft is approved with (049: three for a Japan job). A follow-up repeats the first email's files. */
 function filesFor(d: DraftRow) {
   if (d.kind === "followup") {
     const files = attachmentsOnDisk(d.attachments);
@@ -653,7 +677,7 @@ function filesFor(d: DraftRow) {
   }
   const why = resumeBlock(d.post_id, d.role_index);
   if (why) throw new DraftError(409, why);
-  return [readyAttachment(d.post_id, d.role_index)!];
+  return readyAttachments(d.post_id, d.role_index)!;
 }
 
 /** 039: a draft in To review that links the resume switches to attaching a tailored PDF. */

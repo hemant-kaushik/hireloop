@@ -500,3 +500,6 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
 .finder .dropped ul { margin: 4px 0 0; padding-left: 18px; }
 .acc-body > .card.finder { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; background: var(--sunk); }
 .finder .suggestion { background: var(--surface); }
+/* 049: the tailored Japanese texts on the resume card */
+.ja-texts p { margin: 2px 0 8px; white-space: pre-wrap; }
+.ja-texts .muted { margin-top: 6px; }
