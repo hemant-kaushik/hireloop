@@ -159,6 +159,28 @@ Set `checked: true` once both previews look right.
   the same draft run; `{{my_name_ja}}` is `name` in `resume_ja.yaml`. Without `body_ja`, Japan emails stay English.
 - A Japan job costs 3 Claude runs: the email (both languages), the English resume, the Japanese documents.
 
+### English CV and choosing what to attach (050)
+- `profile/cv.yaml` (template `profile/cv.example.yaml`, gitignored) is your full English CV: summary, key
+  achievements, work history, projects (duties, results, tech), personal projects, skills, education, about me. No page
+  limit. Settings → Profile → **English CV** shows its state, lists unfinished fields (`[To fill …]`, `[To confirm …]`,
+  TODO, TBD) and opens **Preview CV**. Set `checked: true` once the preview looks right.
+- Each accepted job has **tick boxes** for what goes with it, at the top of its documents on the Ready card
+  ("Attach:") or the Apply-manually card ("Prepare:"):
+  - Japan jobs: **履歴書, 職務経歴書, English resume**, all ticked. (No English CV.)
+  - Other jobs: **English resume, English CV**, both ticked.
+  - A document whose source file isn't ready is unticked and greyed. At least one stays ticked.
+- Only ticked documents are tailored (one Claude run each), on accept. Ticking one later queues it; unticking keeps
+  its PDF (or lets a queued run finish) but drops it from the email. You preview them, then **Approve** freezes the ticked PDFs with the email
+  (follow-ups repeat them). Approve waits until every ticked document is ready.
+- The `tailor-cv` skill rewrites the CV's summary, picks and orders up to 4 key achievements, orders the projects and
+  picks up to 3 "about me" points, from `cv.yaml` only. Duties, results and tech are never rewritten. The claim check
+  flags new numbers, tech you don't have, unknown names, the hiring company's name and links; flagged CVs wait for
+  **Use it anyway**, **Regenerate…** or **Use base**. Claude never sees your name or contact details.
+- The email's attachment sentence names what's ticked: "I've attached my resume and CV." / "my CV." /
+  `履歴書・職務経歴書・英文レジュメを添付いたします。` Change the ticks while the email is in To review and the sentence is
+  replaced; if you edited it yourself, a warning asks you to check it instead.
+- A non-Japan job with both ticked costs 3 Claude runs: the email, the English resume, the CV.
+
 ### Claude skills (045)
 The model instructions are skill files in `.claude/skills/`: `screen-jobs` (sent to Gemini / Groq), `draft-email` (+ `note.md`) and `tailor-resume` (sent to Claude with your Claude Code login, `claude -p`, no tools). Edit a file and restart the server to change a prompt; you can also run them by hand in Claude Code.
 **No fallback for Claude:** when it's off, not installed, out of usage (paused 1 h) or past `CLAUDE_DAILY_RUNS`, a Draft click says why (HTTP 503), the Process run stops its drafting step with the reason, and resumes stay queued. Everything continues once Claude is back.
@@ -251,8 +273,11 @@ Extension parser tests: open `extension/test/parse.test.html` in Chrome.
 | `GET /api/resumes/ja/status` · `/ja/preview/rirekisho\|shokumu` | 048: resume_ja.yaml state (unfinished fields, photo); the 履歴書 / 職務経歴書 PDF |
 | `GET/PUT /api/resumes/:post/:role` · `POST …/tailor` `/base` `/accept` · `GET …/pdf` | Tailored resume of one role: view / edit, queue it, use the base one, accept warnings, the PDF |
 | `GET /api/resumes/:post/:role/ja` · `…/ja/rirekisho\|shokumu/pdf` · `POST …/ja/tailor` `/ja/base` `/ja/accept` | 049: a Japan job's 履歴書 + 職務経歴書: view, the PDFs (`?download=1`), regenerate `{ note? }`, use the file as it is, accept warnings |
+| `GET /api/resumes/cv/status` · `/cv/preview` | 050: cv.yaml state (unfinished fields); the CV PDF |
+| `GET/PUT /api/resumes/:post/:role/ticks` | 050: which documents a job attaches `{ kinds }`; a newly ticked one is queued |
+| `GET /api/resumes/:post/:role/cv` · `…/cv/pdf` · `POST …/cv/tailor` `/cv/base` `/cv/accept` | 050: a job's English CV: view, the PDF (`?download=1`, `X-Pages`), regenerate `{ note? }`, use the file as it is, accept warnings |
 | `POST /api/drafts/attach-all` · `GET /api/drafts/:id/attachment?i=N` | Switch linking drafts to a tailored PDF / the Nth file frozen with an email (049: a Japan email has three) |
-| `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email` / `resume`: read (or the example), save (checked, backed up), check without saving |
+| `GET/PUT /api/settings/files/:name` · `POST …/check` | `profile` / `preferences` / `email` / `resume` / `resume_ja` / `cv`: read (or the example), save (checked, backed up), check without saving |
 | `GET/PUT /api/settings/preferences` | Preferences as form values; only changed lines are rewritten |
 | `GET /api/settings/secrets` · `POST /api/settings/test/llm` · `/test/gmail` | Which keys are set (never their values); free key test (lists models); Gmail login test |
 | `GET /api/today` | Overview drawer (Today) + side-menu counts: what needs you, 7-day funnel, up next, recent activity, send status |

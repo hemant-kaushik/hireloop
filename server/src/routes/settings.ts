@@ -15,7 +15,7 @@ function fail(res: Response, err: unknown) {
 }
 const nameOr404 = (name: string, res: Response) => {
   if (isSettingsName(name)) return name;
-  res.status(404).json({ ok: false, error: "Unknown settings file (profile, preferences, email, resume or resume_ja)" });
+  res.status(404).json({ ok: false, error: "Unknown settings file (profile, preferences, email, resume, resume_ja or cv)" });
   return null;
 };
 
