@@ -6,7 +6,7 @@ import { LlmBudgetError } from "../llm/gateway.js";
 import { salaryFrom } from "../lib/salary.js";
 import { COUNTRIES, japanFacts, type Country } from "../lib/country.js";
 import { tailoringOn } from "../prepare/resume/source.js";
-import { dequeuePost, enqueue, queueRow, tailoredRow } from "../prepare/resume/store.js";
+import { dequeuePost, enqueueDocs, queueRow, tailoredRow } from "../prepare/resume/store.js";
 import { createDraft, DraftError, EMAILABLE, EMAILABLE_SQL, rejectDraft, reopenDraft, setDecision, DRAFTABLE_SQL, type Decision } from "../prepare/drafts.js";
 import { checkEmailSettings } from "../lib/email-settings.js";
 import { editNote, markApplied, notesFor, writeNote, type NoteRow } from "../prepare/notes.js";
@@ -263,7 +263,7 @@ postsRouter.post("/:id/decision", async (req, res) => {
   if (p.status === "no_email" && tailoringOn()) {
     const job = db.prepare("SELECT best_role FROM jobs WHERE post_id = ?").get(id) as { best_role: number | null } | undefined;
     const role = job?.best_role ?? 0;
-    if (job && !tailoredRow(id, role) && !queueRow(id, role)) enqueue(id, role);
+    if (job && !tailoredRow(id, role) && !queueRow(id, role)) enqueueDocs(id, role); // 050: every ticked document
   }
 
   // 046: rejected emails have no list of their own any more, so approving the job again brings its email back to To review.

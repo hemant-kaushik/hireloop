@@ -137,6 +137,13 @@ ${doc.self_pr.length ? `<h2>自己PR</h2>${doc.self_pr.map((x) => `<h3>${t(x.tit
 `);
 }
 
+/** 049: 履歴書_Taro_Yamada.pdf, or Rirekisho.pdf / Shokumu_Keirekisho.pdf without a name_latin. */
+export function jaFileName(kind: JaKind, s: Pick<JaSource, "name_latin">): string {
+  const latin = (s.name_latin ?? "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  if (!latin) return kind === "rirekisho" ? "Rirekisho.pdf" : "Shokumu_Keirekisho.pdf";
+  return `${JA_TITLES[kind]}_${latin}.pdf`;
+}
+
 export async function renderJa(kind: JaKind, s: JaSource, doc: JaDoc = baseJaDoc(s), today = new Date()): Promise<{ pdf: Buffer; pages: number }> {
   const html = kind === "rirekisho" ? rirekishoHtml(s, doc, today) : shokumuHtml(s, doc, today);
   const pdf = await printPdf(html);

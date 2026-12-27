@@ -19,7 +19,8 @@ import { NO_APPLY_INFO, type ApplyInfo } from "../process/extract-prompt.js";
 import { rowToExtraction, type JobRow } from "../process/job-row.js";
 import type { RoleResult } from "../process/rules.js";
 import { tailoringOn } from "./resume/source.js";
-import { attachmentsOnDisk, enqueue, readyAttachment, resumeBlock } from "./resume/store.js";
+import { attachmentsOnDisk, enqueueDocs, isJapan, onTicksChanged, readyAttachments, resumeBlock, tickedKinds, type DocKind } from "./resume/store.js";
+import { checkResumeJa } from "./resume/ja-source.js";
 
 const DAY = 86_400_000;
 
@@ -283,8 +284,30 @@ export function signatureFor(c: Contact, title: string | null): string {
 
 type Values = Record<Placeholder, string>;
 
-/** 039: fills {{resume_attached}} when the tailored PDF is attached; empty (line dropped) when the email links the resume. */
-export const RESUME_ATTACHED = "I've attached my resume.";
+/** 039: {{resume_attached}} is filled when the tailored PDFs are attached; empty (line dropped) when the email links the resume. */
+/**
+ * 050: {{resume_attached}} names the ticked documents. English: "I've attached my resume and CV." / "my CV." /
+ * "my resume, along with my 履歴書 (rirekisho) and 職務経歴書 (shokumu keirekisho) in Japanese."
+ */
+export function attachedLineEn(kinds: readonly DocKind[]): string {
+  const en = [kinds.includes("resume_en") && "resume", kinds.includes("cv_en") && "CV"].filter(Boolean).join(" and ");
+  const ja = [kinds.includes("rirekisho") && "履歴書 (rirekisho)", kinds.includes("shokumu") && "職務経歴書 (shokumu keirekisho)"].filter(Boolean).join(" and ");
+  if (!en && !ja) return "";
+  if (!ja) return `I've attached my ${en}.`;
+  return en ? `I've attached my ${en}, along with my ${ja} in Japanese.` : `I've attached my ${ja} in Japanese.`;
+}
+/** 050: the Japanese version: 履歴書・職務経歴書・英文レジュメ・英文CVを添付いたします。(the ticked ones only). */
+export function attachedLineJa(kinds: readonly DocKind[]): string {
+  const names: Record<DocKind, string> = { rirekisho: "履歴書", shokumu: "職務経歴書", resume_en: "英文レジュメ", cv_en: "英文CV" };
+  const list = (["rirekisho", "shokumu", "resume_en", "cv_en"] as DocKind[]).filter((k) => kinds.includes(k)).map((k) => names[k]);
+  return list.length ? `${list.join("・")}を添付いたします。` : "";
+}
+
+/** 049: between the Japanese and the English version of a Japan email. */
+export const JA_SEPARATOR = "――――――――――――";
+
+/** 049: a Japan job whose email has a Japanese version (email.yaml body_ja). */
+export const bilingual = (settings: EmailSettings, postId: number) => !!settings.body_ja && isJapan(postId);
 
 /** Placeholders whose line is kept when empty: "Hi {{hr_name}}," → "Hi," (021). */
 const KEEP_LINE: string[] = ["hr_name"];
@@ -388,7 +411,11 @@ function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrNa
   const fixedHighlights = fixInventedName(llmParts.highlights, ctx.contact.name);
   const parts: DraftParts = { ...llmParts, intro: fixedIntro.text, highlights: fixedHighlights.text };
   const invented = [...new Set([...fixedIntro.replaced, ...fixedHighlights.replaced])];
-  const fill = (s: string) => balanceBold(s.replaceAll(MY_NAME, name).trim()); // 021: LLM may bold key phrases
+  const fill = (s: string, as = name) => balanceBold(s.replaceAll(MY_NAME, as).trim()); // 021: LLM may bold key phrases
+  // 049: a Japan job: the Japanese version first. Three PDFs when its Japanese documents are (or will be) made.
+  const ja = bilingual(ctx.settings, t.post.id);
+  const kinds = mode === "attach" ? tickedKinds(t.post.id, t.roleIndex) : []; // 050: the sentence names the ticked documents
+  const nameJa = (ja && checkResumeJa().source?.name) || name;
   // 023: the details the post asks for, and its subject format.
   const d = detailLines(t.apply.details_requested, parts.details ?? [], ctx.settings.details, name);
   const llmSubject = t.apply.subject_format && parts.subject ? parts.subject.replaceAll(MY_NAME, name).replace(/\s+/g, " ").trim() : "";
@@ -404,10 +431,18 @@ function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrNa
     relevant_experience: resume.relevant_experience ?? "",
     resume_stack: resume.stack ?? "",
     resume_link: mode === "attach" ? "" : resume.link, // 039: an empty value drops the template line
-    resume_attached: mode === "attach" ? RESUME_ATTACHED : "", // 039: only when the PDF goes with the email
+    resume_attached: attachedLineEn(kinds), // 039: only when the PDFs go with the email
     signature: signatureFor(ctx.contact, ctx.settings.title),
+    intro_ja: ja && parts.intro_ja ? fill(parts.intro_ja, nameJa) : "",
+    highlights_ja: ja && parts.highlights_ja ? fill(parts.highlights_ja, nameJa) : "",
+    my_name_ja: nameJa,
   };
+  const valuesJa: Values = { ...values, resume_attached: attachedLineJa(kinds) };
   const warnings = checkClaims(parts, ctx.profileMd, t.role.tech_stack);
+  if (ja) {
+    if (!parts.intro_ja && !parts.highlights_ja) warnings.push("Claude didn't write the Japanese parts ({{intro_ja}}, {{highlights_ja}}): Regenerate, or write them in the Japanese version yourself.");
+    else warnings.push(...checkClaims({ intro: parts.intro_ja ?? "", highlights: parts.highlights_ja ?? "" }, ctx.profileMd, t.role.tech_stack).map((w) => `Japanese: ${w}`));
+  }
   if (invented.length) {
     warnings.unshift(`The LLM wrote the name ${invented.map((n) => `"${n}"`).join(", ")} instead of yours; it was replaced with ${name || "your name"}. Check the intro.`);
   }
@@ -428,9 +463,10 @@ function compose(ctx: Ctx, t: Target, llmParts: DraftParts, resume: Resume, hrNa
   if (have.length && !have.some(mentioned)) {
     warnings.push(`The post lists ${have.join(", ")} as good to have and your profile has it, but the email doesn't mention it: Regenerate or add a line.`);
   }
+  const english = renderTemplate(d.lines.length ? withDetailsSlot(ctx.settings.body) : ctx.settings.body, values);
   return {
-    subject: postSubject || renderSubject(ctx.settings.subject, values),
-    body: renderTemplate(d.lines.length ? withDetailsSlot(ctx.settings.body) : ctx.settings.body, values),
+    subject: postSubject || (ja && ctx.settings.subject_ja ? renderSubject(ctx.settings.subject_ja, valuesJa) : renderSubject(ctx.settings.subject, values)),
+    body: ja ? `${renderTemplate(ctx.settings.body_ja!, valuesJa)}\n\n${JA_SEPARATOR}\n\n${english}` : english,
     warnings,
   };
 }
@@ -448,6 +484,7 @@ async function writeParts(ctx: Ctx, t: Target, hint: string | null) {
       resumes: ctx.settings.resumes.map((r) => ({ name: r.name, match: r.match })),
       answerLabels: ctx.settings.details.map((a) => a.label), // labels only: the values never leave the laptop
       niceInProfile: niceInProfile(t.role.nice_to_have ?? [], ctx.profileMd),
+      japanese: bilingual(ctx.settings, t.post.id), // 049: same run, no extra quota
     }),
     schema: DraftSchema,
     postId: t.post.id,
@@ -509,7 +546,7 @@ export async function createDraft(postId: number, roleIndex?: number): Promise<D
     draft: Number(lastInsertRowid), role: t.role.title, to, resume: chosen.name, llm_resume: res.data.resume ?? null,
     details_missing: hasFillIn(`${c.subject}\n${c.body}`) || undefined, provider: res.provider, model: res.model, warnings: c.warnings.length,
   });
-  if (mode === "attach") enqueue(postId, t.roleIndex); // 038: the resume is prepared in the background
+  if (mode === "attach") enqueueDocs(postId, t.roleIndex); // 038/050: the ticked documents are prepared in the background
   return getDraft(Number(lastInsertRowid))!;
 }
 
@@ -644,7 +681,7 @@ function queueBlock(d: DraftRow): string | null {
   return recontactReason(d.to_email, preferences.send.recontact_after_days, d.id);
 }
 
-/** 039: the PDF(s) an attach-mode draft is approved with. A follow-up repeats the first email's file. */
+/** 039: the PDF(s) an attach-mode draft is approved with (049: three for a Japan job). A follow-up repeats the first email's files. */
 function filesFor(d: DraftRow) {
   if (d.kind === "followup") {
     const files = attachmentsOnDisk(d.attachments);
@@ -653,7 +690,7 @@ function filesFor(d: DraftRow) {
   }
   const why = resumeBlock(d.post_id, d.role_index);
   if (why) throw new DraftError(409, why);
-  return [readyAttachment(d.post_id, d.role_index)!];
+  return readyAttachments(d.post_id, d.role_index)!;
 }
 
 /** 039: a draft in To review that links the resume switches to attaching a tailored PDF. */
@@ -665,13 +702,14 @@ export function attachInstead(id: number): DraftRow {
   const settings = loadEmailSettings();
   const links = settings.resumes.map((r) => r.link);
   // The link line goes; if the template has {{resume_attached}}, its sentence takes the first link line's place.
-  const say = placeholdersIn(settings.body).includes("resume_attached") && !d.body.includes(RESUME_ATTACHED);
+  const line = attachedLineEn(tickedKinds(d.post_id, d.role_index));
+  const say = placeholdersIn(settings.body).includes("resume_attached") && !d.body.includes(line);
   let replaced = false;
   const body = d.body
     .split("\n")
     .flatMap((l) => {
       if (!links.some((x) => l.includes(x))) return [l];
-      if (say && !replaced) return (replaced = true), [RESUME_ATTACHED];
+      if (say && !replaced) return (replaced = true), [line];
       return [];
     })
     .join("\n")
@@ -746,3 +784,36 @@ function requeue(id: number, from: "failed" | "test_sent", event: string): Draft
 }
 export const retryDraft = (id: number) => requeue(id, "failed", "draft_retry");
 export const sendRealDraft = (id: number) => requeue(id, "test_sent", "draft_send_real");
+
+/**
+ * 050: you changed a job's ticks. Its email in To review (attaching, not linking) gets the new attachment sentence in
+ * place of the old one, in both languages; if you edited that sentence, a warning asks you to check it instead.
+ */
+export function retextAttachLine(postId: number, role: number, before: readonly DocKind[], after: readonly DocKind[]): void {
+  const d = db.prepare("SELECT * FROM drafts WHERE post_id = ? AND role_index = ? AND kind = 'email' AND status = 'drafted' AND resume_mode = 'attach'").get(postId, role) as DraftRow | undefined;
+  if (!d) return;
+  let settings: EmailSettings | null = null;
+  try {
+    settings = loadEmailSettings();
+  } catch {
+    /* email.yaml broke: replace what we find, warn about nothing */
+  }
+  const uses = (t: string | null | undefined) => !!t && placeholdersIn(t).includes("resume_attached");
+  let body = d.body;
+  const missed: string[] = [];
+  const pairs: [string, string, boolean][] = [
+    [attachedLineJa(before), attachedLineJa(after), body.includes(JA_SEPARATOR) && uses(settings?.body_ja)],
+    [attachedLineEn(before), attachedLineEn(after), uses(settings?.body)],
+  ];
+  for (const [from, to, expected] of pairs) {
+    if (!from || from === to) continue;
+    if (body.includes(from)) body = body.replace(from, to);
+    else if (expected) missed.push(to);
+  }
+  const old = JSON.parse(d.warnings) as string[];
+  const warnings = [...old.filter((w) => !w.startsWith(CHECK_LINE)), ...(missed.length ? [`${CHECK_LINE} it should now say: ${missed.map((x) => `"${x}"`).join(" / ")}`] : [])];
+  db.prepare("UPDATE drafts SET body = ?, warnings = ?, updated_at = ? WHERE id = ?").run(body, JSON.stringify(warnings), Date.now(), d.id);
+  logEvent(postId, "draft_attach_line", { draft: d.id, kinds: after, replaced: body !== d.body, warned: missed.length > 0 });
+}
+const CHECK_LINE = "Check the attachment sentence (you edited it):";
+onTicksChanged(retextAttachLine);

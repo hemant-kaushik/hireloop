@@ -31,9 +31,16 @@ const DetailSchema = z.object({
 });
 export type DetailReply = z.infer<typeof DetailSchema>;
 
+/** 049: a Japanese slot; a missing or unusable one is null (the card then warns), never a failed draft. */
+const jaSlot = (max: number) =>
+  z.preprocess((v) => (typeof v === "string" ? v.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim() : null), z.string().min(10).max(max).nullable()).catch(null);
+
 export const DraftSchema = z.object({
   intro: slot(500),
   highlights: slot(1000),
+  // 049: Japan jobs with a body_ja in email.yaml (same run, no extra quota)
+  intro_ja: jaSlot(400).optional(),
+  highlights_ja: jaSlot(800).optional(),
   // 023 (all optional, so a reply without them still works):
   resume: optStr(100).optional(),
   subject: optStr(300).optional(),
@@ -104,6 +111,7 @@ export type DraftPromptInput = {
   resumes?: { name: string; match: string[] }[]; // 023: the LLM picks one when there are several
   answerLabels?: string[]; // 023: labels of the owner's saved answers (email.yaml details); values stay local
   niceInProfile?: string[]; // 023: the good-to-have skills the profile really has (checked in code)
+  japanese?: boolean; // 049: a Japan job: also write intro_ja / highlights_ja
 };
 
 export function buildDraftPrompt(input: DraftPromptInput): string {
@@ -118,6 +126,7 @@ export function buildDraftPrompt(input: DraftPromptInput): string {
   if (a?.subject_format) keys.push('"subject": "…"');
   if (asked.length) keys.push('"details": [{"asked": "…", "answer": "…" or null, "value": "…" or null, "in_template": false}]');
   if (hasApply) keys.push('"post_notes": ["…"]');
+  if (input.japanese) keys.push('"intro_ja": "…"', '"highlights_ja": "…"');
 
   return `The email template (the parts in {{…}} are filled in by the app; you write {{intro}} and {{highlights}}):
 """
@@ -180,6 +189,15 @@ Across both parts, wrap 2–3 key phrases (the skills this job asks for that the
 - "post_notes": up to 3 short notes ONLY for instructions this email can't follow by itself: the post wants the resume attached (this email sends a link), a form or another channel to apply on, a deadline, a document to include. Not the address to send to and not the subject (the app handles both). [] if none.`
       : ""
   }
+${
+    input.japanese
+      ? `
+This is a job at a company in Japan: the email also has a Japanese version. Write in Japanese too:
+- "intro_ja": the same as intro, in polite business Japanese (丁寧語, です・ます), 1 sentence. Write ${MY_NAME} for the name if you need it.
+- "highlights_ja": the same as highlights, in polite business Japanese, 2–3 sentences.
+Keep tool names in English letters (Node.js, React). No facts beyond the profile. The same **bold** rule applies.`
+      : ""
+  }
 ${input.hint ? `\nThe candidate asks: ${input.hint.slice(0, 300)}\n` : ""}
 Reply with JSON exactly like: {${keys.join(", ")}}`;
 }
@@ -225,8 +243,9 @@ export function niceInProfile(nice: string[], profileMd: string): string[] {
 const AI_WORDS = /\b(ai|llms?|genai|generative ai|rag|langchain|langgraph|openai|agents?|agentic|mcp)\b/i;
 
 /** Free local checks on the LLM's text, shown as warnings on the draft card. */
-export function checkClaims(parts: DraftParts, profileMd: string, stack: string[]): string[] {
-  const text = `${parts.intro}\n${parts.highlights}`.replace(/\*\*/g, ""); // 021: bold markers aren't claims
+export function checkClaims(parts: Pick<DraftParts, "intro" | "highlights">, profileMd: string, stack: string[]): string[] {
+  // 021: bold markers aren't claims; 049: NFKC turns full-width digits (４) into ASCII for the Japanese parts.
+  const text = `${parts.intro}\n${parts.highlights}`.replace(/\*\*/g, "").normalize("NFKC");
   const warnings: string[] = [];
   const missing = stack.filter((t) => hasTerm(text, t) && !hasTerm(profileMd, t));
   if (missing.length) warnings.push(`Mentions ${missing.join(", ")}, which isn't in profile.md.`);

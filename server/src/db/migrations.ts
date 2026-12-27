@@ -347,4 +347,26 @@ export const MIGRATIONS: string[] = [
     UNIQUE (board, slug)
   );
   `,
+
+  // v17 — 049: the Japanese 履歴書 + 職務経歴書 for a Japan job, tailored in the same queue row after the English resume.
+  // NULL = not wanted (not a Japan job, or resume_ja.yaml not ready when queued).
+  `
+  ALTER TABLE prepare_queue ADD COLUMN ja_state TEXT;   -- NULL | queued | running | done | failed
+  ALTER TABLE prepare_queue ADD COLUMN ja_error TEXT;
+  ALTER TABLE prepare_queue ADD COLUMN ja_note TEXT;    -- your "regenerate" note for the Japanese documents
+  `,
+
+  // v18 — 050: which documents a job attaches (tick boxes), and the English CV in the same queue row.
+  `
+  CREATE TABLE attach_choice (
+    post_id     INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    role_index  INTEGER NOT NULL,
+    kinds       TEXT NOT NULL,     -- JSON list of resume_en | cv_en | rirekisho | shokumu
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (post_id, role_index)
+  );
+  ALTER TABLE prepare_queue ADD COLUMN cv_state TEXT;   -- NULL | queued | running | done | failed
+  ALTER TABLE prepare_queue ADD COLUMN cv_error TEXT;
+  ALTER TABLE prepare_queue ADD COLUMN cv_note TEXT;    -- your "regenerate" note for the CV
+  `,
 ];

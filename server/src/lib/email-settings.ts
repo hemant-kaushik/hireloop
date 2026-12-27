@@ -18,6 +18,9 @@ export type EmailSettings = {
   resumes: Resume[];
   subject: string;
   body: string;
+  /** 049: optional Japanese version for Japan jobs: the email is body_ja, a line, then body. */
+  subject_ja: string | null;
+  body_ja: string | null;
   followup: FollowupSettings | null;
   details: DetailAnswer[];
 };
@@ -25,9 +28,10 @@ export type EmailSettings = {
 /** Filled locally. `intro` and `highlights` are the only slots the LLM writes. `details` (023): the details the post asks for. */
 export const PLACEHOLDERS = [
   "hr_name", "my_name", "role", "company", "intro", "highlights", "details", "relevant_experience", "resume_stack", "resume_link", "resume_attached", "signature",
+  "intro_ja", "highlights_ja", "my_name_ja", // 049: Japan jobs (my_name_ja = `name` in resume_ja.yaml)
 ] as const;
 export type Placeholder = (typeof PLACEHOLDERS)[number];
-export const LLM_SLOTS = ["intro", "highlights"] as const;
+export const LLM_SLOTS = ["intro", "highlights", "intro_ja", "highlights_ja"] as const;
 /** Written per post, so a follow-up (your text only) can't use them. */
 const NOT_IN_FOLLOWUP = [...LLM_SLOTS, "details"];
 
@@ -43,7 +47,7 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
   const warnings: string[] = [];
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { errors: ["The file must be a YAML mapping."], warnings };
   const o = raw as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (!["title", "resumes", "subject", "body", "followup", "details"].includes(k)) warnings.push(`Unknown key \`${k}\` is ignored.`);
+  for (const k of Object.keys(o)) if (!["title", "resumes", "subject", "body", "subject_ja", "body_ja", "followup", "details"].includes(k)) warnings.push(`Unknown key \`${k}\` is ignored.`);
 
   const str = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
   const title = str(o.title) || null;
@@ -84,6 +88,15 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
   if (body && !placeholdersIn(body).includes("signature")) warnings.push("The body has no {{signature}}.");
   if (/[{}]{2}/.test(`${subject}\n${body}`.replace(/\{\{\s*[a-z_]+\s*\}\}/g, ""))) warnings.push("Stray `{{` or `}}` in the template.");
 
+  // 049: the Japanese version (optional). Same placeholders; {{intro_ja}} / {{highlights_ja}} are written by Claude.
+  const subject_ja = str(o.subject_ja) || null;
+  const body_ja = typeof o.body_ja === "string" ? o.body_ja.replace(/\r\n/g, "\n").trim() || null : null;
+  if (o.body_ja !== undefined && o.body_ja !== null && typeof o.body_ja !== "string") errors.push("`body_ja` must be text (use `body_ja: |`).");
+  const unknownJa = [...new Set([...placeholdersIn(subject_ja ?? ""), ...placeholdersIn(body_ja ?? "")])].filter((p) => !(PLACEHOLDERS as readonly string[]).includes(p));
+  if (unknownJa.length) errors.push(`Unknown placeholder(s) in subject_ja / body_ja: ${unknownJa.map((p) => `{{${p}}}`).join(", ")}.`);
+  if (subject_ja && !body_ja) warnings.push("`subject_ja` is set but `body_ja` isn't: Japan emails stay English only.");
+  if (body_ja && !placeholdersIn(body_ja).some((p) => p === "intro_ja" || p === "highlights_ja")) warnings.push("`body_ja` has no {{intro_ja}} or {{highlights_ja}}, so its text is the same for every job.");
+
   // followup (016): optional; without it, follow-ups are off.
   let followup: FollowupSettings | null = null;
   if (o.followup === undefined || o.followup === null) warnings.push("No `followup:` block, so follow-ups are off (see email.example.yaml).");
@@ -115,7 +128,7 @@ export function validateEmailSettings(raw: unknown): { settings?: EmailSettings;
     }
   }
 
-  return errors.length ? { errors, warnings } : { settings: { title, resumes, subject, body, followup, details }, errors, warnings };
+  return errors.length ? { errors, warnings } : { settings: { title, resumes, subject, body, subject_ja, body_ja, followup, details }, errors, warnings };
 }
 
 export function checkEmailSettings(): FileStatus & { settings?: EmailSettings } {

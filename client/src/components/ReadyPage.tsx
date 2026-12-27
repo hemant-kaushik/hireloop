@@ -1,5 +1,5 @@
 import { EmailPreview, PhoneLinks } from "../lib/format";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { TailoredResume } from "./TailoredResume";
 import { draftsApi, postsApi, resumeApi, processApi, repliesApi, sendApi, type Draft, type DraftList, type Outcome, type PostList, type ReplyCheck, type RunState, type SendStatus } from "../lib/api";
 import { PostRow } from "./PostParts";
@@ -107,13 +107,18 @@ function DraftEditor({ d, resumes, tailoring, onChange }: { d: Draft; resumes: D
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dirty = to !== d.to_email || subject !== d.subject || body !== d.body;
+  // 050: the server's text as last shown, so a change made by the server (e.g. the attachment sentence after a tick)
+  // isn't mistaken for your edit.
+  const shown = useRef({ to: d.to_email, subject: d.subject, body: d.body });
+  const edited = to !== shown.current.to || subject !== shown.current.subject || body !== shown.current.body;
   const needsDetails = FILL_IN.test(`${subject}\n${body}`); // 023: approve stays off until every [FILL IN] is replaced
   const attaches = d.resume_mode === "attach" && d.kind === "email"; // 039: …and until the PDF is ready
   const noPdf = attaches && (!!d.tailored?.queue || d.tailored?.resume?.status !== "ready");
 
   // Take the server's version when it changes, unless you're in the middle of an edit.
   useEffect(() => {
-    if (dirty) return;
+    if (edited) return;
+    shown.current = { to: d.to_email, subject: d.subject, body: d.body };
     setTo(d.to_email);
     setSubject(d.subject);
     setBody(d.body);
@@ -127,6 +132,7 @@ function DraftEditor({ d, resumes, tailoring, onChange }: { d: Draft; resumes: D
     try {
       const r = await fn();
       if (r) {
+        shown.current = { to: r.draft.to_email, subject: r.draft.subject, body: r.draft.body };
         setTo(r.draft.to_email);
         setSubject(r.draft.subject);
         setBody(r.draft.body);
@@ -190,13 +196,21 @@ function DraftEditor({ d, resumes, tailoring, onChange }: { d: Draft; resumes: D
         <EmailPreview body={body} />
       </details>
 
-      {attaches && <TailoredResume key={`${d.post_id}-${d.role_index}`} postId={d.post_id} role={d.role_index} refreshKey={JSON.stringify(d.tailored)} onChange={onChange} />}
+      {attaches && <TailoredResume key={`${d.post_id}-${d.role_index}`} postId={d.post_id} role={d.role_index} refreshKey={JSON.stringify(d.tailored)} onChange={() => {
+            setError(null); // 050: an old "check the warnings" message goes once you act on the documents
+            onChange();
+          }} />}
       {d.kind === "followup" && d.attached.length > 0 && (
         <div className="small">
-          📎 Attaches the same resume as the first email:{" "}
-          <a href={`/api/drafts/${d.id}/attachment`} target="_blank" rel="noreferrer">
-            {d.attached[0]}
-          </a>
+          📎 Attaches the same {d.attached.length > 1 ? "files" : "resume"} as the first email:{" "}
+          {d.attached.map((name, i) => (
+            <span key={name}>
+              {i > 0 && " · "}
+              <a href={`/api/drafts/${d.id}/attachment?i=${i}`} target="_blank" rel="noreferrer">
+                {name}
+              </a>
+            </span>
+          ))}
         </div>
       )}
       {tailoring && d.kind === "email" && d.resume_mode === "link" && (
@@ -423,9 +437,14 @@ function DraftReadOnly({ d, onChange }: { d: Draft; onChange: () => void }) {
           <span>
             {" "}
             · 📎{" "}
-            <a href={`/api/drafts/${d.id}/attachment`} target="_blank" rel="noreferrer">
-              {d.attached[0]}
-            </a>
+            {d.attached.map((name, i) => (
+              <span key={name}>
+                {i > 0 && " · "}
+                <a href={`/api/drafts/${d.id}/attachment?i=${i}`} target="_blank" rel="noreferrer">
+                  {name}
+                </a>
+              </span>
+            ))}
           </span>
         )}
         {d.status === "approved" && d.approved_at && <span className="muted"> · approved {fmt(d.approved_at)}</span>}

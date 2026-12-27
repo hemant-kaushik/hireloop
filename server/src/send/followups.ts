@@ -7,7 +7,8 @@ import { loadEmailSettings, type Placeholder } from "../lib/email-settings.js";
 import { logEvent } from "../lib/events.js";
 import { contactFromProfile, loadProfile } from "../lib/profile.js";
 import { dayKey, type SendWindow } from "./window.js";
-import { RESUME_ATTACHED, renderTemplate, signatureFor, type DraftRow } from "../prepare/drafts.js";
+import { attachedLineEn, renderTemplate, signatureFor, type DraftRow } from "../prepare/drafts.js";
+import { tickedKinds } from "../prepare/resume/store.js";
 import { rowToExtraction, type JobRow } from "../process/job-row.js";
 
 const DAY = 86_400_000;
@@ -69,8 +70,11 @@ export function createDueFollowups(now = Date.now()): number {
       relevant_experience: resume.relevant_experience ?? "",
       resume_stack: resume.stack ?? "",
       resume_link: d.resume_mode === "attach" ? "" : resume.link, // 039: the PDF goes with it again
-      resume_attached: d.resume_mode === "attach" ? RESUME_ATTACHED : "",
+      resume_attached: d.resume_mode === "attach" ? attachedLineEn(tickedKinds(d.post_id, d.role_index)) : "", // 050: names what's attached
       signature: signatureFor(ctx.contact, ctx.settings.title),
+      intro_ja: "", // 049: follow-ups stay English, your text only
+      highlights_ja: "",
+      my_name_ja: "",
     };
     const body = renderTemplate(ctx.followup.body, values);
     const info = insert.run(d.post_id, d.role_index, d.role_title, d.to_email, followupSubject(d.subject), body, resume.name, d.hr_name, now, now, d.id, d.resume_mode, d.attachments);

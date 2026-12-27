@@ -254,3 +254,34 @@ Stop the sandbox (Ctrl+C). Remove it with `rm -rf data/sandbox` when you're done
 - [ ] Fill in or delete one 【要記入】 in the editor below → Save → it leaves the list.
 - [ ] Break the YAML (e.g. `birth_date: 6/1/2005`) → Save is refused with the reason.
 - [ ] Rename `profile/photo.jpg` → the card warns and the 履歴書 shows 写真なし in red.
+
+## 049 — Japan jobs: tailored 履歴書 + 職務経歴書, three attachments, bilingual email
+Dry run on. Copy `subject_ja` / `body_ja` from `email.example.yaml` into `profile/email.yaml`. `resume_ja.yaml` has no
+unfinished fields and `checked: true`.
+- [ ] Accept one Japan job (Inbox → 🇯🇵 Japan) → Ready: the subject is `subject_ja`; the body is Japanese, a line, then English.
+- [ ] Under **Tailored resume**, **Japanese documents** shows "Tailoring…", then both PDFs with page counts.
+- [ ] Open both PDFs: the 志望動機 has a line about the company; 自己PR / 職務要約 fit the job; nothing you don't have.
+- [ ] **The tailored texts** → **English**: the translation reads right. Check **What changed** and **Gaps**.
+- [ ] **Regenerate…** with a note (e.g. バックエンドを強調) → the note is followed; the English resume isn't redone.
+- [ ] While the Japanese documents are being made, **Approve** says they're still being prepared.
+- [ ] **Approve** → the dry-run email in your inbox has both languages and three attachments in order: 履歴書, 職務経歴書, English resume, with Japanese file names.
+- [ ] **Use base** → both PDFs are your file as it is ("by your resume_ja.yaml, unchanged").
+- [ ] An India job: no Japanese box, English-only email.
+- [ ] Set `checked: false` in `resume_ja.yaml`, accept another Japan job → "Japanese resume not ready …", one attachment, "英文レジュメを添付いたします。".
+- [ ] An Apply-manually Japan job (no email) → Accept → **Download** links for all three PDFs.
+- [ ] Events: `claude_run` with `job: resume_ja`, `resume_ja_tailored`.
+
+## 050 — English CV and choosing what to attach
+Dry run on. `profile/cv.yaml` has no unfinished fields and `checked: true` (after you check **Preview CV**).
+- [ ] Settings → Profile → **English CV**: state, unfinished list empty, **Preview CV** opens your full CV (no page limit, no gaps half a page long).
+- [ ] Accept an India job → Ready: **Attach: English resume ☑ English CV ☑**; the CV box shows "Tailoring the English CV…", then the PDF with its page count.
+- [ ] The email says "I've attached my resume and CV." **Approve** → the dry-run email has two attachments: resume, then `CV_<name>.pdf`.
+- [ ] Open the CV PDF: summary and key achievements fit the job; projects in a sensible order; nothing you don't have. Check **What changed** and **Gaps**.
+- [ ] **Regenerate…** with a note (e.g. lead with the AI projects) → followed; the resume isn't redone. **Use base** → "by your cv.yaml, unchanged".
+- [ ] Untick **English resume** → its box says "Not attached (unticked)", the email line becomes "I've attached my CV.", the CV box can't be unticked (last one). Approve → only the CV is attached.
+- [ ] Edit the attachment sentence yourself, Save, then change a tick → the sentence stays and a warning "Check the attachment sentence (you edited it): …" shows.
+- [ ] A Japan job: **Attach: 履歴書 ☑ 職務経歴書 ☑ English resume ☑**, no CV box. Untick 職務経歴書 → both sentences drop it (`履歴書・英文レジュメを添付いたします。`); Approve → two attachments.
+- [ ] Untick the CV once it's made, then tick it again → the same PDF comes back, no new Claude run.
+- [ ] Set `checked: false` in `cv.yaml`, accept another India job → English CV is greyed "(not ready)"; only the resume goes.
+- [ ] An Apply-manually India job → Accept → "Prepare:" ticks, **Download** links for the resume and the CV.
+- [ ] Events: `attach_choice`, `claude_run` with `job: cv`, `cv_tailored` / `cv_accepted`, `draft_attach_line`.

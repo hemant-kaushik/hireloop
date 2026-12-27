@@ -1,0 +1,56 @@
+# Copy to profile/cv.yaml (gitignored). The English CV (050) is printed ONLY from this file: write only true facts.
+# It's the full, multi-page version of your career (the one-page resume comes from resume.yaml). Non-Japan jobs
+# attach it next to the resume. Text with [To fill], [To confirm], TODO or TBD counts as unfinished: it's marked
+# red in the preview and the CV isn't used until you fill it in or delete it. Open the preview in
+# Settings → Profile, then set `checked: true`.
+# Computed when printed: {{experience}} ("2 years 5 months" since career_start).
+# Your name and contact details never go to Claude; per job, Claude only rewrites the summary, highlights and
+# self-PR and reorders the projects. Duties, results and tech are printed as you wrote them.
+checked: false
+
+name: Taro Yamada
+contact:
+  email: you@example.com
+  phone: "+91-0000000000"         # optional
+  linkedin: linkedin.com/in/your-handle   # optional
+  github: github.com/your-handle  # optional
+  location: Example City, India   # optional
+career_start: 2024-07             # first month of work, for {{experience}}
+
+summary: |
+  Full-stack engineer building web applications with Node.js and React. {{experience}} of experience.
+highlights:
+  - "Shop: designed and built an online store from scratch, now used by 3 teams."
+
+companies:
+  - { period: Jul 2024 – present, name: "Example Co. (Example City, India)", role: Software Engineer (full-time) }
+company_note: "Business: custom web development / Employees: about 50"   # optional
+
+projects:
+  - id: shop
+    name: Shop | Online store
+    period: Jul 2024 – present
+    team: "3"
+    role: Developer
+    duties:
+      - Designed and built the store's catalogue, cart and checkout.
+    results:
+      - Used by 3 teams.
+    tech: [React, Node.js, PostgreSQL]
+personal_projects: []
+
+skills:
+  - { label: Languages, items: [JavaScript, TypeScript] }
+  - { label: Frontend, items: [React.js, Next.js] }
+  - { label: Backend, items: [Node.js, Express.js] }
+
+education:
+  - { period: 2020 – 2024, text: "B.Tech in Computer Science, Example University (Example City, India)" }
+
+activities:
+  - "Japanese-Language Proficiency Test (JLPT) N5: passed (July 2026)"
+
+self_pr:
+  - title: I can own a feature from the screen to the database
+    text: |
+      For {{experience}} I have built web applications used by real businesses.
