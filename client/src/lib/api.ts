@@ -205,6 +205,13 @@ export type ResumeView = {
     changes: string[]; gaps: string[]; warnings: string[]; file: string; edit: ResumeEdit | null;
   } | null;
 };
+/** 050: is cv.yaml usable and finished (Settings → Profile). */
+export type CvStatus = {
+  ok: boolean;
+  ready: boolean; // cv.yaml checked and finished
+  chrome: boolean;
+  file: { path: string; state: "ok" | "missing" | "invalid"; reason?: string; fix?: string; warnings?: string[]; checked: boolean; unfinished: string[] };
+};
 /** 049: the Japanese 履歴書 + 職務経歴書 of one Japan job. */
 export type JaKind = "rirekisho" | "shokumu";
 export type JaTexts = {
@@ -223,6 +230,28 @@ export type ResumeJaView = {
     changes: string[]; gaps: string[]; warnings: string[];
     texts: JaTexts & { company_line: string };
     en: Partial<JaTexts> | null;
+  } | null;
+};
+/** 050: which documents a job attaches. */
+export type DocKind = "rirekisho" | "shokumu" | "resume_en" | "cv_en";
+export type TicksView = {
+  ok: boolean;
+  japan: boolean;
+  kinds: DocKind[];
+  allowed: { kind: DocKind; title: string; ready: boolean }[];
+};
+/** 050: the English CV of one non-Japan job. */
+export type CvTexts = { summary: string; highlights: string[]; project_order: string[]; self_pr: { title: string; text: string }[] };
+export type CvView = {
+  ok: boolean;
+  tailoring: boolean;
+  japan: boolean;
+  ready: boolean; // cv.yaml checked and finished
+  wanted: boolean; // ticked: attached to this job's email
+  queue: { state: "queued" | "running" | "failed"; error: string | null; note: string | null } | null;
+  cv: {
+    status: "ready" | "needs_review"; pages: number; provider: string | null; created_at: number; note: string | null; file: string;
+    changes: string[]; gaps: string[]; warnings: string[]; texts: CvTexts;
   } | null;
 };
 export type ResumeJaStatus = {
@@ -261,6 +290,9 @@ export const resumeApi = {
   // 048: Japanese 履歴書 / 職務経歴書
   jaStatus: () => getJSON<ResumeJaStatus>("/api/resumes/ja/status"),
   jaPreviewUrl: (kind: "rirekisho" | "shokumu") => `/api/resumes/ja/preview/${kind}`,
+  // 050: English CV
+  cvStatus: () => getJSON<CvStatus>("/api/resumes/cv/status"),
+  cvPreviewUrl: () => "/api/resumes/cv/preview",
   // 049: per job
   ja: {
     get: async (post: number, role: number) => {
@@ -272,6 +304,22 @@ export const resumeApi = {
     base: (post: number, role: number) => postJSON<ResumeJaView>(`${one_(post, role)}/ja/base`),
     accept: (post: number, role: number) => postJSON<ResumeJaView>(`${one_(post, role)}/ja/accept`),
     pdfUrl: (post: number, role: number, kind: JaKind, version?: number) => `${one_(post, role)}/ja/${kind}/pdf?v=${version ?? 0}`,
+  },
+  // 050: ticks and the English CV, per job
+  ticks: {
+    get: (post: number, role: number) => getJSON<TicksView>(`${one_(post, role)}/ticks`),
+    set: (post: number, role: number, kinds: DocKind[]) => sendJSON<TicksView>("PUT", `${one_(post, role)}/ticks`, { kinds }),
+  },
+  cv: {
+    get: async (post: number, role: number) => {
+      const r = await getJSON<CvView & { error?: string }>(`${one_(post, role)}/cv`);
+      if (!r.ok) throw new Error(r.error ?? "Could not load the English CV");
+      return r;
+    },
+    tailor: (post: number, role: number, note: string) => postJSON<CvView>(`${one_(post, role)}/cv/tailor`, { note }),
+    base: (post: number, role: number) => postJSON<CvView>(`${one_(post, role)}/cv/base`),
+    accept: (post: number, role: number) => postJSON<CvView>(`${one_(post, role)}/cv/accept`),
+    pdfUrl: (post: number, role: number, version?: number) => `${one_(post, role)}/cv/pdf?v=${version ?? 0}`,
   },
   attachAll: () => postJSON<{ ok: boolean; switched: number }>("/api/drafts/attach-all"),
 };
@@ -395,7 +443,7 @@ export const statsApi = { get: (days: number) => getJSON<Stats>(`/api/stats?days
 
 // ---------- settings + wizard (018) ----------
 
-export type SettingsName = "profile" | "preferences" | "email" | "resume" | "resume_ja";
+export type SettingsName = "profile" | "preferences" | "email" | "resume" | "resume_ja" | "cv";
 export type PrefsValues = {
   roles: string[];
   my_experience_years: number;

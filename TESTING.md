@@ -270,3 +270,18 @@ unfinished fields and `checked: true`.
 - [ ] Set `checked: false` in `resume_ja.yaml`, accept another Japan job → "Japanese resume not ready …", one attachment, "英文レジュメを添付いたします。".
 - [ ] An Apply-manually Japan job (no email) → Accept → **Download** links for all three PDFs.
 - [ ] Events: `claude_run` with `job: resume_ja`, `resume_ja_tailored`.
+
+## 050 — English CV and choosing what to attach
+Dry run on. `profile/cv.yaml` has no unfinished fields and `checked: true` (after you check **Preview CV**).
+- [ ] Settings → Profile → **English CV**: state, unfinished list empty, **Preview CV** opens your full CV (no page limit, no gaps half a page long).
+- [ ] Accept an India job → Ready: **Attach: English resume ☑ English CV ☑**; the CV box shows "Tailoring the English CV…", then the PDF with its page count.
+- [ ] The email says "I've attached my resume and CV." **Approve** → the dry-run email has two attachments: resume, then `CV_<name>.pdf`.
+- [ ] Open the CV PDF: summary and key achievements fit the job; projects in a sensible order; nothing you don't have. Check **What changed** and **Gaps**.
+- [ ] **Regenerate…** with a note (e.g. lead with the AI projects) → followed; the resume isn't redone. **Use base** → "by your cv.yaml, unchanged".
+- [ ] Untick **English resume** → its box says "Not attached (unticked)", the email line becomes "I've attached my CV.", the CV box can't be unticked (last one). Approve → only the CV is attached.
+- [ ] Edit the attachment sentence yourself, Save, then change a tick → the sentence stays and a warning "Check the attachment sentence (you edited it): …" shows.
+- [ ] A Japan job: **Attach: 履歴書 ☑ 職務経歴書 ☑ English resume ☑**, no CV box. Untick 職務経歴書 → both sentences drop it (`履歴書・英文レジュメを添付いたします。`); Approve → two attachments.
+- [ ] Untick the CV once it's made, then tick it again → the same PDF comes back, no new Claude run.
+- [ ] Set `checked: false` in `cv.yaml`, accept another India job → English CV is greyed "(not ready)"; only the resume goes.
+- [ ] An Apply-manually India job → Accept → "Prepare:" ticks, **Download** links for the resume and the CV.
+- [ ] Events: `attach_choice`, `claude_run` with `job: cv`, `cv_tailored` / `cv_accepted`, `draft_attach_line`.

@@ -126,7 +126,7 @@ export const forms = (w: string) => {
 };
 
 /** Capitalised or tool-like words in `t` (not just a sentence's first word) that `known` doesn't have. */
-function unknownNames(t: string, known: Set<string>): string[] {
+export function unknownNames(t: string, known: Set<string>): string[] {
   const out: string[] = [];
   for (const sentence of t.split(/(?<=[.!?;:])\s+/)) {
     words(sentence).forEach((w, i) => {

@@ -503,3 +503,9 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius
 /* 049: the tailored Japanese texts on the resume card */
 .ja-texts p { margin: 2px 0 8px; white-space: pre-wrap; }
 .ja-texts .muted { margin-top: 6px; }
+
+/* 050: which documents a job attaches */
+.attach-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 12px; border: 1px dashed var(--line); border-radius: 10px; }
+.attach-choice label { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; cursor: pointer; }
+.attach-choice input[type="checkbox"] { display: inline-block; width: auto; margin: 0; }
+.attach-choice input:disabled + * { cursor: default; }

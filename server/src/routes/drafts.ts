@@ -15,7 +15,7 @@ import { createDueFollowups } from "../send/followups.js";
 import type { RoleResult } from "../process/rules.js";
 import { PrepareError, resumeView } from "../prepare/prepare.js";
 import { tailoringOn } from "../prepare/resume/source.js";
-import { enqueue, parseAttachments, resumeFile } from "../prepare/resume/store.js";
+import { enqueueDocs, parseAttachments, resumeFile } from "../prepare/resume/store.js";
 import { contentDisposition } from "../lib/content-disposition.js";
 
 export const draftsRouter = Router();
@@ -237,7 +237,7 @@ draftsRouter.post("/attach-all", (_req, res) => {
     const rows = db.prepare("SELECT id FROM drafts WHERE status = 'drafted' AND kind = 'email' AND resume_mode = 'link'").all() as { id: number }[];
     for (const r of rows) {
       const d = attachInstead(r.id);
-      enqueue(d.post_id, d.role_index);
+      enqueueDocs(d.post_id, d.role_index);
     }
     res.json({ ok: true, switched: rows.length });
   } catch (err) {

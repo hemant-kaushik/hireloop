@@ -2,7 +2,7 @@
 // one-page PDF and store it. 045: Claude only (skills/claude.ts: shared limits, no fallback); while Claude can't run,
 // jobs stay queued. Every run is logged to `events`.
 // 049: a Japan job's row may also want the Japanese 履歴書 + 職務経歴書 (`ja_state`): one more Claude run in the same slot,
-// after the English resume.
+// after the English resume. 050: another job's row may want the English CV (`cv_state`), the same way.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -13,7 +13,10 @@ import { checkEmailSettings } from "../lib/email-settings.js";
 import { logEvent } from "../lib/events.js";
 import { renderOnePage } from "./resume/render.js";
 import { loadResumeSource, sectionsOf, tailoringOn, type ResumeSource, type ResumeVariant } from "./resume/source.js";
-import { dequeue, dequeueJa, isJapan, jaWanted, onEnqueue, queueRow, resumeFile, tailoredJaRows, tailoredRow, type QueueRow } from "./resume/store.js";
+import { addTicks, cvWanted, dequeue, dequeueCv, dequeueJa, isJapan, jaWanted, onEnqueue, queueRow, resumeFile, tailoredCvRow, tailoredJaRows, tailoredRow, type QueueRow } from "./resume/store.js";
+import { checkCv, cvReady, experienceTextEn, loadCv, type CvSource } from "./resume/cv-source.js";
+import { cvFileName, renderCv } from "./resume/cv-render.js";
+import { applyCvChoices, baseCvChoices, buildCvPrompt, checkCvClaims, CV_SYSTEM_PROMPT, CvChoicesSchema, type CvChoices } from "./resume/cv-tailor.js";
 import { checkResumeJa, experienceText, loadResumeJa, resumeJaReady, type JaSource } from "./resume/ja-source.js";
 import { JA_KINDS, jaFileName, renderJa } from "./resume/ja-render.js";
 import { applyJaChoices, baseJaChoices, buildJaPrompt, checkJaClaims, JaChoicesSchema, RESUME_JA_SYSTEM_PROMPT, type JaChoices } from "./resume/ja-tailor.js";
@@ -32,18 +35,26 @@ const q = {
   post: db.prepare("SELECT id, text, source, parse_quality FROM posts WHERE id = ?"),
   job: db.prepare("SELECT * FROM jobs WHERE post_id = ?"),
   draft: db.prepare("SELECT resume FROM drafts WHERE post_id = ? AND role_index = ? AND kind = 'email'"),
-  // 049: a row is picked for its English resume, or for its Japanese documents once the English one is settled.
-  next: db.prepare(`SELECT * FROM prepare_queue WHERE state = 'queued' OR (ja_state = 'queued' AND state IN ('done', 'failed'))
+  // 049/050: a row is picked for its English resume, or for its Japanese documents / CV once the English one is settled.
+  next: db.prepare(`SELECT * FROM prepare_queue WHERE state = 'queued' OR ((ja_state = 'queued' OR cv_state = 'queued') AND state IN ('done', 'failed'))
     ORDER BY updated_at ASC, id ASC LIMIT 1`),
   waiting: db.prepare(
     `UPDATE prepare_queue SET state = 'queued' WHERE state = 'waiting_jd'
        AND post_id IN (SELECT id FROM posts WHERE parse_quality != 'truncated')`,
   ),
   state: db.prepare("UPDATE prepare_queue SET state = ?, error = ?, updated_at = ? WHERE id = ? AND rev = ?"),
-  recover: db.prepare("UPDATE prepare_queue SET state = CASE WHEN state = 'running' THEN 'queued' ELSE state END, ja_state = CASE WHEN ja_state = 'running' THEN 'queued' ELSE ja_state END"),
+  recover: db.prepare("UPDATE prepare_queue SET state = CASE WHEN state = 'running' THEN 'queued' ELSE state END, ja_state = CASE WHEN ja_state = 'running' THEN 'queued' ELSE ja_state END, cv_state = CASE WHEN cv_state = 'running' THEN 'queued' ELSE cv_state END"),
   // Only while this run still owns it: Regenerate (back to queued) or Use base (NULL) meanwhile drops this run's result.
   jaState: db.prepare("UPDATE prepare_queue SET ja_state = ?, ja_error = ?, updated_at = ? WHERE id = ? AND ja_state = 'running'"),
   jaClaim: db.prepare("UPDATE prepare_queue SET ja_state = 'running', ja_error = NULL WHERE id = ? AND ja_state = 'queued'"),
+  cvState: db.prepare("UPDATE prepare_queue SET cv_state = ?, cv_error = ?, updated_at = ? WHERE id = ? AND cv_state = 'running'"),
+  cvClaim: db.prepare("UPDATE prepare_queue SET cv_state = 'running', cv_error = NULL WHERE id = ? AND cv_state = 'queued'"),
+  saveCv: db.prepare(`
+    INSERT INTO tailored_resumes (post_id, role_index, kind, variant, status, choices, changes, gaps, warnings, pdf_path, pages, provider, model, note, created_at)
+    VALUES (?, ?, 'cv_en', 'cv', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (post_id, role_index, kind) DO UPDATE SET variant = excluded.variant, status = excluded.status, choices = excluded.choices,
+      changes = excluded.changes, gaps = excluded.gaps, warnings = excluded.warnings, pdf_path = excluded.pdf_path, pages = excluded.pages,
+      provider = excluded.provider, model = excluded.model, note = excluded.note, created_at = excluded.created_at`),
   saveJa: db.prepare(`
     INSERT INTO tailored_resumes (post_id, role_index, kind, variant, status, choices, changes, gaps, warnings, pdf_path, pages, provider, model, note, created_at)
     VALUES (?, ?, ?, 'ja', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -130,6 +141,22 @@ async function buildJa(postId: number, role: number, s: JaSource, job: TailorJob
   logEvent(postId, "resume_ja_tailored", { role, status, provider: meta.provider, warnings: warnings.length, pages: Object.fromEntries(printed.map((p) => [p.kind, p.pages])) });
 }
 
+/** 050: checks, prints and stores the English CV (any page count). */
+async function buildCv(postId: number, role: number, s: CvSource, job: TailorJob, choices: CvChoices, meta: Meta, stillWanted: () => boolean = () => true) {
+  const doc = applyCvChoices(s, choices);
+  const warnings = checkCvClaims(s, doc, job);
+  const dropped = choices.project_order.filter((id) => !doc.project_order.includes(id));
+  const { pdf, pages } = await renderCv(s, doc);
+  if (!stillWanted()) return;
+  const rel = path.join(`${postId}-${role}`, `${Date.now()}`, cvFileName(s));
+  mkdirSync(path.dirname(resumeFile(rel)), { recursive: true });
+  writeFileSync(resumeFile(rel), pdf);
+  const status = warnings.length && !meta.trusted ? "needs_review" : "ready";
+  const changes = [...choices.changes, ...(dropped.length ? [`Ignored unknown project ids: ${dropped.join(", ")}.`] : [])];
+  q.saveCv.run(postId, role, status, JSON.stringify(choices), JSON.stringify(changes), JSON.stringify(choices.gaps), JSON.stringify(warnings), rel, pages, meta.provider, meta.model, meta.note, Date.now());
+  logEvent(postId, "cv_tailored", { role, status, provider: meta.provider, warnings: warnings.length, pages });
+}
+
 // ---------- Claude ----------
 
 export { claudeState } from "../skills/claude.js";
@@ -178,12 +205,37 @@ async function runJapanese(w: QueueRow): Promise<void> {
   }
 }
 
-async function runOne(w: QueueRow, en: boolean, ja: boolean): Promise<void> {
+/** 050: the English CV, one Claude run. Only while cv.yaml is ready. */
+async function runCv(w: QueueRow): Promise<void> {
+  const setCv = (state: NonNullable<QueueRow["cv_state"]>, error: string | null = null) => q.cvState.run(state, error, Date.now(), w.id);
+  const stillCv = () => queueRow(w.post_id, w.role_index)?.cv_state === "running";
+  try {
+    const { post, job } = jobFor(w.post_id, w.role_index);
+    if (snippetOnly(post)) throw new Error("Only a snippet of this job was read: open its page first.");
+    const st = checkCv();
+    if (!cvReady(st)) throw new Error("profile/cv.yaml isn't ready (Settings → Profile → English CV).");
+    const s = st.source!;
+    const r = await askClaude({ job: "cv", postId: w.post_id, system: CV_SYSTEM_PROMPT, prompt: buildCvPrompt(s, job, w.cv_note), schema: CvChoicesSchema });
+    if (!stillCv()) return; // asked again, or you chose the base CV meanwhile
+    await buildCv(w.post_id, w.role_index, s, job, r.data, { provider: r.provider, model: r.model, note: w.cv_note }, stillCv);
+    setCv("done");
+  } catch (err) {
+    const msg = (err instanceof Error ? err.message : String(err)).slice(0, 600);
+    if (err instanceof ClaudeUnavailableError) return void setCv("queued", msg);
+    setCv("failed", msg);
+    logEvent(w.post_id, "cv_failed", { role: w.role_index, error: msg });
+  }
+}
+
+async function runOne(w: QueueRow, en: boolean, ja: boolean, cv: boolean): Promise<void> {
   if (en && (await runEnglish(w)) === "wait") {
-    if (ja) q.jaState.run("queued", null, Date.now(), w.id); // waits with the English one
+    // the others wait with the English one
+    if (ja) q.jaState.run("queued", null, Date.now(), w.id);
+    if (cv) q.cvState.run("queued", null, Date.now(), w.id);
     return;
   }
   if (ja) await runJapanese(w);
+  if (cv) await runCv(w);
 }
 
 const running = new Set<Promise<void>>();
@@ -198,8 +250,9 @@ export function pump(): void {
     if (!w) return;
     const en = w.state === "queued";
     const ja = w.ja_state === "queued" && Number(q.jaClaim.run(w.id).changes) > 0;
+    const cv = w.cv_state === "queued" && Number(q.cvClaim.run(w.id).changes) > 0;
     if (en) q.state.run("running", null, Date.now(), w.id, w.rev);
-    const p: Promise<void> = runOne(w, en, ja).finally(() => {
+    const p: Promise<void> = runOne(w, en, ja, cv).finally(() => {
       running.delete(p);
       if (auto) pump();
     });
@@ -274,7 +327,26 @@ export async function useBaseResumeJa(postId: number, role: number): Promise<voi
   const s = loadResumeJa();
   const { job } = jobFor(postId, role);
   await buildJa(postId, role, s, job, baseJaChoices(s), { provider: "base", model: null, note: null, trusted: true });
+  addTicks(postId, role, ["rirekisho", "shokumu"]);
   dequeueJa(postId, role);
+}
+
+/** 050: the English CV as the file has it (no Claude). */
+export async function useBaseCv(postId: number, role: number): Promise<void> {
+  if (!cvReady()) throw new PrepareError(409, "profile/cv.yaml isn't ready: finish it and set `checked: true` (Settings → Profile).");
+  const s = loadCv();
+  const { job } = jobFor(postId, role);
+  await buildCv(postId, role, s, job, baseCvChoices(s), { provider: "base", model: null, note: null, trusted: true });
+  addTicks(postId, role, ["cv_en"]);
+  dequeueCv(postId, role);
+}
+
+/** 050: Use it anyway, for the CV. */
+export function acceptCv(postId: number, role: number): void {
+  const row = tailoredCvRow(postId, role);
+  if (!row) throw new PrepareError(404, "No English CV yet");
+  q.accept.run(row.id);
+  logEvent(postId, "cv_accepted", { role, warnings: JSON.parse(row.warnings) });
 }
 
 /** 049: Use it anyway, for both Japanese documents. */
@@ -362,6 +434,30 @@ export function resumeJaView(postId: number, role: number) {
             warnings: JSON.parse(rows.rirekisho.warnings) as string[],
             texts: fill({ company_line: c.company_line, motivation: c.motivation, pr: c.pr, pr_highlights: c.pr_highlights, summary: c.summary, highlights: c.highlights, self_pr: c.self_pr }, jaExp),
             en: c.en ? fill(c.en, enExp) : null,
+          }
+        : null,
+  };
+}
+
+/** 050: everything the English CV section of the card needs for one role. */
+export function cvView(postId: number, role: number) {
+  const w = queueRow(postId, role);
+  const r = tailoredCvRow(postId, role);
+  const c = r ? (JSON.parse(r.choices) as CvChoices) : null;
+  const start = checkCv().source?.career_start;
+  const exp = start ? experienceTextEn(start, new Date()) : null;
+  const fill = (t: string) => (exp === null ? t : t.replace(/\{\{\s*experience\s*\}\}/g, exp));
+  return {
+    japan: isJapan(postId),
+    ready: cvReady(), // cv.yaml checked and finished
+    wanted: cvWanted(postId, role), // ticked: attached to this job's email
+    queue: w?.cv_state && w.cv_state !== "done" ? { state: w.cv_state, error: w.cv_error, note: w.cv_note } : null,
+    cv:
+      r && c
+        ? {
+            status: r.status, pages: r.pages, provider: r.provider, created_at: r.created_at, note: r.note, file: path.basename(r.pdf_path),
+            changes: JSON.parse(r.changes) as string[], gaps: JSON.parse(r.gaps) as string[], warnings: JSON.parse(r.warnings) as string[],
+            texts: { summary: fill(c.summary), highlights: c.highlights.map(fill), project_order: c.project_order, self_pr: c.self_pr.map((x) => ({ title: fill(x.title), text: fill(x.text) })) },
           }
         : null,
   };
